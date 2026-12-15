@@ -107,7 +107,7 @@ local plugin = true
 local game, service = {}, {}
 function game:GetService(_) return service end
 local Vector2 = {new=function(x,y) return x+y end,zero=0}
-local Vector3 = {new=function(x,y,z) return x end}
+local Vector3 = {new=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},{__sub=function(a,b) return a.Z-b.Z end}) end}
 local buffer = {fromstring=function(s) return s end}
 local Enum = {FinishRecordingOperation={Commit="commit",Cancel="cancel"}, AssetCreatorType={Group=1}, AssetType={Image=1}, CreateAssetResult={Success=true}}
 function service:JSONDecode(raw)
@@ -122,25 +122,51 @@ function service:TryBeginRecording() return "rec" end
 function service:FinishRecording(rec,op) assert(rec=="rec" and op=="commit") end
 function service:Set(subject) self.selected = subject[1] end
 local workspace = {}
-local function make(name,x,parent)
+local utf8 = {offset=function(s,n) return n <= #s and n or nil end}
+${code.slice(0,code.indexOf('local toolbar ='))}
+local function node(kind,name,parent)
     local obj = {Name=name,Parent=parent,Archivable=true}
-    local h = {Name="Handle",Position={X=x},Size={X=1},CFrame=x,Archivable=true,TextureID="untouched"}
-    function h:IsA(kind) return kind=="BasePart" or kind=="MeshPart" end
-    function h:FindFirstChildOfClass() return nil end
-    obj.Handle=h
-    obj.ThumbnailConfiguration={ThumbnailCameraValue=777,ThumbnailCameraTarget=888,FindFirstChild=function(self,k) return self[k] end}
-    function obj:IsA(kind) return kind=="Accessory" end
-    function obj:IsDescendantOf(_) return true end
+    function obj:IsA(c) return c==kind or (kind=="Part" and c=="BasePart") or (kind=="Weld" and c=="JointInstance") end
+    function obj:IsDescendantOf(ancestor)
+        local p=self.Parent
+        while p do if p==ancestor then return true end p=p.Parent end
+        return false
+    end
     function obj:FindFirstChild(n) return self[n] end
-    function obj:GetDescendants() return {h} end
-    function obj:Clone() return make(name,x,nil) end
+    function obj:FindFirstChildOfClass(c) return self[c] end
     return obj
 end
-local oldest=make("OLD mask",90,{Name="OLD"})
-local first=make("old",1,workspace)
-local newest=make("latest",4,workspace)
-function workspace:GetDescendants() return {oldest,newest,first} end
-${code.slice(0,code.indexOf('local toolbar ='))}
+local function make(name,z,y,parent,welded)
+    local obj = node("Accessory",name,parent)
+    local h = node("Part","Handle",obj)
+    h.Position=Vector3.new(welded and -0.5 or -8.5,y,z)
+    h.CFrame=z
+    h.FaceCenterAttachment=node("Attachment","FaceCenterAttachment",h)
+    h.SpecialMesh=node("SpecialMesh","Mesh",h)
+    h.SpecialMesh.MeshId="rbxassetid://140564478967458"
+    h.SpecialMesh.TextureId="untouched"
+    if welded then
+        h.AccessoryWeld=node("Weld","AccessoryWeld",h)
+        function h.AccessoryWeld:Destroy() h.AccessoryWeld=nil end
+    end
+    function h:GetChildren() return {h.FaceCenterAttachment,h.SpecialMesh,h.AccessoryWeld} end
+    obj.Handle=h
+    local conf=node("Configuration","ThumbnailConfiguration",obj)
+    conf.ThumbnailCameraValue=node("CFrameValue","ThumbnailCameraValue",conf)
+    conf.ThumbnailCameraValue.Value={GetComponents=function() return 0,0,17.98680877685547,0.999815702,-0.000372227,0.019193834,0,0.999812007,0.019389393,-0.01919744,-0.01938582,0.99962777 end}
+    conf.ThumbnailCameraTarget=node("ObjectValue","ThumbnailCameraTarget",conf)
+    obj.ThumbnailConfiguration=conf
+    function obj:GetDescendants() return {h,conf,h.AccessoryWeld} end
+    function obj:Clone() return make(name,z,y,nil,welded) end
+    return obj
+end
+local oldest=make("Archive",-2,7,node("Folder","old",workspace),false)
+local rig=node("Model","RIG",workspace)
+local face=make("Jinshi",0,4.5,rig,true)
+local hair=make("Hair",0,3.8,rig,true)
+hair.Handle.SpecialMesh.MeshId="rbxassetid://71766673956848"
+local descendants={oldest,face,hair}
+function workspace:GetDescendants() return descendants end
 local responses = 0
 function service:RequestAsync(opts)
     responses = responses + 1
@@ -153,15 +179,26 @@ assert(not pcall(receiveJob,"https://other.invalid"))
 local raw = receiveJob("R-AAAAAAAA-AAAAAAAA-AAAAAAAA-AAAAAAAA")
 assert(receiveJob("L-" .. string.rep("a",32)) == raw)
 local meta,image=unpackJob(raw)
-assert(rightmost()==newest)
-assert(not pcall(checkTemplate,oldest))
-local result=createCopy(newest,meta,image,function() end)
-assert(result.Name=="Test" and result.Handle.TextureID=="rbxassetid://1234567")
-assert(result.Handle.CFrame==7 and newest.Handle.TextureID=="untouched")
-assert(result.ThumbnailConfiguration.ThumbnailCameraValue==777)
+assert(rightmost()==face)
+assert(not pcall(checkTemplate,oldest) and not pcall(checkTemplate,hair))
+local result=createCopy(face,meta,image,function() end)
+assert(result.Name=="Test" and result.Handle.SpecialMesh.TextureId=="rbxassetid://1234567")
+assert(result.Parent==workspace and result.Handle.CFrame==1 and not result.Handle.AccessoryWeld)
+assert(face.Handle.AccessoryWeld and face.Handle.SpecialMesh.TextureId=="untouched")
+assert(cameraTarget(result).Value==result.Handle and cameraTarget(face).Value==nil)
 assert(service.selected==result)
-newest.ThumbnailConfiguration=nil
-assert(not pcall(checkTemplate,newest))
+local newest=make("Test",4.000001,7,workspace,false)
+local above=make("Upper",4.00001,8.21,workspace,false)
+local earlier=make("Previous",1,7,workspace,false)
+descendants={oldest,face,hair,above,newest,earlier}
+assert(rightmost()==newest)
+local second=createCopy(newest,meta,nil,function() end)
+assert(second.Name=="Test (2)" and math.abs(second.Handle.CFrame-7)<0.001)
+newest.ThumbnailConfiguration.ThumbnailCameraValue.Value={GetComponents=function() return 0,0,13 end}
+assert(not pcall(checkTemplate,newest) and rightmost()==above)
+face.ThumbnailConfiguration=nil
+descendants={oldest,face,hair}
+assert(not pcall(rightmost))
 `
   const sim = spawnSync('luajit',['-'],{input:lua,encoding:'utf8'})
   assert.equal(sim.status,0,sim.stderr)

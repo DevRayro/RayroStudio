@@ -55,75 +55,134 @@ local function receiveJob(rawCode)
     return response.Body
 end
 
-local function handleOf(item)
-    if not item or not item:IsA("Accessory") or not item:IsDescendantOf(workspace) then return nil end
+-- Le décor UGC est rangé selon +Z, avec deux niveaux par colonne.
+-- Aucun modèle n'est prélevé dans les archives. La première copie provient
+-- du masque de RIG, jamais de la coiffure ou de la caméra générale.
+local MASK_ID = "140564478967458"
+local CAMERA = {0, 0, 17.9868088, 0.9998157, -0.0003722, 0.0191938,
+    0, 0.9998120, 0.0193894, -0.0191974, -0.0193858, 0.9996278}
+local function maskHandle(item)
+    if not item or not item:IsA("Accessory") then return nil end
+    local h = item:FindFirstChild("Handle")
+    if not h or not h:IsA("Part") then return nil end
+    local mesh = h:FindFirstChildOfClass("SpecialMesh")
+    local face = h:FindFirstChild("FaceCenterAttachment")
+    if mesh and mesh.MeshId:match("(%d+)$") == MASK_ID and face and face:IsA("Attachment") then
+        return h, mesh
+    end
+end
+
+local function cameraTarget(item)
+    local conf = item:FindFirstChild("ThumbnailConfiguration")
+    if not conf or not conf:IsA("Configuration") then return nil end
+    local val = conf:FindFirstChild("ThumbnailCameraValue")
+    local target = conf:FindFirstChild("ThumbnailCameraTarget")
+    if not val or not val:IsA("CFrameValue") or not target or not target:IsA("ObjectValue") then return nil end
+    local actual = {val.Value:GetComponents()}
+    for k, expected in ipairs(CAMERA) do
+        if not actual[k] or math.abs(actual[k] - expected) > 0.0001 then return nil end
+    end
+    return target
+end
+
+local function location(item)
+    if not item or not item:IsDescendantOf(workspace) then return nil end
     local parent = item.Parent
+    if parent and parent.Parent == workspace and parent:IsA("Model") and parent.Name == "RIG" then
+        return "rig"
+    end
     while parent and parent ~= workspace do
         if parent.Name:upper() == "OLD" or parent:FindFirstChildOfClass("Humanoid") then return nil end
         parent = parent.Parent
     end
-    local handle = item:FindFirstChild("Handle")
-    if handle and handle:IsA("BasePart") then return handle end
-end
-
-local function rightmost()
-    -- Axe X du Workspace. En cas d'ambiguïté, demander une sélection explicite.
-    local candidate, x, tied = nil, -math.huge, false
-    for _, item in ipairs(workspace:GetDescendants()) do
-        local h = handleOf(item)
-        if h then
-            if h.Position.X > x + 0.001 then
-                candidate, x, tied = item, h.Position.X, false
-            elseif math.abs(h.Position.X - x) <= 0.001 then
-                tied = true
-            end
-        end
-    end
-    assert(candidate and not tied, "Sélectionne le modèle récent hors de OLD dans l’Explorateur.")
-    return candidate
+    return "free"
 end
 
 local function checkTemplate(item)
-    local handle = assert(handleOf(item), "Choisis un Accessory dans Workspace, hors de OLD et des personnages.")
-    local conf = item:FindFirstChild("ThumbnailConfiguration", true)
-    local camera = item:FindFirstChild("ThumbnailCamera", true)
-    -- La version installée de l'outil UGC emploie les noms préfixés.
-    local value = conf and (conf:FindFirstChild("ThumbnailCameraValue", true) or conf:FindFirstChild("CameraValue", true))
-    local target = conf and (conf:FindFirstChild("ThumbnailCameraTarget", true) or conf:FindFirstChild("CameraTarget", true))
-    assert(camera or (value and target),
-        "Miniature absente ou incomplète. Choisis l'accessoire avec la nouvelle caméra.")
+    local kind = assert(location(item), "Choisis un masque hors du dossier old.")
+    local handle = assert(maskHandle(item), "Sélectionne le masque de visage, pas les cheveux.")
+    assert(cameraTarget(item), "Ce modèle n'a pas la nouvelle caméra. Sélectionne un masque récent hors de old.")
     assert(item.Archivable, "Ce modèle n'est pas duplicable.")
     for _, obj in ipairs(item:GetDescendants()) do
-        assert(obj.Archivable and not obj:IsA("LuaSourceContainer"), "Modèle non duplicable ou contenant du code.")
-        assert(not obj:IsA("BasePart") or obj == handle, "Ce modèle a plusieurs pièces. Sélectionne un masque rigide.")
-        assert(not obj:IsA("JointInstance") and not obj:IsA("WeldConstraint"), "Utilise un accessoire indépendant, sans soudure à un rig.")
+        local removable = kind == "rig" and obj:IsA("Weld") and obj.Name == "AccessoryWeld" and obj.Parent == handle
+        assert((obj.Archivable or removable) and not obj:IsA("LuaSourceContainer"), "Modèle non duplicable ou contenant du code.")
+        assert(not obj:IsA("BasePart") or obj == handle, "Le masque contient plusieurs pièces.")
+        if obj:IsA("JointInstance") or obj:IsA("Constraint") or obj:IsA("WeldConstraint") then
+            assert(removable, "Soudure inattendue. Choisis un masque indépendant.")
+        end
     end
     return handle
 end
 
-local function setTexture(copy, id)
-    local uri = "rbxassetid://" .. id
-    local h = copy:FindFirstChild("Handle")
-    local surface = h:FindFirstChildOfClass("SurfaceAppearance")
-    local mesh = h:FindFirstChildOfClass("SpecialMesh")
-    if surface then
-        surface.ColorMap = uri
-    elseif h:IsA("MeshPart") then
-        h.TextureID = uri
-    elseif mesh then
-        mesh.TextureId = uri
-    else
-        error("Le Handle doit être un MeshPart ou comporter un SpecialMesh.")
+local function rightmost()
+    local candidate, rig, z, y, tied = nil, nil, -math.huge, math.huge, false
+    for _, item in ipairs(workspace:GetDescendants()) do
+        local h = maskHandle(item)
+        if h and location(item) and cameraTarget(item) then
+            if location(item) == "rig" then
+                if item.Name == "Jinshi" then rig = item end
+            else
+                local point = h.Position
+                local column = math.abs(point.Z - z) < 0.01
+                if point.Z > z + 0.01 or (column and point.Y < y - 0.01) then
+                    candidate, z, y, tied = item, point.Z, point.Y, false
+                elseif column and math.abs(point.Y - y) < 0.01 then
+                    tied = true
+                end
+            end
+        end
     end
+    assert(not tied, "Deux masques occupent la même position. Choisis-en un dans l'Explorateur.")
+    return assert(candidate or rig, "Sélectionne le masque récent hors de old avec sa nouvelle caméra.")
+end
+
+local function nextSlot()
+    local z = -2
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        local h = maskHandle(obj)
+        if h then
+            local p = h.Position
+            if math.abs(p.X + 8.5) < 0.05 and p.Y >= 6.95 and p.Y < 8.3 then
+                z = math.max(z, p.Z)
+            end
+        end
+    end
+    return Vector3.new(-8.5, 7, z + 3)
+end
+
+local function uniqueName(requested)
+    local used = {}
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj.Parent == workspace or obj:IsA("Accessory") then used[obj.Name:lower()] = true end
+    end
+    local name, number = requested, 1
+    while used[name:lower()] do
+        number = number + 1
+        local suffix = " (" .. tostring(number) .. ")"
+        local cut = utf8.offset(requested, 51 - #suffix)
+        name = (cut and requested:sub(1, cut - 1) or requested) .. suffix
+    end
+    return name
+end
+
+local function prepareClone(template)
+    local copy = assert(template:Clone(), "Impossible de cloner le modèle.")
+    local h, mesh = maskHandle(copy)
+    assert(h and mesh, "Maillage introuvable sur la copie.")
+    -- Retirer le lien vers la tête avant de toucher la position du clone.
+    for _, obj in ipairs(h:GetChildren()) do
+        if obj.Name == "AccessoryWeld" and obj:IsA("Weld") then obj:Destroy() end
+    end
+    local camera = assert(cameraTarget(copy), "La copie a perdu sa miniature.")
+    if not camera.Value or (camera.Value ~= copy and not camera.Value:IsDescendantOf(copy)) then camera.Value = h end
+    return copy, mesh
 end
 
 local function createCopy(template, meta, image, report)
     assert(Run:IsEdit(), "Passe en mode édition avant de préparer le masque.")
     local h = checkTemplate(template)
-    local copy = assert(template:Clone(), "Impossible de cloner le modèle.")
-    copy.Name = meta.name
-    -- Tester la propriété sur le clone hors Workspace avant l'envoi de l'image.
-    setTexture(copy, meta.textureId ~= "" and meta.textureId or "1")
+    local copy, mesh = prepareClone(template)
+    mesh.TextureId = "rbxassetid://" .. (meta.textureId ~= "" and meta.textureId or "1")
     if meta.textureId == "" then
         assert(image, "Texture absente.")
         report("Envoi de la texture au groupe " .. meta.groupId .. "…")
@@ -135,18 +194,15 @@ local function createCopy(template, meta, image, report)
         meta.textureId = type(id) == "number" and string.format("%.0f", id) or tostring(id)
         assert(validId(meta.textureId), "Vérifie l'ID créé dans ton inventaire.")
         print("RayroStudio / ID Image " .. meta.textureId)
-        setTexture(copy, meta.textureId)
+        mesh.TextureId = "rbxassetid://" .. meta.textureId
     end
     -- Ni la caméra ni les paramètres de la miniature ne sont recréés.
     assert(checkTemplate(template) == h and Run:IsEdit(), "Le modèle ou la session a changé.")
-    local xmax = h.Position.X
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        local part = handleOf(obj)
-        if part then xmax = math.max(xmax, part.Position.X) end
-    end
-    copy.Handle.CFrame = h.CFrame + Vector3.new(xmax - h.Position.X + math.max(3, h.Size.X + 0.5), 0, 0)
+    copy.Name = uniqueName(meta.name)
+    local handle = copy:FindFirstChild("Handle")
+    handle.CFrame = h.CFrame + (nextSlot() - h.Position)
     local record = assert(History:TryBeginRecording("RayroUGC", "Dupliquer un masque"), "Action Studio en cours. Réessaie.")
-    local ok, err = pcall(function() copy.Parent = template.Parent end)
+    local ok, err = pcall(function() copy.Parent = workspace end)
     History:FinishRecording(record, ok and Enum.FinishRecordingOperation.Commit or Enum.FinishRecordingOperation.Cancel)
     if not ok then error(err) end
     Selection:Set({copy})
@@ -213,17 +269,26 @@ description.MultiLine = true
 description.TextEditable = false
 description.ClearTextOnFocus = false
 local reference = row("TextLabel", "Vérifie la nouvelle caméra du modèle.", 38)
-local automatic = row("TextButton", "Proposer le plus à droite (+X)", 32)
+local automatic = row("TextButton", "Détecter le dernier masque (+Z)", 32)
 local manual = row("TextButton", "Utiliser l’accessoire sélectionné", 32)
 local apply = row("TextButton", "Préparer le masque", 42, true)
 local status = row("TextLabel", "La soumission Marketplace reste manuelle.", 65)
+-- Le statut reste visible lorsque le panneau est trop court.
+status.Parent = dock
+status.AnchorPoint = Vector2.new(0, 1)
+status.Position = UDim2.new(0, 0, 1, 0)
+status.Size = UDim2.new(1, 0, 0, 68)
+status.AutomaticSize = Enum.AutomaticSize.None
+status.BackgroundTransparency = 0
+status.TextSize = 13
+panel.Size = UDim2.new(1, 0, 1, -70)
 local meta, image, source, busy, pending
 local function report(text, failed)
     status.Text = text
     status.TextColor3 = failed and Color3.fromRGB(255,154,154) or Color3.fromRGB(199,181,255)
 end
 local function display()
-    reference.Text = source and ("Modèle • " .. source:GetFullName() .. "\nVérifie sa nouvelle caméra.") or "Choisis le modèle récent."
+    reference.Text = source and ("Modèle • " .. source:GetFullName() .. "\nCaméra de miniature vérifiée.") or "Choisis le modèle récent."
     if meta then
         local later = meta.scheduledAt > DateTime.now().UnixTimestampMillis
         local when = later and DateTime.fromUnixTimestampMillis(meta.scheduledAt):FormatLocalTime("DD/MM/YYYY HH:mm", "fr-fr") or "maintenant"
@@ -248,7 +313,7 @@ local function choose(item)
     source = nil
     checkTemplate(item)
     source = item
-    report("Vérifie la texture et le groupe avant de confirmer.")
+    report(location(item) == "rig" and "Masque du RIG détecté. Seule la copie sera détachée et placée dans Workspace." or "Vérifie la texture et le groupe avant de confirmer.")
 end
 local function loadJob(raw)
     local data, pixels = unpackJob(raw)
@@ -285,7 +350,7 @@ manual.Activated:Connect(function()
 end)
 local function execute()
     local copy = createCopy(source, meta, image, report)
-    report("Copie créée et sélectionnée. Vérifie la miniature dans Save to Roblox → Avatar Asset. La mise en vente se fait après modération.")
+    report("Copie « " .. copy.Name .. " » sélectionnée dans Workspace. Vérifie la miniature dans Save to Roblox → Avatar Asset.")
     source = copy
 end
 apply.Activated:Connect(function()
