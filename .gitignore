@@ -1,0 +1,8 @@
+dist/
+node_modules/
+*.local
+*.zip
+.DS_Store
+src/rig/assets/
+access.js
+private/
