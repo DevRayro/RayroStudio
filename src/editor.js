@@ -2,6 +2,7 @@ import {$,$$,icon,esc,download,modal,notify,extensions} from './ui.js'
 import {createRig,loadItem,loadClothing,loadModel} from './rig/index.js'
 import {fetchOutfit} from './catalog-client.js'
 import {exportVideo} from './export.js'
+import {readMasks,addMask,ddlcPreset} from './masks.js'
 import {projects} from './projects.js'
 import {project,look,timeline,createCompositor,findClip,bound,palette,parseIds,equip,totalPrice} from './composition.js'
 
@@ -20,8 +21,9 @@ const slots={shirt:'Chemise',pants:'Pantalon',tshirt:'T-shirt',face:'Visage',mod
 const skinPalette=['#fff2e4','#ffdfc8','#f1c19d','#cc9169','#a76a46','#744634','#452d27']
 const error=e=>notify(e.message||'Action impossible.',7500)
 export async function mount(root){
- let db,p,rig,paint,seq,i=0,t=0,playing=false,manual=true,tab='look',saving,anim,base,audioURL,muted=false,busy=false,closed=false,exporting
+ let db,p,rig,masks,paint,seq,i=0,t=0,playing=false,manual=true,tab='look',saving,anim,base,audioURL,muted=false,busy=false,closed=false,exporting
  const audio=new Audio()
+ try{masks=await readMasks()}catch(e){error(e)}
  audio.loop=true
  try{
   db=await projects()
@@ -132,6 +134,48 @@ export async function mount(root){
    <span class="order">${digit(j+1)}</span></div>`).join('')
   for(let j=0;j<p.looks.length;j++)thumbnail(j)
  }
+ function maskPanel(){
+  const choice=masks?.entries.map((o,j)=>'<option value="'+j+'">'+esc(o.name)+' · '+Number(o.pixels)+' px</option>').join('')
+  return '<div class="group"><h3>Masques japannn</h3>'+(masks?
+   '<div class="row"><select id="mask" aria-label="Masque du groupe">'+choice+'</select>'+btn('wear','plus','Équiper le masque')+'</div>'+
+   files('maskPNG','Appliquer une texture au masque','image/png,image/jpeg',false,'image')+
+   '<button data-do="ddlc">'+icon('film')+'Créer le projet DDLC</button><small>Quatre blocs avec codes, fonds, prix et masques du groupe. Ajoute les cheveux et les vêtements dans chaque tenue.</small>':'')+
+   '<div class="row media">'+files('masks',masks?'Changer la bibliothèque':'Importer les masques','.rayromasks',false,'folder')+(masks?btn('forgetMasks','trash','Retirer la bibliothèque'):'')+'</div>'+
+   '<small>Les textures restent sur cet appareil. La résolution indiquée est celle du fichier local.</small></div>'
+ }
+ async function maskAction(act,el){
+  if(busy)return
+  stop()
+  const current=b()
+  try{
+   if(act==='forgetMasks'){
+    if(confirm('Retirer les masques de la bibliothèque de ce navigateur ? Les projets conserveront leurs tenues.')){masks=await readMasks(null);editor()}
+    return
+   }
+   busy=true
+   el.disabled=true
+   if(act==='wear'){
+    const entry=masks.entries[+$('#mask').value]
+    addMask(current,await masks.wear(entry.id))
+    if(!closed)select(i,true)
+   }else{
+    await torsoMesh('girl')
+    const rows=ddlcPreset(look)
+    if(!rows.every(r=>masks.has(r.id)))throw Error('Les quatre masques DDLC sont nécessaires dans cette bibliothèque.')
+    el.textContent='Préparation des quatre tenues…'
+    const looks=await Promise.all(rows.map(async ({id,block})=>{addMask(block,await masks.wear(id));return block}))
+    if(closed)return
+    await save()
+    p={...project(),name:'DDLC · Tenues',looks}
+    $('#name').value=p.name
+    sound()
+    tab='look'
+    select(0,true)
+    notify('Projet DDLC créé. Complète les vêtements et les cheveux dans Objets.')
+   }
+  }catch(e){error(e)}
+  finally{busy=false;if(!closed)editor()}
+ }
  function editor(){
   $$('[data-tab]',root).forEach(el=>el.classList.toggle('active',el.dataset.tab===tab))
   const v=b(),model=v.items.find(o=>o.slot==='model')
@@ -149,7 +193,7 @@ export async function mount(root){
    <form id="catalog"><textarea rows="3" maxlength="4096" aria-label="Lien ou ID Roblox" placeholder="Colle un lien ou des ID Roblox"></textarea>
    <button class="primary" ${busy?'disabled':''}>${icon('plus')}Ajouter à la tenue</button></form>
    <small>Objets, profils et tenues Roblox. Sépare plusieurs ID par des espaces.</small><div class="feedback" role="status"></div>
-   </div><div class="group"><div class="row"><h3>Équipés</h3><span>${v.items.length}</span></div>
+   </div>${maskPanel()}<div class="group"><div class="row"><h3>Équipés</h3><span>${v.items.length}</span></div>
    ${v.items.map((it,n)=>`<div class="worn">${it.thumbnail&&/^https:\/\/[^/]+\.rbxcdn\.com\//i.test(it.thumbnail)?`<img src="${esc(it.thumbnail)}" alt="">`:icon('box',25)}<div><b>${esc(it.name)}</b><small>${slots[it.slot]||'Objet'} ${it.price!=null?'· '+Number(it.price)+' R$':''}</small></div>${btn('drop-'+n,'close','Retirer')}</div>`).join('')||'<small>Aucun objet sur cette tenue.</small>'}
    ${model?'<small>Le modèle OBJ remplace le rig équipé pour cette tenue.</small>':''}</div>
    <div class="group"><h3>Fichiers locaux</h3><div class="two">${['shirt','pants','tshirt','face'].map(slot=>files(slot,slots[slot],'image/png,image/jpeg',false,'image')).join('')}</div>
@@ -247,6 +291,10 @@ export async function mount(root){
       count++
       continue
      }
+     if(masks?.has(id)){
+      addMask(v,await masks.wear(id));count++
+      continue
+     }
      const cached=p.looks.flatMap(o=>o.items).find(o=>o.id===id)
      const item=cached??await loadItem(id)
      equip(v,item);count++
@@ -282,7 +330,14 @@ export async function mount(root){
   if(!f)return
   stop()
   try{
-   if(slot==='rig'||slot==='dir'){
+   if(slot==='masks'){
+    masks=await readMasks(f)
+    notify(masks.entries.length+' masques disponibles sur cet appareil.')
+    editor()
+    return
+   }else if(slot==='maskPNG'){
+    addMask(v,await masks.wear(null,f))
+   }else if(slot==='rig'||slot==='dir'){
     await startRig(slot==='rig'?f:await (await import('./rig/directory.js')).fromDirectory(files))
     if(rig)notify('R6 de Roblox Studio chargé.')
    }else if(slot==='song'){
@@ -392,6 +447,7 @@ export async function mount(root){
   if(color){b()[key]=color;return select(i,true)}
   if(!act)return
   switch(act){
+   case 'ddlc':case 'wear':case 'forgetMasks':return maskAction(act,el)
    case 'back':return timelineSeek(0)
    case 'play':return play()
    case 'sound':muted=!muted;el.innerHTML=icon(muted?'mute':'sound');el.title=muted?'Activer le son':'Couper le son';el.setAttribute('aria-label',el.title);return update()
