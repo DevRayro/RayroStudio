@@ -282,12 +282,340 @@ function cpuRenderer(){
 }
 
 ;
+// Binary FBX scene reader for the community R6 clothing dummy. Only meshes and UVs are used.
+async function fbxGeometry(buffer){
+  let view=new DataView(buffer),pos=23;
+  const bytes=n=>{let v=new Uint8Array(buffer,pos,n);pos+=n;return v},text=n=>new TextDecoder().decode(bytes(n));
+  const read=(fn,n)=>{let r=view['get'+fn](pos,true);pos+=n;return Number(r)};
+  const int=()=>read('Uint32',4),long=()=>read('BigInt64',8),version=int(),offset=version>=7500?long:int;
+  const attrs={D:['Float64',8],F:['Float32',4],Y:['Int16',2],C:['Uint8',1],I:['Int32',4],L:['BigInt64',8]};
+  async function prop(){
+    const t=text(1);if(attrs[t])return read(...attrs[t]);
+    if(t==='R'||t==='S'){let data=bytes(int());return t==='R'?null:new TextDecoder().decode(data).split('\0')[0]}
+    const size=int(),encoding=int(),len=int();let raw=bytes(len);
+    if(encoding===1)raw=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    let ab=raw.slice().buffer;
+    if(t==='d')return new Float64Array(ab);if(t==='f')return new Float32Array(ab);if(t==='i')return new Int32Array(ab);return null
+  }
+  async function block(){
+    let end=offset(),count=offset();offset();let name=text(read('Uint8',1));if(!end)return null;
+    if(end>buffer.byteLength||end<=pos-1||count>999999)throw Error('FBX incorrect.');
+    let values=[],nodes=[];
+    for(let i=0;i<count;i++)values.push(await prop());
+    while(pos<end){let child=await block();if(!child)break;nodes.push(child)}
+    pos=end;
+    return {name,values,nodes,get:k=>nodes.find(n=>n.name===k),value:k=>nodes.find(n=>n.name===k)?.values[0]}
+  }
+  let root=[];
+  while(pos+25<buffer.byteLength){let n=await block();if(!n)break;root.push(n)}
+  const objects=root.find(n=>n.name==='Objects').nodes,relations=root.find(n=>n.name==='Connections').nodes,out=[];
+  for(let g of objects.filter(n=>n.name==='Geometry'&&n.value('Vertices'))){
+    const parent=relations.find(n=>n.values[1]===g.values[0])?.values[2],model=objects.find(n=>n.values[0]===parent);
+    const props=model?.get('Properties70')?.nodes||[],local=(k,d)=>props.find(n=>n.values[0]==='Lcl '+k)?.values.slice(-3)||d;
+    const translate=local('Translation',[0,0,0]),rotate=local('Rotation',[0,0,0]),scale=local('Scaling',[1,1,1]);
+    const v=g.value('Vertices'),poly=g.value('PolygonVertexIndex'),layer=g.get('LayerElementUV'),uv=layer?.value('UV'),idx=layer?.value('UVIndex');
+    let points=[],faces=[],face=[];
+    for(let i=0;i<v.length;i+=3){
+      let a=scale.map((s,k)=>s*v[i+k]);for(let k=0;k<3;k++){
+        let x=(k+1)%3,y=(k+2)%3,c=Math.cos(rotate[k]*TAU/360),s=Math.sin(rotate[k]*TAU/360);
+        [a[x],a[y]]=[a[x]*c-a[y]*s,a[x]*s+a[y]*c]
+      }
+      points.push(a.map((x,k)=>x+translate[k]))
+    }
+    for(let j=0;j<poly.length;j++){
+      let i=poly[j]<0?~poly[j]:poly[j],q=idx?idx[j]:j;
+      face.push([i,uv?.[q*2]||0,1-(uv?.[q*2+1]||0)]);
+      if(poly[j]<0){for(let k=2;k<face.length;k++)faces.push([face[0],face[k-1],face[k]]);face=[]}
+    }
+    out.push({name:model?.values[1]||g.values[1],points,faces})
+  }
+  return out
+}
+
+;
+// Roblox model containers. Read only the properties needed to draw a rigid item.
+const decoder=new TextDecoder(),decode=data=>decoder.decode(data);
+function inflateLZ(data,len){
+  const dst=new Uint8Array(len);let pos=0,at=0;
+  const more=n=>{if(n===15){let v;do{v=data[pos++];n+=v}while(v===255)}return n};
+  while(pos<data.length){
+    let tok=data[pos++],n=more(tok>>4);
+    dst.set(data.subarray(pos,pos+n),at);at+=n;pos+=n;if(pos>=data.length)break;
+    let dist=data[pos++]|data[pos++]<<8;let run=more(tok&15)+4;
+    if(dist>at||!dist||run+at>len)throw Error('Modèle Roblox compressé illisible.');
+    for(let i=0;i<run;i++){dst[at]=dst[at-dist];at++}
+  }return dst
+}
+const ident=[1,0,0,0,1,0,0,0,1];
+function binaryModel(buffer){
+  let bytes=new Uint8Array(buffer),classes=new Map(),length=0;
+  const dataView=new DataView(buffer);
+  for(let off=32;off+16<=bytes.length;){
+    const tag=decode(bytes.subarray(off,off+4)),c=dataView.getUint32(off+4,true),n=dataView.getUint32(off+8,true);
+    off+=16;const packed=bytes.subarray(off,off+(c||n));off+=c||n;
+    if(tag!=='PROP'&&tag!=='INST')continue;
+    if((length+=n)>16000000)throw Error('Modèle trop grand.');
+    let data=c?inflateLZ(packed,n):packed,p=0,v=new DataView(data.buffer,data.byteOffset,data.byteLength);
+    const int=()=>{let x=v.getUint32(p,true);p+=4;return x},str=()=>{let l=int();p+=l;return decode(data.subarray(p-l,p))};
+    const classId=int(),key=str();
+    if(tag==='INST'){
+      p++;let count=int();if(count>1000)throw Error('Objet trop complexe.');
+      classes.set(classId,Array.from({length:count},()=>({cls:key})));continue
+    }
+    const items=classes.get(classId);if(!items?.length||!/^(Name|Scale|Offset|CFrame|MeshId|ShirtTemplate|PantsTemplate|Graphic|Texture|TextureId|AttachmentPoint|Size|InitialSize|MeshSize|MeshContent|TextureContent)$/i.test(key))continue;
+    let type=data[p++],num=items.length;
+    const block=(size,fn)=>{
+      let result=items.map((_,i)=>{let b=new Uint8Array(size);for(let j=0;j<size;j++)b[j]=data[p+j*num+i];return fn(new DataView(b.buffer))});p+=num*size;return result
+    };
+    const f32=()=>block(4,d=>{let b=d.getUint32(0);d.setUint32(0,(b>>>1)|(b<<31));return d.getFloat32(0)});
+    let values;
+    if(type===1)values=items.map(str);
+    else if(type===3)values=block(4,d=>{let b=d.getUint32(0);return (b>>>1)^-(b&1)});
+    else if(type===27)values=block(8,d=>{let b=d.getBigUint64(0);return Number((b>>1n)^-(b&1n))});
+    else if(type===14||type===16){
+      let rotations=type===16?items.map(()=>{
+        let code=data[p++];if(code===0){let a=Array.from({length:9},(_,j)=>v.getFloat32(p+j*4,true));p+=36;return a}
+        let axis=i=>[0,1,2].map(n=>n===i%3?i>=3?-1:1:0),x=axis(Math.floor((code-1)/6)),y=axis((code-1)%6),z=cross(x,y);
+        return x.flatMap((f,i)=>[f,y[i],z[i]])
+      }):[];
+      let xs=f32(),ys=f32(),zs=f32();values=items.map((_,i)=>[xs[i],ys[i],zs[i],...(rotations[i]||[])])
+    }
+    if(values)items.forEach((it,i)=>it[key.toLowerCase()]=values[i])
+  }
+  return [...classes.values()].flat()
+}
+function modelData(buffer){
+  if(decode(buffer.slice(0,8))==='<roblox!')return binaryModel(buffer);
+  const dom=new DOMParser().parseFromString(decode(buffer),'application/xml');
+  return [...dom.querySelectorAll('Item')].map(o=>{
+    const item={cls:o.getAttribute('class')};
+    for(let p of o.querySelectorAll(':scope>Properties>*')){
+      let name=p.getAttribute('name')?.toLowerCase();if(!name||name==='__proto__')continue;
+      item[name]=['Vector3','CoordinateFrame'].includes(p.tagName)?[...p.children].map(c=>+c.textContent):p.textContent.trim()
+    }return item
+  })
+}
+function meshData(buffer){
+  const bytes=new Uint8Array(buffer),v=new DataView(buffer),head=decode(bytes.subarray(0,14)),version=parseInt(head.slice(8));
+  let p=bytes.indexOf(10)+1,vertices=[],u16=i=>v.getUint16(i,true),u32=i=>v.getUint32(i,true);
+  if(version===1){
+    const all=decode(bytes.subarray(p)).match(/\[([^\]]*)\]/g)||[],scale=head.startsWith('version 1.00')?.5:1;
+    const get=i=>all[i].slice(1,-1).split(',').map(Number);
+    for(let i=0;i+2<all.length;i+=3){let [u,t]=get(i+2);vertices.push([...get(i).map(x=>x*scale),...get(i+1),u,1-t])}
+    return vertices
+  }
+  let stride=40,first,count,faces,fStart,levels=0;
+  if(version>=2&&version<=5){
+    stride=version<=3?bytes[p+2]:40;first=p+u16(p);count=u32(p+(version===3?8:4));faces=u32(p+(version===3?12:8));
+    levels=version===3?u16(p+6):version>=4?u16(p+12):0;
+    fStart=first+count*(stride+(version>=4&&u16(p+14)?8:0));
+    if(levels>=2){let end=u32(fStart+faces*12+4);if(end>0&&end<faces)faces=end}
+  }else if(version>=6){
+    while(p+16<=bytes.length){
+      let name=decode(bytes.slice(p,p+8)),ver=u32(p+8),len=u32(p+12);p+=16;
+      if(name==='COREMESH'){
+        if(ver!==1)throw Error('Maillage Draco non pris en charge.');
+        count=u32(p);first=p+4;fStart=first+count*40+4;faces=u32(fStart-4)
+      }else if(name.startsWith('LODS')&&faces&&len>=16){let end=u32(p+12);if(end&&end<faces)faces=end}
+      p+=len
+    }
+  }
+  if(!faces||faces>120000||count>250000||fStart+faces*12>bytes.length)throw Error('Format de maillage Roblox non reconnu.');
+  for(let i=0;i<faces*3;i++){
+    let j=u32(fStart+i*4);if(j>=count)throw Error('Maillage invalide.');
+    vertices.push(Array.from({length:8},(_,k)=>v.getFloat32(first+j*stride+k*4,true)))
+  }
+  return vertices
+}
+const r6Attachments={
+  HatAttachment:[0,5.1,0],HairAttachment:[0,5.1,0],FaceCenterAttachment:[0,4.5,0],FaceFrontAttachment:[0,4.5,-.6],
+  NeckAttachment:[0,4,0],BodyFrontAttachment:[0,3,-.5],BodyBackAttachment:[0,3,.5],LeftCollarAttachment:[-1,4,0],RightCollarAttachment:[1,4,0],
+  LeftShoulderAttachment:[-1.5,4,0],RightShoulderAttachment:[1.5,4,0],WaistFrontAttachment:[0,2,-.5],WaistBackAttachment:[0,2,.5],WaistCenterAttachment:[0,2,0]
+};
+const types={2:['T-shirt','graphic'],8:['Chapeau','HatAttachment'],11:['Chemise','shirt'],12:['Pantalon','pants'],18:['Visage','face'],27:['Torse','torso'],41:['Cheveux','HairAttachment'],42:['Accessoire visage','FaceFrontAttachment'],43:['Cou','NeckAttachment'],44:['Épaule','RightShoulderAttachment'],45:['Buste','BodyFrontAttachment'],46:['Dos','BodyBackAttachment'],47:['Taille','WaistCenterAttachment']};
+const transpose=(r,v)=>[0,1,2].map(i=>r[i]*v[0]+r[i+3]*v[1]+r[i+6]*v[2]);
+function wearable(list,type,points,tex){
+  let part=list.find(a=>a.cls==='SpecialMesh')||list.find(a=>a.cls==='MeshPart'),attach=list.find(a=>a.cls==='Attachment'&&Object.hasOwn(r6Attachments,a.name)),slot=attach?.name||types[type]?.[1];
+  let cf=attach?.cframe||list.find(a=>a.attachmentpoint)?.attachmentpoint||[0,0,0,...ident],r=cf.slice(3),dims=part.scale||[1,1,1],shift=part.offset||[0,0,0];
+  const base=r6Attachments[slot];if(!base)throw Error('Point d’attache incompatible R6.');
+  const input=points.map(pt=>{let [x,y,z]=transpose(r,cf.slice(0,3).map((f,i)=>pt[i]*dims[i]+shift[i]-f)),[nx,ny,nz]=transpose(r,pt.slice(3,6));return [-(x+base[0]),y+base[1],-(z+base[2]),-nx,ny,-nz,pt[6],pt[7],1]});
+  return {vertices:new Float32Array(input.flat()),texture:tex||plate(2,2,'#aaa').canvas,slot}
+}
+const objectID=v=>String(v||'').match(/(?:^|id=|rbxassetid:\/\/)(\d+)/i)?.[1];
+async function fetchResource(path){
+  if(location.protocol==='file:')throw Error('Ouvre la version en ligne pour utiliser le catalogue.');
+  const res=await fetch('rbx/'+path,{signal:AbortSignal.timeout(20000)});
+  if([401,403].includes(res.status))throw Error('Roblox limite l’accès au fichier de cet objet.');
+  if(!res.ok)throw Error('Ressource Roblox indisponible ('+res.status+').');
+  return res
+}
+async function rawFile(id){if(!/^[1-9]\d{0,15}$/.test(id))throw Error('Identifiant de ressource invalide.');return (await fetchResource('asset/'+id)).arrayBuffer()}
+async function prepareWearable(it,files){
+  const listing=files?await files[0].arrayBuffer():await rawFile(it.id);
+  let objs=modelData(listing),prop=types[it.type]?.[1];
+  if(!prop)throw Error('Cette catégorie ne fonctionne pas sur un avatar R6.');
+  const seen=[new File([listing],'item.rbxm')];
+  async function part(v,name){
+    const b=files?await files.find(f=>f.name===name)?.arrayBuffer():await rawFile(objectID(v));
+    if(!b)throw Error('Fichier manquant.');
+    seen.push(new File([b],name));return b
+  }
+  let result;
+  if(['shirt','pants','face','graphic'].includes(prop)){
+    let tag={shirt:'shirttemplate',pants:'pantstemplate',face:'texture',graphic:'graphic'}[prop],url=objs.find(x=>x[tag])?.[tag];
+    if(!url)throw Error('Texture de vêtement non publiée.');
+    result={slot:prop,texture:await createImageBitmap(new Blob([await part(url,'texture')]))}
+  }else if(prop==='torso'){
+    let id=objs.find(x=>x.cls==='CharacterMesh'&&x.meshid)?.meshid;
+    if(!id)throw Error('Ce torse ne contient pas de version R6.');
+    result={slot:prop,points:meshData(await part(id,'torso'))}
+  }else{
+    let mesh=objs.find(x=>x.cls==='SpecialMesh')||objs.find(x=>x.cls==='MeshPart');
+    if(!mesh)throw Error('Aucun accessoire rigide R6 détecté.');
+    const ref=mesh.textureid||mesh.texturecontent;
+    let [geo,img]=await Promise.all([part(mesh.meshid||mesh.meshcontent,'mesh'),objectID(ref)?part(ref,'texture'):null]);
+    result=wearable(objs,it.type,meshData(geo),img?await createImageBitmap(new Blob([img])):null)
+  }
+  return {result,files:seen}
+}
+
+;
+let dummy,woman,bodyError='';
+async function loadDummy(){
+  try{
+    let response=await fetchResource('rig');
+    const parts=await fbxGeometry(await response.arrayBuffer());
+    let body=parts.find(m=>m.name==='R6'),head=parts.find(m=>m.name==='Head');
+    if(!body||!head)throw Error('Modèle R6 absent.');
+    let side=0;
+    for(let f of body.faces)for(let [n,u,v] of f)if(u>.39&&u<.62&&v>.125&&v<.365&&body.points[n][1]>199)side+=body.points[n][2];
+    let sign=side<0?-1:1;
+    for(let o of [body,head])o.points=o.points.map(([x,y,z])=>[x*.01*sign,y*.01,z*.01*sign]);
+    dummy={body,head}
+  }catch(e){bodyError=e.message}
+}
+async function loadWoman(){
+  if(!woman){try{woman=(await prepareWearable({id:86499666,type:27})).result.points}catch{woman=null}}
+}
+function clothesAtlas(s,leg){
+  let p=plate(1170,1118,s.skin);p.scale(2,2);
+  if(s.starter&&!s.shirt&&!s.pants){
+    for(let part of leg?[3,4]:[0,1,2])for(let side=0;side<6;side++){
+      let torso=part===0,right=part===1||part===3;
+      let x=(torso?[231,361,427,165,231,231]:right?[217,19,85,151,217,217]:[308,374,440,506,308,308])[side];
+      let y=torso?(side===4?8:side===5?206:74):(side===4?289:side===5?487:355);
+      let tex=panel(part,side,s);p.drawImage(tex,x-1,y-1,tex.width/4+2,tex.height/4+2)
+    }
+  }else if(leg){if(s.pants)p.drawImage(s.pants,0,0,585,559)}
+  else{
+    if(s.pants)p.drawImage(s.pants,0,0,s.pants.width,s.pants.height*.5,0,0,585,279.5);
+    if(s.shirt)p.drawImage(s.shirt,0,0,585,559)
+  }
+  if(!leg&&s.graphic)p.drawImage(s.graphic,231,74,128,128);
+  return p.canvas
+}
+function bodyMeshes(s){
+  if(!dummy)return baseModel(s);
+  let custom=s.customTorso||(s.torso==='woman'&&woman),groups=[[],[],[]],headTex=plate(1024,322,s.skin);
+  if(s.face)headTex.drawImage(s.face,351,0,322,322);
+  else if(!s.mask){headTex.fillStyle=headTex.strokeStyle='#19181b';for(let x of [459,565]){headTex.beginPath();headTex.ellipse(x,132,9,23,0,0,TAU);headTex.fill()}
+    headTex.lineWidth=9;headTex.lineCap='round';headTex.beginPath();headTex.moveTo(444,199);headTex.bezierCurveTo(466,254,557,254,580,199);headTex.stroke()}
+  for(let o of [dummy.body,dummy.head]){
+    const head=o===dummy.head;
+    for(let f of o.faces){
+      let [a,b,c]=f.map(k=>o.points[k[0]]),normal=norm(cross(vec(b,a),vec(c,a)));
+      let y=(a[1]+b[1]+c[1])/3,x=(a[0]+b[0]+c[0])/3,leg=y<2-1e-4||y<2.0001&&Math.abs(x)<1.001&&normal[1]>0;
+      let torso=!leg&&!head&&Math.abs(x)<1.00001&&f.some(v=>v[2]<.5);
+      if(custom&&torso)continue;
+      let out=groups[head?2:leg?1:0];
+      const angles=f.map(([j])=>Math.atan2(o.points[j][0],o.points[j][2])/TAU+.5);
+      for(let j=0;j<3;j++){
+        let [n,u,v]=f[j],[px,py,pz]=o.points[n],nn=normal;
+        if(head){
+          u=angles[j];if(Math.max(...angles)-Math.min(...angles)>.5&&u<.5)u=1;
+          v=clamp(4.99-py);nn=norm([px,(py-4.5)*Math.pow(Math.abs(py-4.5)*1.76,3),pz])
+        }else if(torso&&s.torso==='woman'&&!custom)px*=1-.218*Math.exp(-((py-2.75)**2)/.26);
+        out.push(px,py,pz,...nn,u,v,leg?1-.12*Math.pow(1-clamp(py/2),10):1)
+      }
+    }
+  }
+  if(custom){
+    const bounds=[0,1,2].map(n=>custom.reduce(([a,b],v)=>[Math.min(a,v[n]),Math.max(b,v[n])],[Infinity,-Infinity]));
+    const nativeUV=custom.every(pt=>pt[6]>=.26&&pt[6]<=.965&&pt[7]>=0&&pt[7]<.51);
+    for(let pt of custom){
+      let [x,y,z]=bounds.map(([a,b],i)=>((pt[i]-a)/(b-a)-.5)*(i===2?1:-2));
+      y=3-y;z=-z;
+      let [nx,ny,nz]=[-pt[3],pt[4],-pt[5]],u=pt[6],v=pt[7];
+      if(!nativeUV){
+        let top=Math.abs(ny)>.72,side=!top&&Math.abs(nx)>Math.abs(nz);
+        u=(top?295+x*64:side?(nx>0?393-z*64:197+z*64):(nz>0?295+x*64:491-x*64))/585;
+        v=(top?(ny>0?40-z*64:238+z*64):138-(y-3)*64)/559
+      }
+      groups[0].push(x,y,z,nx,ny,nz,u,v,1)
+    }
+  }
+  return groups.map((v,i)=>({vertices:new Float32Array(v),texture:i===2?headTex.canvas:clothesAtlas(s,i===1)}))
+}
+function dress(s){
+  const cfg={...s,shirt:media(s.shirt),pants:media(s.pants),face:media(s.face)},extra=[];
+  for(const item of s.items){
+    let fit=media(item.resource);if(!fit)continue;
+    if(fit.vertices){extra.push(fit);if(item.type===42)cfg.mask=true}
+    else if(fit.slot==='torso')cfg.customTorso=fit.points;
+    else cfg[fit.slot]=fit.texture
+  }
+  return bodyMeshes(cfg).concat(extra)
+}
+async function equip(s,ids){
+  if(s.model)return msg('Retire l’avatar complet pour équiper le rig R6.');
+  if(pending.has(s))return msg('Import en cours.');
+  if(ids.length>20)return msg('Ajoute au maximum 20 objets par tenue.');
+  let status=$('#status');pending.add(s);
+  const items=s.items.slice(),errors=[];
+  let added=0;
+  try{
+    for(let id of ids){
+      if(items.some(a=>a.id===id&&a.resource))continue;
+      const used=project.clips.flatMap(c=>c.items).find(a=>a.id===id&&a.resource);
+      if(used){
+        for(let j=items.length-1;j>=0;j--)if(items[j].id===id||[2,11,12,18,27].includes(used.type)&&used.type===items[j].type)items.splice(j,1);
+        items.push({...used});added++;continue
+      }
+      if(status)status.textContent='Recherche de l’objet '+id+'…';
+      try{
+        const it=await (await fetchResource('item/'+id)).json();
+        if(!Object.hasOwn(types,it.type))throw Error('Catégorie '+it.type+' incompatible avec le rig R6.');
+        let asset;
+        try{asset=await prepareWearable(it)}
+        catch(e){
+          errors.push(it.name+' · '+e.message);
+          if(!items.some(x=>x.id===id))items.push({...it,missing:true,problem:e.message});
+          continue
+        }
+        it.resource=crypto.randomUUID();it.slot=asset.result.slot;
+        baked.set(it.resource,{data:asset.result,k:'catalog',type:it.type,files:asset.files,name:it.name});
+        for(let j=items.length-1;j>=0;j--)if(items[j].id===id||[2,11,12,18,27].includes(it.type)&&it.type===items[j].type)items.splice(j,1);
+        items.push(it);added++
+      }catch(e){errors.push(id+' · '+e.message)}
+    }
+    if(!project.clips.includes(s))return;
+    if(added||items.length!==s.items.length){
+      remember();s.items=items;if(added)s.starter=false;
+      if(items.some(x=>x.type===27&&x.resource))s.torso='woman';
+      reset()
+    }
+    if(errors.length){if($('#status'))$('#status').textContent=errors.join(' ');msg(errors[0])}
+    else msg(added?added+' objet'+(added===1?' équipé':'s équipés'):'Déjà équipé.')
+  }finally{pending.delete(s)}
+}
+
+;
 const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)];
 const preview=$('#preview'),engine=renderer(),work=surface(540,960),baked=new Map();
 const smooth=n=>clamp(n)**2*(3-2*clamp(n)),pad=n=>String(n).padStart(2,'0'),duration=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' s';
 const clock=t=>pad(Math.floor(t/60))+':'+pad(Math.floor(t%60))+'.'+pad(Math.floor((t+.00001)*100%100));
 const palette=['#9880de','#dd83b2','#eb8276','#f3b863','#78c69a','#76a9e3','#8891a5','#282836'];
-const price=s=>s.price!==''?s.price:s.items.length&&s.items.every(i=>i.price!=null)?s.items.reduce((a,b)=>a+b.price,0):'';
+const price=s=>s.price!==''?s.price:s.items.length&&s.items.every(i=>i.price!=null&&!i.missing)?s.items.reduce((a,b)=>a+b.price,0):'';
 const newClip=(i=0)=>({id:crypto.randomUUID(),torso:'classic',skin:'#FFDBB8',bg:palette[i%8],speed:1,length:8,code:'',price:'',angle:0,starter:true,flat:false,items:[],zoom:1});
 function fresh(){return {version:1,title:'Sans titre',clips:[newClip()],intro:2.2,end:2.8,headline:'OUTFITS',transition:'blur',blend:.35,fadeIn:.25,fadeOut:.55,volume:.8,offset:0,aIn:.6,aOut:1.2,fps:60}}
 let project=fresh(),index=0,time=0,tab='look',editing=true,manual=-.34,playing=false,muted=false,loop=false,busy=false;
@@ -327,8 +655,8 @@ function badge(p,value){
 function scene(p,s,angle,code=true){
   p.setTransform(p.canvas.width/1080,0,0,p.canvas.height/1920,0,0);
   background(p,s,angle);
-  const key=s.model||[s.skin,s.torso,s.starter,s.shirt,s.pants,s.face].join('|');
-  engine.draw(p,key,()=>s.model?media(s.model):baseModel({...s,shirt:media(s.shirt),pants:media(s.pants),face:media(s.face)}),angle+(s.flip?Math.PI:0),s.zoom);
+  const key=s.model||[s.skin,s.torso,s.starter,s.shirt,s.pants,s.face,...s.items.map(i=>i.resource)].join('|');
+  engine.draw(p,key,()=>s.model?media(s.model):dress(s),angle+(s.flip?Math.PI:0),s.zoom);
   if(s.code&&code)titleText(p,s.code,292,116);badge(p,price(s))
 }
 function centerImage(p,img,cx,cy,w,h,cover=false){
@@ -439,7 +767,7 @@ function timeline(){
 }
 function cursor(){
   $('#elapsed').textContent=clock(time);$('#needle').style.left=100*time/total()+'%';$('#seek').value=time;
-  let j=segments().findIndex(s=>s.at===position(time).at);
+  let now=position(time);let j=segments().findIndex(s=>s.at===now.at);
   $$('#blocks>div').forEach((el,i)=>el.classList.toggle('now',j===i))
 }
 function thumbnail(i){
@@ -455,9 +783,9 @@ function clips(){
 function options(keep=false){
   let o=$('#options'),prev=keep?o.scrollTop:0,s=current(),a=baked.get(s.model),attached=s.items.length>0;
   $('#tabs').innerHTML=[['look','Tenue'],['objects','Objets'],['edit','Montage']].map(([v,t])=>`<button data-act="tab:${v}" class="${tab===v?'on':''}">${t}${v==='objects'&&attached?' ('+s.items.length+')':''}</button>`).join('');
-  if(tab==='look')o.innerHTML=`<div class="group"><h2>Tenue ${pad(index+1)}<span class="spacer"></span><span class="tag">${s.model?'3D':'R6'}</span></h2>
-  ${s.model&&!attached?'<p class="hint">Le corps et la peau sont intégrés au modèle importé.</p>':'<label>Torse</label>'+choices('torso',{classic:'Classique',woman:'Woman'})+color('skin','Couleur de peau')}
-  ${s.model?toggle('flip','Inverser de 180°'):''}
+  if(tab==='look')o.innerHTML=`<div class="group"><h2>Tenue ${pad(index+1)}<span class="spacer"></span><span class="tag">${s.model?'3D':dummy?'R6':bodyError?'Local':'R6…'}</span></h2>
+  ${s.model?'<p class="hint">Le corps et la peau sont intégrés au modèle importé.</p>':'<label>Torse</label>'+choices('torso',{classic:'Classique',woman:'Woman'})+color('skin','Couleur de peau')}
+  ${s.model?toggle('flip','Inverser de 180°'):s.torso==='woman'&&!woman?'<small>Torse local en attendant le modèle Roblox.</small>':''}
   ${range('speed','Vitesse de rotation',-2,3,.25,'×')}
   ${range('length','Durée',1,20,.25,' s')}
   </div><div class="group"><div class="row"><h3>${ic('Palette')}Fond</h3><div class="field hex"><input aria-label="Couleur du fond" type="color" data-k="bg" value="${s.bg}"><input id="bgHex" maxlength="7" data-hex="bg" aria-label="Fond hexadécimal" value="${s.bg}"></div></div>
@@ -467,10 +795,9 @@ function options(keep=false){
   <div class="group"><h3>${ic('Frame')}Cadrage</h3>${range('zoom','Échelle',.65,1.12,.01,' %',100)}${range('angle','Angle initial',-180,180,1,'°')}</div>`;
   if(tab==='objects')o.innerHTML=`<div class="group"><h3>${ic('Package')}Catalogue Roblox</h3>
   <form class="addRow" id="catalog"><input type="text" name="ids" aria-label="ID ou lien Roblox" placeholder="ID ou lien Roblox" required autocomplete="off"><button type="submit" class="primary" title="Équiper">${ic('Plus')}</button></form>
-  <p class="hint">Colle un ou plusieurs liens du catalogue pour habiller la tenue ${pad(index+1)}.</p>
-  ${connected()?'<p class="hint">Module Chrome connecté</p>':btn('Download','setup','Configurer l’essayage','link','Configurer l’essayage')}
+  <p class="hint">Colle des liens ou des ID séparés par des espaces. Placement automatique sur la tenue ${pad(index+1)}.</p>
   <div id="status" role="status" class="hint"></div>
-  <div class="items">${s.items.map(item=>`<div class="row"><span class="fill">${cut(item.name)}<small>${item.price==null?'Prix inconnu':item.price+' R$'}</small></span>${btn('X','drop:'+item.id,'Retirer')}</div>`).join('')}</div>${attached?btn('Trash2','remove:model','Retirer la tenue Roblox','outline','Retirer les objets'):''}</div>
+  <div class="items">${s.items.map(item=>`<div class="row"><span class="fill">${cut(item.name)}<small>${esc(types[item.type][0])} · ${item.price==null?'Prix inconnu':item.price+' R$'}</small>${item.missing?'<div class="alert">Non équipé · '+esc(item.problem)+'</div>':item.local?'<small> · Texture locale</small>':''}${(item.missing||item.local)&&localSlots[item.type]?btn('ImagePlus','map:'+item.id,'Associer ma texture','link',item.local?'Remplacer la texture':'Associer ma texture'):''}</span>${btn('X','drop:'+item.id,'Retirer')}</div>`).join('')}</div>${attached?btn('Trash2','clearItems','Retirer la tenue Roblox','outline','Retirer les objets'):''}</div>
   <div class="group"><h3>${ic('Shirt')}Textures locales</h3><p class="hint">Utilise des vêtements classiques de 585 × 559 px et un visage transparent sur le rig R6 local.</p>
   ${s.model?'<p class="hint">Retire le modèle 3D pour retrouver le rig local.</p>':['shirt','pants','face'].map(mediaRow).join('')+(!s.shirt&&!s.pants?toggle('starter','Tenue RayroStudio'):'')}</div>
   <div class="group"><h3>${ic('Box')}Avatar complet</h3><p class="hint">Sélectionne ensemble le modèle OBJ, son fichier MTL et ses textures.</p>${!attached?mediaRow('model'):''}</div>`;
@@ -497,8 +824,8 @@ function insert(duplicate){
 function move(from,to){if(to<0||to>=project.clips.length||from===to)return;remember();const [s]=project.clips.splice(from,1);project.clips.splice(to,0,s);index=to;reset()}
 function tweak(k,v,redraw=false){
   pause();let s=slot(k);if(s[k]===v)return;
-  if(s.items?.length&&['skin','torso'].includes(k)){if(redraw)tryOn(s,s.items.map(it=>it.id),{[k]:v});return}
-  remember(k+index);s[k]=v;
+  
+  remember(k+index);s[k]=v;if(k==='torso')s.items=s.items.filter(i=>i.type!==27);
   if(s===project){editing=false;time=clamp(time,0,total());if(k==='intro'||k==='headline')time=project.intro*.68;if(k==='end')time=total()-project.end*.65;if(k==='fadeOut')time=total()-v*.4;if(k==='fadeIn')time=v*.45;if(['transition','blend'].includes(k)&&project.clips.length>1)time=start(1)}
   else{time=start(index);editing=true;if(k==='angle')manual=0}
   if(s===current()){
@@ -555,8 +882,9 @@ document.addEventListener('click',async e=>{
     case 'set':tweak(arg,val,true);break;
     case 'file':pick(arg);break;
     case 'remove':remember();delete slot(arg)[arg];if(arg==='model'){s.items=[];s.flip=false}reset();break;
-    case 'setup':setupBridge();break;
-    case 'drop':{let ids=s.items.map(it=>it.id).filter(id=>id!==+arg);if(ids.length)tryOn(s,ids);else{remember();s.items=[];delete s.model;s.flip=false;reset()}break}
+    case 'map':replaceTexture(s,s.items.find(i=>i.id===+arg));break;
+    case 'clearItems':remember();if(s.items.some(i=>i.type===27))s.torso='classic';s.items=[];reset();break;
+    case 'drop':remember();if(s.items.find(it=>it.id===+arg)?.type===27)s.torso='classic';s.items=s.items.filter(it=>it.id!==+arg);reset();break;
     case 'back':case 'forward':{pause();let a=segments(),i=a.findIndex(p=>p.at===position(time).at);editing=false;time=a[clamp(i+(act==='back'?-1:1),0,a.length-1)].at;selectAtTime();paint();break}
     case 'play':play();break;
     case 'mute':muted=!muted;el.innerHTML=ic(muted?'VolumeX':'Volume2');if(playing){stopMusic();playMusic(time)}break;
@@ -566,7 +894,7 @@ document.addEventListener('click',async e=>{
     case 'record':record();break;
     case 'cancel':cancelExport();break;
     case 'close':modal.close();break;
-    case 'module':bridgeZip();break
+
   }
 });
 let drag,rotate;
@@ -614,10 +942,10 @@ async function bake(k,files,flip=false,id=crypto.randomUUID()){
   baked.set(id,{k,name:files[0].name,data,files,flip});return id
 }
 function required(p){
-  let ids=new Set([p.logo,p.outro,p.music]);for(let s of p.clips)for(let k of ['face','shirt','pants','model'])ids.add(s[k]);
+  let ids=new Set([p.logo,p.outro,p.music]);for(let s of p.clips)for(let k of ['face','shirt','pants','model'])ids.add(s[k]);for(let s of p.clips)for(let it of s.items)ids.add(it.resource);
   ids.delete(undefined);return [...ids]
 }
-function snapshot(){return {p:structuredClone(project),assets:required(project).map(id=>{let {k,files,flip}=baked.get(id);return {id,k,files,flip}})}}
+function snapshot(){return {p:structuredClone(project),assets:required(project).map(id=>{let {k,files,flip,type}=baked.get(id);return {id,k,files,flip,type}})}}
 async function backup(){
   try{
     let snap=snapshot();
@@ -630,7 +958,7 @@ function validate(p){
   for(let [k,v] of Object.entries(fresh()))if(typeof v==='number'&&(!Number.isFinite(p[k])||p[k]<0||p[k]>100000))throw Error('Durée ou paramètre incorrect.');
   if(![30,60].includes(p.fps)||p.intro<.5||p.end<1||p.volume>1||typeof p.headline!=='string')throw Error('Paramètres invalides.');
   for(let s of p.clips){
-    if(!hex(s.skin)||!hex(s.bg)||!Array.isArray(s.items)||s.items.some(i=>!Number.isSafeInteger(i.id)||i.id<=0)||typeof s.code!=='string'||!(s.price===''||/^\d{1,7}$/.test(s.price))||!['angle','speed','length','zoom'].every(k=>Number.isFinite(s[k]))||s.length<1||s.length>20)throw Error('Tenue invalide.')
+    if(!hex(s.skin)||!hex(s.bg)||!Array.isArray(s.items)||s.items.some(i=>!Number.isSafeInteger(i.id)||i.id<=0||!Object.hasOwn(types,i.type)||!(i.price==null||Number.isFinite(i.price)))||typeof s.code!=='string'||!(s.price===''||/^\d{1,7}$/.test(s.price))||!['angle','speed','length','zoom'].every(k=>Number.isFinite(s[k]))||s.length<1||s.length>20)throw Error('Tenue invalide.')
   }
 }
 async function restore({p,assets},external=false){
@@ -638,7 +966,14 @@ async function restore({p,assets},external=false){
   for(let a of assets){
     if(!required(p).includes(a.id)||typeof a.id!=='string')throw Error('Référence de média invalide.');
     let files=external?a.files.map(f=>new File([decodeURL(f.data)],f.name)):a.files;
-    let id=await bake(a.k,files,a.flip);
+    let id;
+    if(a.k==='mapped'){
+      id=await mapTexture(a.type,files[0]);
+      for(let s of p.clips)for(let it of s.items)if(it.resource===a.id)it.resource=id;
+    }else if(a.k==='catalog'){
+      id=crypto.randomUUID();const entry=await prepareWearable({type:a.type},files);
+      baked.set(id,{...a,files,data:entry.result});for(let s of p.clips)for(let it of s.items)if(it.resource===a.id)it.resource=id;
+    }else id=await bake(a.k,files,a.flip);
     for(let o of [p,...p.clips])for(let k of ['music','logo','outro','shirt','pants','face','model'])if(o[k]===a.id)o[k]=id
   }
   if(required(p).some(id=>!baked.has(id)))throw Error('Média manquant.');
@@ -659,13 +994,15 @@ function commit(){
 }
 window.addEventListener('pagehide',commit);
 async function boot(){
+  const ready=Promise.allSettled([loadDummy(),loadWoman()]);
   let restoreError=false;
+  if(new URLSearchParams(location.search).has('sans-sauvegarde')){await ready;reset();return}
   try{
     db=await new Promise((res,rej)=>{let r=indexedDB.open('RayroVideo1',1);r.onupgradeneeded=()=>r.result.createObjectStore('projects');r.onsuccess=()=>res(r.result);r.onerror=rej});
     let last=await new Promise((res,rej)=>{let r=db.transaction('projects').objectStore('projects').get('latest');r.onsuccess=()=>res(r.result);r.onerror=rej});
     if(last)await restore(last)
   }catch{restoreError=!!db;db=null}
-  reset();if(restoreError)msg('Le brouillon n’a pas pu être lu. Sauvegarde automatique suspendue.')
+  reset();await ready;engine.clear();if(!busy){project.clips.forEach((s,i)=>thumbnail(i));paint();if(!document.activeElement?.matches('input'))options(true)}if(restoreError)msg('Le brouillon n’a pas pu être lu. Sauvegarde automatique suspendue.')
 }
 function pick(k){
   let input=$('#files');input.value='';input.accept=k==='music'?'audio/*,video/mp4,.m4a,.wav,.mp3':k==='project'?'.rayro':k==='model'?'.obj,.mtl,.jpg,.jpeg,.png,.webp':'image/png,image/webp,image/jpeg';input.multiple=k==='model';
@@ -676,54 +1013,44 @@ function pick(k){
       if(k==='project'){await restore(JSON.parse(await files[0].text()),true);reset();return}
       let id=await bake(k,files);if(target!==slot(k))return;remember();target[k]=id;
       if(k==='music')project.offset=0;
+      if(['shirt','pants','face'].includes(k))target.items=target.items.filter(i=>i.missing||localSlots[i.type]!==k);
       if(k==='model'){target.items=[];target.flip=false}
       if(['music','outro','logo'].includes(k))tab='edit';reset();
       if(['logo','outro'].includes(k)){editing=false;time=k==='logo'?project.intro*.68:total()-project.end*.65;paint()}
     }catch(err){msg(err.message||'Format non reconnu.')}
   };input.click()
 }
-let bridge=false;
-const connected=()=>bridge;
-window.addEventListener('message',e=>{
-  if(e.source!==window||e.origin!==location.origin||e.data?.type!=='rayro-ready')return;
-  bridge=true;if(tab==='objects'&&!$('#catalog input')?.value)options(true)
-});
-if(location.protocol==='https:')window.postMessage({type:'rayro-ping'},location.origin);
-function setupBridge(){dialog('Essayage Roblox',`<p>Le module Rayro Fit utilise l’essayage 3D de Roblox dans Chrome. Il ne lit pas ton cookie et ne modifie pas ton avatar.</p>
-<ol><li>Décompresse RayroFit.zip.</li><li>Dans <b>chrome://extensions</b>, active le mode développeur puis charge le dossier décompressé.</li><li>Connecte-toi sur Roblox et actualise cette page.</li></ol><p>L’accès dépend de la disponibilité de l’essayage R6 chez Roblox. Les textures et modèles locaux fonctionnent sans module.</p>${btn('Download','module','Télécharger Rayro Fit','primary','Télécharger Rayro Fit')}`)}
 function itemID(v){
   if(/^\d+$/.test(v))return Number(v);
   try{const u=new URL(/^https?:/.test(v)?v:'https://'+v);if(!/(^|\.)roblox\.com$/i.test(u.hostname))return 0;return Number(u.pathname.match(/\/(?:catalog|library|asset|store\/asset)\/(\d+)/)?.[1]||u.searchParams.get('id'))}catch{return 0}
-}
-function bridgeRequest(data){
-  return new Promise((res,rej)=>{
-    const nonce=crypto.randomUUID(),timer=setTimeout(()=>{done();rej(Error('Délai dépassé. Vérifie Rayro Fit et ta connexion Roblox.'))},60000);
-    function done(){clearTimeout(timer);window.removeEventListener('message',receive)}
-    function receive(e){if(e.source!==window||e.origin!==location.origin||e.data?.type!=='rayro-result'||e.data.nonce!==nonce)return;done();if(e.data.error)rej(Error(e.data.error));else res(e.data)}
-    window.addEventListener('message',receive);window.postMessage({type:'rayro-try',nonce,...data},location.origin)
-  })
-}
-async function tryOn(s,ids,patch={}){
-  if(!bridge){options(true);return setupBridge()}
-  if(pending.has(s))return msg('Un essayage est déjà en cours.');
-  if(!ids.length||ids.length>20||ids.some(i=>!Number.isSafeInteger(i)||i<=0))return msg('Utilise 1 à 20 identifiants Roblox valides.');
-  if(s.model&&!s.items.length)return msg('Retire le modèle local avant l’essayage.');
-  const status=t=>{if($('#status'))$('#status').textContent=t};
-  pending.add(s);status('Chargement du rendu Roblox…');let cfg={...s,...patch};
-  try{
-    let r=await bridgeRequest({ids,skin:cfg.skin,woman:cfg.torso==='woman'});
-    const files=[new File([r.obj],'Rayro.obj'),new File([r.mtl],'Rayro.mtl'),...r.images.map(({name,data})=>new File([decodeURL(data)],name+'.png'))];
-    let id=await bake('model',files,true);
-    if(!project.clips.includes(s))return;
-    remember();Object.assign(s,patch,{model:id,items:r.items});reset();msg('Tenue Roblox appliquée.')
-  }catch(err){options(true);status(err.message);msg(err.message)}finally{pending.delete(s)}
 }
 document.addEventListener('submit',e=>{
   e.preventDefault();if(e.target.id!=='catalog')return;
   let ids=$('#catalog input').value.trim().split(/[,\s;]+/).map(itemID);
   if(ids.some(i=>!Number.isSafeInteger(i)||i<=0))return msg('Entre un ID numérique ou un lien du catalogue Roblox.');
-  tryOn(current(),[...new Set([...current().items.map(i=>i.id),...ids])])
+  equip(current(),[...new Set(ids)])
 })
+
+const localSlots={2:'graphic',11:'shirt',12:'pants',18:'face',42:'face'};
+async function mapTexture(type,file){
+  const slot=localSlots[type];if(!slot||file.size>16000000)throw Error('Sélectionne un PNG de moins de 16 Mo.');
+  const texture=await createImageBitmap(file);
+  if(['shirt','pants'].includes(slot)&&(texture.width!==585||texture.height!==559))throw Error('Le vêtement doit mesurer 585 × 559 px.');
+  const id=crypto.randomUUID();baked.set(id,{k:'mapped',type,files:[file],data:{slot,texture},name:file.name});return id
+}
+function replaceTexture(s,item){
+  const input=$('#files');input.value='';input.accept='image/png,image/webp,image/jpeg';input.multiple=false;
+  input.onchange=async()=>{
+    const file=input.files[0];if(!file)return;
+    try{
+      const resource=await mapTexture(item.type,file);
+      if(!s.items.includes(item))return;
+      remember();item.resource=resource;item.local=true;delete item.missing;delete item.problem;
+      s.items=s.items.filter(i=>i===item||i.missing||localSlots[i.type]!==localSlots[item.type]);
+      s.starter=false;reset();msg('Texture associée au projet.')
+    }catch(e){msg(e.message)}
+  };input.click()
+}
 
 ;
 // ISO BMFF muxer for constant-rate AVC (no B-frames) and AAC-LC.
@@ -765,7 +1092,7 @@ function cancelExport(){cancelled=true;if(rec?.state==='recording')rec.stop()}
 modal.oncancel=e=>{if(busy){e.preventDefault();cancelExport()}};
 function exportDialog(){
   if(pending.size)return msg('Attends la fin de l’essayage.');
-  dialog('Exporter la vidéo',`<p>Format vertical · 1080 × 1920 · ${duration(total())}</p><div class="segments"><button class="${project.fps===30?'on':''}" id="slow">30 i/s</button><button class="${project.fps===60?'on':''}" id="fast">60 i/s</button></div><p>${project.music?'Musique et fondus inclus.':'Vidéo sans musique.'} Le fichier est créé sur cet appareil.</p>${btn('Download','record','Lancer l’export','primary','Lancer l’export')}`);
+  dialog('Exporter la vidéo',`${project.clips.some(s=>s.items.some(i=>i.missing))?'<p class="alert">Certains objets sont indisponibles. Seuls les objets visibles dans l’aperçu seront exportés.</p>':''}<p>Format vertical · 1080 × 1920 · ${duration(total())}</p><div class="segments"><button class="${project.fps===30?'on':''}" id="slow">30 i/s</button><button class="${project.fps===60?'on':''}" id="fast">60 i/s</button></div><p>${project.music?'Musique et fondus inclus.':'Vidéo sans musique.'} Le fichier est créé sur cet appareil.</p>${btn('Download','record','Lancer l’export','primary','Lancer l’export')}`);
   for(let id of ['slow','fast'])$('#'+id).onclick=()=>{project.fps=id==='slow'?30:60;save();exportDialog()}
 }
 function progress(f){if($('#progress')){$('#progress').value=f;$('#pct').textContent=Math.round(100*f)+' %'}}
@@ -859,8 +1186,7 @@ async function record(){
   }catch(e){modal.close();if(!cancelled)msg(e.message)}finally{busy=false;paint()}
 }
 
-;function bridgeZip(){download(decodeURL('data:application/zip;base64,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'),'RayroFit.zip')}
-boot();
+;boot();
 })();
 </script>
 </body></html>
