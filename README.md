@@ -15,6 +15,8 @@ Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accè
 3. Choisir la période et la provenance. Survoler ou toucher la vente pour connaître le canal. Une expérience est identifiée via sa place puis son univers. Le site Roblox, le Marketplace et les origines manquantes restent distincts.
 4. Ouvrir un article pour étudier ses prix, son revenu net, les sources et les acheteurs déjà observés, ou l’envoyer au montage. Les prix inconnus sont exclus des calculs de prix. Les périodes non importées peuvent affecter les comparaisons.
 
+Les archives mensuelles officielles dont le nom contient le groupe et le mois sont vérifiées après import pour les mois terminés en UTC. Les dates, articles, prix, revenus et provenances du fichier doivent correspondre à ceux du serveur. Dans **Données disponibles**, les éventuelles anciennes lignes sans prix peuvent être mises de côté ou réintégrées. Les acheteurs ne sont jamais fusionnés sur la seule base d’un horaire proche.
+
 Les acheteurs sont pseudonymisés par groupe côté serveur. Les imports successifs réconcilient les ventes du flux et les exports détaillés. Le flux de [transactions de groupe](https://create.roblox.com/docs/cloud/reference/features/groups-legacy) dépend encore d’une session Roblox. Le formulaire de profil refuse les cookies Roblox. La synchronisation toutes les 15 minutes n’est proposée que si le déploiement privé dispose déjà d’un secret serveur dédié à ce groupe (`SALES_<id du groupe>`). Une session Roblox donne des droits étendus et peut être révoquée par Roblox. Privilégier les relevés pour éviter de confier une session au serveur.
 
 ### Montage

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { Link2, Undo2, LoaderCircle } from '@lucide/vue'
+import type { Statement } from '../shared/statements'
 import type { Sale } from '../shared/model'
 import { matches, type SaleMatch } from '../shared/reconcile'
 import { api, fmt } from './state'
@@ -10,6 +11,31 @@ const busy = ref(false),
   error = ref(''),
   checking = ref(true)
 const applied = ref<SaleMatch[]>([])
+const reports = ref<Statement[]>([])
+const monthName = (month: string) =>
+  new Date(month + '-01T00:00:00Z').toLocaleString('fr-FR', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+async function preference(r: Statement) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await api(
+      'sales/reports',
+      { action: r.preferred ? 'restore' : 'prefer', month: r.month, signature: r.signature, confirm: true },
+      props.pid,
+    )
+    await refresh()
+    emit('reload')
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
 const suggestions = computed(() => matches(props.rows))
 const stamp = (at: number) =>
   new Date(at).toLocaleString('fr-FR', {
@@ -22,7 +48,12 @@ const stamp = (at: number) =>
   })
 async function refresh() {
   try {
-    applied.value = await api<SaleMatch[]>('sales/links', undefined, props.pid)
+    const [links, months] = await Promise.all([
+      api<SaleMatch[]>('sales/links', undefined, props.pid),
+      api<Statement[]>('sales/reports', undefined, props.pid),
+    ])
+    applied.value = links
+    reports.value = months
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -47,6 +78,41 @@ async function change(s: SaleMatch, action: 'link' | 'unlink') {
 </script>
 <template>
   <div class="stack tight review">
+    <div v-if="reports.length" class="stack tight">
+      <h3>Relevés mensuels vérifiés</h3>
+      <p class="muted">
+        Les dates, articles, prix, revenus et provenances ont été comparés aux fichiers importés. Les lignes
+        sans prix restent disponibles.
+      </p>
+      <div v-for="r in reports" :key="r.month" class="month">
+        <div class="row between wraprow">
+          <b>{{ monthName(r.month) }}</b
+          ><span>{{ fmt(r.count) }} ventes · {{ fmt(r.net) }} R$</span>
+        </div>
+        <details v-if="r.candidates.length" :open="!r.preferred">
+          <summary>
+            {{ r.candidates.length }} ligne{{ r.candidates.length > 1 ? 's' : '' }}
+            {{ r.preferred ? 'hors total' : 'à vérifier' }}
+          </summary>
+          <div class="card review-item">
+            <small
+              >Des lignes plus anciennes sans prix correspondent à des ventes du relevé. Leurs horaires ou
+              leurs identifiants diffèrent. Donner la priorité au relevé les écarte des totaux sans fusionner
+              les acheteurs.</small
+            >
+            <div v-for="row in r.candidates" :key="row.item + ':' + row.at">
+              <b>{{ row.name }}</b
+              ><small>{{ stamp(row.at) }} UTC · {{ fmt(row.net) }} R$</small>
+            </div>
+            <button type="button" :disabled="busy" @click="preference(r)">
+              <Undo2 v-if="r.preferred" />{{
+                r.preferred ? 'Réintégrer les anciennes lignes' : 'Donner priorité au relevé'
+              }}
+            </button>
+          </div>
+        </details>
+      </div>
+    </div>
     <div class="row between">
       <h3>Rapprochement des ventes</h3>
       <LoaderCircle v-if="busy || checking" class="spin" />
@@ -90,6 +156,17 @@ async function change(s: SaleMatch, action: 'link' | 'unlink') {
 }
 .review-item button {
   margin-top: 5px;
+}
+.month {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.month summary {
+  margin-top: 7px;
+}
+.month .review-item small {
+  display: block;
 }
 summary {
   cursor: pointer;

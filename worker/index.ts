@@ -17,6 +17,7 @@ import {
   type Credential,
 } from '../shared/model'
 import { normalize } from '../shared/sales'
+import { type Statement, monthBounds, priorRows, statementSignature } from '../shared/statements'
 import { compatible, accountingWindow } from '../shared/reconcile'
 import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale } from './vault'
 import {
@@ -96,6 +97,7 @@ export class Studio extends DurableObject<Env> {
         CREATE TABLE IF NOT EXISTS docs(g TEXT,id TEXT,v TEXT,PRIMARY KEY(g,id));
         CREATE TABLE IF NOT EXISTS sales(g TEXT,id TEXT,t INTEGER,v TEXT,PRIMARY KEY(g,id));
         CREATE INDEX IF NOT EXISTS sale_order ON sales(g,t DESC,id);
+        CREATE TABLE IF NOT EXISTS statement_skips(g TEXT,id TEXT,month TEXT,PRIMARY KEY(g,id));
         CREATE TABLE IF NOT EXISTS sale_alias(g TEXT,alias TEXT,id TEXT,PRIMARY KEY(g,alias));
         CREATE INDEX IF NOT EXISTS sale_link ON sale_alias(g,id);
         CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,kind TEXT,data BLOB);
@@ -440,6 +442,83 @@ export class Studio extends DurableObject<Env> {
       }
       return reply(ids.map((x) => known[x]).filter(Boolean))
     }
+    if (path === 'sales/reports') {
+      const storageKey = 'statements:' + p.group
+      const versionKey = 'salesVersion:' + p.group
+      const all = this.get<Record<string, Statement>>(storageKey) || {}
+      if (!post) return reply(Object.values(all).sort((a, b) => b.month.localeCompare(a.month)))
+      const body = await jsonBody(req, 1800)
+      const month = limited(body.month, 7, 7),
+        period = monthBounds(month)
+      check(period && period.until <= now, 'Choisis un mois terminé en UTC.')
+      const previous = all[month]
+      if (body.action === 'restore') {
+        check(previous?.preferred && body.confirm === true, 'Confirme la restauration des anciennes lignes.')
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec('DELETE FROM statement_skips WHERE g=? AND month=?', p.group, month)
+          previous.preferred = false
+          this.put(storageKey, all)
+          this.put(versionKey, (this.get<number>(versionKey) || 0) + 1)
+        })
+        return reply(previous)
+      }
+      check(body.action === 'check' || body.action === 'prefer')
+      const signature = limited(body.signature, 64, 64)
+      const version = this.get<number>(versionKey) || 0
+      const rows = this.sql
+        .exec<{ v: string; linked: number }>(
+          'SELECT s.v, EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.id=s.id) AS linked FROM sales s WHERE s.g=? AND t>=? AND t<? AND NOT EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.alias=s.id) ORDER BY t DESC,id',
+          p.group,
+          period.from,
+          period.until,
+        )
+        .toArray()
+        .map((r) => ({ ...JSON.parse(r.v), linked: !!r.linked }) as Sale)
+      const posted = rows.filter((s) => s.price !== null)
+      check(
+        posted.length && (await statementSignature(posted)) === signature,
+        'Les ventes détaillées de ce mois diffèrent du fichier. Aucune ligne écartée.',
+        409,
+      )
+      check(
+        (this.get<number>(versionKey) || 0) === version,
+        'Les ventes ont changé. Relance la vérification.',
+        409,
+      )
+      const prior = priorRows(rows)
+      const candidates = prior.map(({ at, name, net, item }) => ({ at, name, net, item }))
+      const unchanged =
+        previous?.signature === signature &&
+        JSON.stringify(previous.candidates) === JSON.stringify(candidates)
+      if (body.action === 'prefer') {
+        check(
+          unchanged && body.confirm === true && prior.length > 0,
+          'Vérifie les lignes avant de les écarter.',
+          409,
+        )
+      }
+      let report: Statement = {
+        signature,
+        month,
+        count: posted.length,
+        net: posted.reduce((sum, s) => (s.status === 'cancelled' ? sum : sum + s.net), 0),
+        checked: now,
+        candidates,
+        preferred: !!(previous?.preferred && unchanged),
+      }
+      this.ctx.storage.transactionSync(() => {
+        if (previous?.preferred || body.action === 'prefer')
+          this.sql.exec('DELETE FROM statement_skips WHERE g=? AND month=?', p.group, month)
+        if (body.action === 'prefer' || report.preferred) {
+          for (const row of prior)
+            this.sql.exec('INSERT INTO statement_skips VALUES(?,?,?)', p.group, row.id, month)
+          report.preferred = true
+        }
+        this.put(storageKey, { ...all, [month]: report })
+        this.put(versionKey, version + 1)
+      })
+      return reply(report)
+    }
     if (path === 'sales/links') {
       if (!post) {
         // Both records remain stored for manually confirmed links, making each link reversible.
@@ -475,6 +554,13 @@ export class Studio extends DurableObject<Env> {
           }
           const feed = load(input.feed),
             statement = load(input.statement)
+          check(
+            !this.sql.exec('SELECT id FROM statement_skips WHERE g=? AND id=?', p.group, feed.id).toArray()
+              .length,
+            'Rétablis cette vente dans le relevé avant le rapprochement.',
+            409,
+          )
+          this.put('salesVersion:' + p.group, (this.get<number>('salesVersion:' + p.group) || 0) + 1)
           if (input.action === 'unlink') {
             this.sql.exec(
               'DELETE FROM sale_alias WHERE g=? AND alias=? AND id=?',
@@ -525,12 +611,24 @@ export class Studio extends DurableObject<Env> {
       }
       const offset = Number(q.get('offset') || 0)
       check(Number.isSafeInteger(offset) && offset >= 0)
+      const before = q.get('before'),
+        after = q.get('after')
+      const args: (string | number)[] = [p.group]
+      let boundary = ''
+      if (before !== null || after !== null) {
+        check(offset === 0 && before && after && /^\d{1,15}$/.test(before) && /^[\w+/]{22}$/.test(after))
+        boundary = ' AND s.t<=? AND (s.t<? OR s.id>?)'
+        args.push(Number(before), Number(before), after)
+      }
       const rows = this.sql
         .exec<{ v: string; linked: number }>(
-          `SELECT v,EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.id=s.id) AS linked FROM sales s
-            WHERE g=? AND NOT EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.alias=s.id)
-            ORDER BY t DESC,id LIMIT 2000 OFFSET ?`,
-          p.group,
+          'SELECT v,EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.id=s.id) AS linked FROM sales s ' +
+            'WHERE g=?' +
+            boundary +
+            ' AND NOT EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.alias=s.id)' +
+            ' AND NOT EXISTS(SELECT 1 FROM statement_skips skip WHERE skip.g=s.g AND skip.id=s.id)' +
+            ' ORDER BY t DESC,id LIMIT 2000 OFFSET ?',
+          ...args,
           offset,
         )
         .toArray()
@@ -758,12 +856,30 @@ export class Studio extends DurableObject<Env> {
           row.id = old.id
           if (row.price === null && old.price !== null) row.at = old.at
         }
-        const value = JSON.stringify(old ? mergeSale(old, row) : row)
+        const merged = old ? mergeSale(old, row) : row
+        const value = JSON.stringify(merged)
         if (prev?.v === value) continue
+        if (
+          old &&
+          old.price === null &&
+          (merged.price !== null || merged.source !== 'Autre' || merged.status !== 'other')
+        ) {
+          const hidden = this.sql
+            .exec<{ month: string }>('SELECT month FROM statement_skips WHERE g=? AND id=?', p.group, old.id)
+            .toArray()[0]
+          if (hidden) {
+            this.sql.exec('DELETE FROM statement_skips WHERE g=? AND month=?', p.group, hidden.month)
+            const reports = this.get<Record<string, Statement>>('statements:' + p.group) || {}
+            delete reports[hidden.month]
+            this.put('statements:' + p.group, reports)
+          }
+        }
         this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?)', p.group, row.id, row.at, value)
         if (prev) updated++
         else added++
       }
+      if (added || updated)
+        this.put('salesVersion:' + p.group, (this.get<number>('salesVersion:' + p.group) || 0) + 1)
     })
     return { added, updated, count: raw.length }
   }

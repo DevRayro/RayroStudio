@@ -29,6 +29,7 @@ import {
   Star,
   Info,
 } from '@lucide/vue'
+import { monthlyStatement } from '../shared/statements'
 import { today, type Game, type Sale, type Product } from '../shared/model'
 import { parseData, by, day, summarize, escapeCsv } from '../shared/sales'
 import {
@@ -329,10 +330,20 @@ async function enrich() {
 async function load() {
   const all: Sale[] = []
   try {
-    for (let i = 0; ; i += 2000) {
-      const batch = await api<Sale[]>('sales?offset=' + i, undefined, pid)
-      all.push(...batch)
+    let cursor = ''
+    const seen = new Set<string>()
+    for (;;) {
+      const batch = await api<Sale[]>('sales' + cursor, undefined, pid)
+      for (const row of batch) {
+        if (seen.has(row.id)) continue
+        seen.add(row.id)
+        all.push(row)
+      }
       if (batch.length < 2000) break
+      const end = batch[batch.length - 1]
+      const next = '?before=' + end.at + '&after=' + encodeURIComponent(end.id)
+      if (cursor === next) throw Error('Les ventes ont changé pendant le chargement. Actualise la page.')
+      cursor = next
     }
     sales.value = all
     void enrich()
@@ -361,7 +372,9 @@ async function add(files: FileList | File[] | null) {
   err.value = ''
   busy.value = true
   let added = 0,
-    updated = 0
+    updated = 0,
+    review = false,
+    verified = 0
   try {
     for (const f of files) {
       progress.value = 'Lecture de ' + f.name
@@ -372,9 +385,23 @@ async function add(files: FileList | File[] | null) {
         added += r.added
         updated += r.updated
       }
+      const proof = await monthlyStatement(f.name, group.group, input)
+      if (proof) {
+        progress.value = 'Vérification du relevé de ' + proof.month
+        const report = await api('sales/reports', { action: 'check', ...proof }, pid)
+        verified++
+        if (report.candidates.length && !report.preferred) review = true
+      }
     }
     imports.value = false
-    notify(fmt(added) + ' ventes ajoutées · ' + fmt(updated) + ' mises à jour')
+    if (review) opening.value = true
+    notify(
+      fmt(added) +
+        ' ventes ajoutées · ' +
+        fmt(updated) +
+        ' mises à jour' +
+        (verified ? ' · ' + fmt(verified) + ' relevé' + (verified > 1 ? 's vérifiés' : ' vérifié') : ''),
+    )
   } catch (e) {
     err.value = (e as Error).message
   } finally {

@@ -1,3 +1,4 @@
+import { monthlyStatement } from '../shared/statements'
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import { Miniflare, convertV4MiniflareOptions, Response as Reply } from 'miniflare'
 import { build } from 'esbuild'
@@ -316,6 +317,64 @@ test('manual duplicate decisions are scoped, reversible and preserve the more co
   expect(await items()).toHaveLength(3)
   expect(await json('sales/links')).toEqual([])
 })
+test('completed month cross-check is order independent, reversible and scoped to one group', async () => {
+  await json('profile', { group: '313' })
+  const group = '312'
+  await json('profile', { group })
+  const sales = 'sales?p=' + group,
+    endpoint = 'sales/reports?p=' + group
+  const base = { name: 'A', kind: 'FaceAccessory', net: 27, buyer: '1001', source: 'Autre', status: 'other' }
+  const at = Date.UTC(2025, 4, 7)
+  const old = [
+    { ...base, at, item: '701' },
+    { ...base, at: at + 50000, item: '702' },
+    { ...base, at: at + 50000, item: '703' },
+  ]
+  const official = old.map((r, i) => ({
+    ...r,
+    source: 'Jeu',
+    location: '123',
+    status: 'released',
+    price: 80,
+    buyer: i === 0 ? '1001' : '1002',
+    at: r.at + [644930, 1022, 8000][i],
+  }))
+  await json(sales, [...old, ...official])
+  const rows = await json(sales)
+  expect(rows.length).toBe(6)
+  const proof = await monthlyStatement('Sales_Group312_2025-05.csv (2).zip', group, official)
+  expect(proof.month).toBe('2025-05')
+  expect(await monthlyStatement('Sales_Group12_2025-05.csv.zip', group, official)).toBeUndefined()
+  expect(await monthlyStatement('Sales_Group312_2025-06.csv.zip', group, official)).toBeUndefined()
+  const check = { action: 'check', ...proof }
+  const prefer = { action: 'prefer', ...proof, confirm: true }
+  expect((await send(endpoint, prefer)).status).toBe(409)
+  expect((await send(endpoint, { ...check, signature: '0'.repeat(64) })).status).toBe(409)
+  expect((await send('sales/reports?p=313', check)).status).toBe(409)
+  const report = await json(endpoint, check)
+  expect(report.count).toBe(3)
+  expect(report.net).toBe(81)
+  expect(report.candidates).toHaveLength(2)
+  expect(JSON.stringify(report)).not.toContain('buyer')
+  expect((await send(endpoint, { ...prefer, confirm: false })).status).toBe(409)
+  expect((await json(endpoint, prefer)).preferred).toBe(true)
+  expect((await json(sales)).map((x) => x.item).sort()).toEqual(['701', '702', '703', '703'])
+  expect((await json(endpoint, check)).preferred).toBe(true)
+  expect(await json(sales, [...old, ...official])).toMatchObject({ added: 0, updated: 0 })
+  expect(await json(sales)).toHaveLength(4)
+  await json(endpoint, { action: 'restore', month: proof.month, confirm: true })
+  expect(await json(sales)).toEqual(rows)
+  const sameTime = rows.filter((s) => s.at === at + 50000)
+  expect(sameTime).toHaveLength(2)
+  const page = await json(
+    sales + '&before=' + sameTime[0].at + '&after=' + encodeURIComponent(sameTime[0].id),
+  )
+  expect(page).toEqual(rows.slice(rows.findIndex((r) => r.id === sameTime[0].id) + 1))
+  expect(page[0].id).toBe(sameTime[1].id)
+  expect((await send(sales + '&before=123&after=bad')).status).toBe(400)
+  expect((await send(sales + '&before=5&offset=2&after=' + encodeURIComponent(rows[0].id))).status).toBe(400)
+})
+
 test('file chunking across a row boundary, suffix ranges and immutability', async () => {
   const id = randomUUID(),
     raw = new Uint8Array(2_050_000)
