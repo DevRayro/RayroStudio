@@ -21,7 +21,7 @@ builds = modal.Dict.from_name("rayro-studio-releases", create_if_missing=True)
 runtime = {"RAYRO_ORIGIN": os.environ.get("RAYRO_ORIGIN", ""),
            "RAYRO_LINUX_BASE": os.environ.get("RAYRO_LINUX_BASE", "")}
 image = modal.Image.debian_slim(python_version="3.11")
-for file in ("guest.py", "runtime.py", "transfer.py", "surface.py", "studio_view.py",
+for file in ("guest.py", "runtime.py", "transfer.py", "surface.py", "studio_view.py", "keyboard.xrm",
              "bootstrap.py", "release.py", "select.luau", "plugin.luau", "panel.luau", "atelier.rbxlx"):
     image = image.add_local_file(root / file, "/opt/studio/" + file)
 

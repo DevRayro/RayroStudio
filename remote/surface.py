@@ -80,10 +80,29 @@ class View:
                 break
         return None
 
+    @property
+    def keypad(self):
+        area = self.area
+        if not area or "keyboard" not in self.owners:
+            return None
+        matches = [w for w in self.stack if w.owner == "keyboard"]
+        if len(matches) != 1:
+            return None
+        w = matches[0]
+        return [w.x-area[0], w.y-area[1], w.w, w.h]
+
+    def key_target(self, x, y):
+        if not self.keypad:
+            return None
+        target = self.target(x, y)
+        if target and any(w.id == target[2] and w.owner == "keyboard" for w in self.stack):
+            return target
+        return None
+
 
 KEYS = {"next": "Tab", "back": "shift+Tab", "enter": "Return",
         "escape": "Escape", "up": "Up", "down": "Down", "clear": "ctrl+a BackSpace"}
-BUTTONS = {"tap": 1, "menu": 3, "wheelUp": 4, "wheelDown": 5}
+BUTTONS = {"tap": 1, "keytap": 1, "menu": 3, "wheelUp": 4, "wheelDown": 5}
 
 
 def command(text, generation, count):
@@ -96,7 +115,7 @@ def command(text, generation, count):
     action = text.split(" ", 1)[1]
     if action in KEYS:
         return (action,)
-    match = re.fullmatch(r"(tap|wheelDown|wheelUp|menu) ([0-9]{1,4}) ([0-9]{1,4})", action)
+    match = re.fullmatch(r"(tap|keytap|wheelDown|wheelUp|menu) ([0-9]{1,4}) ([0-9]{1,4})", action)
     if match:
         return match[1], int(match[2]), int(match[3])
     match = re.fullmatch(r"(name|description)(?: ([1-6]))?", action)

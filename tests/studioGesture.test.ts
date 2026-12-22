@@ -3,6 +3,8 @@ import {
   addressed,
   magnify,
   Gesture,
+  PendingCommands,
+  pointerCommand,
   remotePoint,
   limitZoom,
   imagePoint,
@@ -65,7 +67,7 @@ it('prevents commands from targeting a window that has not been painted or is no
   expect(addressed('enter', 11, 11)).toBe('@11 enter')
   expect(addressed('tap 2 3', undefined, undefined)).toBe('tap 2 3')
 })
-it('can enlarge a small Windows dialog with a single local command and a six percent margin', () => {
+it('can enlarge a small Studio dialog with a single local command and a six percent margin', () => {
   const box = magnify([600, 300, 720, 660], 1920, 1080, 390, 390, 600)!
   expect(box.zoom).toBe(2.51)
   expect(box.x).toBeCloseTo(294.45)
@@ -83,4 +85,37 @@ it('can enlarge a small Windows dialog with a single local command and a six per
   ]) {
     expect(magnify(invalid, 1920, 1080, 390, 390, 600)).toBeUndefined()
   }
+})
+
+it('queues only OS keyboard taps in order while bounding ordinary clicks to one pending action', () => {
+  const box = [0, 460, 600, 300]
+  expect(pointerCommand('tap', { x: 2, y: 459 }, box)).toBe('tap 2 459')
+  expect(pointerCommand('tap', { x: 2, y: 460 }, box)).toBe('keytap 2 460')
+  expect(pointerCommand('tap', { x: 600, y: 460 }, box)).toBe('tap 600 460')
+  expect(pointerCommand('menu', { x: 2, y: 460 }, box)).toBe('')
+  const q = new PendingCommands()
+  for (let i = 0; i < 6; i++) expect(q.offer('keytap ' + i + ' 500', 'a', 100 + i)).toBe(true)
+  expect(q.offer('keytap 12 500', 'a', 108)).toBe(false)
+  expect(q.count).toBe(6)
+  for (let i = 0; i < 6; i++) expect(q.take('a', 180 + i * 200)).toBe('keytap ' + i + ' 500')
+  expect(q.offer('tap 0 100', 'b', 1010)).toBe(true)
+  expect(q.offer('tap 0 100', 'b', 1011)).toBe(false)
+  expect(q.offer('keytap 0 500', 'b', 1012)).toBe(false)
+  expect(q.take('b', 1020)).toBe('tap 0 100')
+  expect(q.take('b', 1020)).toBeUndefined()
+})
+it('discards all taps when a keyboard closes, the display changes or a delivery stalls', () => {
+  const q = new PendingCommands()
+  q.offer('keytap 1 500', 'a', 100)
+  expect(q.offer('keytap 3 510', 'b', 102)).toBe(false)
+  q.offer('keytap 2 510', 'a', 400)
+  expect(q.take('b', 500)).toBeNull()
+  expect(q.count).toBe(0)
+  q.offer('keytap 1 500', 'c', 1200)
+  q.offer('keytap 2 510', 'c', 1550)
+  expect(q.take('c', 4001)).toBeNull()
+  expect(q.count).toBe(0)
+  q.offer('enter', 'c', 4100)
+  q.clear()
+  expect(q.take('c', 4101)).toBeUndefined()
 })

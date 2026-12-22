@@ -34,12 +34,13 @@ class PackageTest(unittest.TestCase):
     def test_archive_has_only_predefined_files(self):
         data = files(start(MAX_MASKS), 24 * 60)
         with zipfile.ZipFile(io.BytesIO(packet(data))) as archive:
-            self.assertEqual(sorted(archive.namelist()), sorted([*data, "surface.py", "studio_view.py"]))
+            contents = ["surface.py", "studio_view.py", "keyboard.xrm"]
+            self.assertEqual(sorted(archive.namelist()), sorted([*data, *contents]))
             self.assertIsNone(archive.testzip())
             self.assertEqual(json.loads(archive.read("session.json"))["seconds"], 24 * 60)
             for name in data:
                 self.assertEqual(archive.read(name), data[name])
-            for script in ("surface.py", "studio_view.py"):
+            for script in contents:
                 self.assertEqual(archive.read(script), (ROOT / "remote" / script).read_bytes())
         for unsafe in ("other", "../session.json", "Masque-07.rbxm", "Masque.rbxm\n", "studio_view.py"):
             with self.assertRaises(ValueError):

@@ -27,6 +27,7 @@ import {
   Pencil,
   Eye,
   Monitor,
+  Play,
   Bell,
   SlidersHorizontal,
   Grid3X3,
@@ -90,9 +91,18 @@ async function batchReady(added: Job[]) {
   await refresh()
 }
 const desktopItem = ref('')
+const immediateStudio = ref(false)
+function startSingle(id: string) {
+  immediateStudio.value = true
+  desktopItem.value = id
+}
+function hideStudio() {
+  immediateStudio.value = false
+  desktopItem.value = ''
+}
 const texturePicker = ref<HTMLInputElement>()
 function backToJobs() {
-  desktopItem.value = ''
+  hideStudio()
   view.value = 'jobs'
   void refresh()
 }
@@ -747,8 +757,9 @@ watch(itemId, () => {
       v-if="desktopItem"
       :profile="group"
       :item="desktopItem"
+      :direct="immediateStudio"
       :jobs="jobs"
-      @close="desktopItem = ''"
+      @close="hideStudio"
       @jobs="backToJobs"
     />
     <div class="heading">
@@ -1078,13 +1089,16 @@ watch(itemId, () => {
           :report="j.inspection"
         />
         <div v-if="j.step === 'ready'" class="note">
-          <button
-            v-if="j.inspection?.bytes && group.id === JAPAN"
-            class="primary openStudio"
-            @click="desktopItem = j.id"
-          >
-            <Monitor /> Ouvrir ce masque dans Studio
-          </button>
+          <div v-if="j.inspection?.bytes && group.id === JAPAN" class="openStudio">
+            <div class="row wraprow">
+              <button class="primary" @click="startSingle(j.id)"><Play /> Démarrer Studio</button>
+              <button @click="desktopItem = j.id"><Monitor /> Options et autres masques</button>
+            </div>
+            <small
+              >Session privée de 24 min maximum. Chaque minute entamée compte. Aucun Robux au
+              démarrage.</small
+            >
+          </div>
           <span v-if="j.inspection?.bytes && group.id === JAPAN"
             >Dans Studio distant, ouvre Plugins → Envoi, puis choisis</span
           >
@@ -1309,8 +1323,17 @@ watch(itemId, () => {
   min-height: 30px;
 }
 .openStudio {
-  display: flex;
+  display: grid;
+  gap: 7px;
   margin-bottom: 12px;
+}
+.openStudio small {
+  line-height: 1.45;
+}
+.openStudio button {
+  justify-content: center;
+  flex: 1 1 auto;
+  min-height: 43px;
 }
 .waiting-preview {
   display: grid;

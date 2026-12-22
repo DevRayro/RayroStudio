@@ -1,4 +1,4 @@
-"""Temporary offline Rayro exports. This deployment is separate from Windows."""
+"""Temporary offline Rayro exports. This deployment is separate from interactive Studio sessions."""
 from pathlib import Path
 
 import modal

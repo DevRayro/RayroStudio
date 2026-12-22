@@ -1,0 +1,58 @@
+! Mobile AZERTY layout for the OS keyboard. Firefox keeps input focus.
+xvkbd.modalKeytop: true
+xvkbd.integrateCompletionPanel: false
+xvkbd.insertBlankAfterCompletion: false
+xvkbd.quickModifiers: false
+xvkbd.jumpPointer: false
+xvkbd.NormalKeys: \
+ F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 \n\
+ 1 2 3 4 5 6 7 8 9 0 \n\
+ a z e r t y u i o p \n\
+ q s d f g h j k l m \n\
+ Shift_L w x c v b n - _ BackSpace \n\
+ Tab @ . + space Return
+xvkbd.ShiftKeys: \
+ F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 \n\
+ ! " # $ % & ' ( ) = \n\
+ A Z E R T Y U I O P \n\
+ Q S D F G H J K L M \n\
+ Shift_L W X C V B N : / BackSpace \n\
+ Tab ? , * space Return
+xvkbd.KeyLabels: \
+ F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 \n\
+ 1 2 3 4 5 6 7 8 9 0 \n\
+ A Z E R T Y U I O P \n\
+ Q S D F G H J K L M \n\
+ Maj W X C V B N - _ Del \n\
+ Tab @ . + Espace OK
+xvkbd.NormalKeyLabels: \
+ F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 \n\
+ 1 2 3 4 5 6 7 8 9 0 \n\
+ a z e r t y u i o p \n\
+ q s d f g h j k l m \n\
+ Maj w x c v b n - _ Del \n\
+ Tab @ . + Espace OK
+xvkbd.ShiftKeyLabels: \
+ F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 \n\
+ ! " # $ % & ' ( ) = \n\
+ A Z E R T Y U I O P \n\
+ Q S D F G H J K L M \n\
+ Maj W X C V B N : / Del \n\
+ Tab ? , * Espace OK
+XVkbd*Font: 12x24
+XVkbd*generalFont: 12x24
+XVkbd*letterFont: 12x24
+XVkbd*specialFont: 12x24
+XVkbd*Foreground: #252239
+XVkbd*Background: #f9f8ff
+XVkbd*specialBackground: #d7d2ef
+XVkbd*highlightBackground: #cabfff
+XVkbd*highlightForeground: #24178f
+XVkbd*borderColor: #656179
+XVkbd*Shift_L.width: 30
+XVkbd*BackSpace.width: 30
+XVkbd*Tab.width: 30
+XVkbd*Return.width: 60
+XVkbd*space.width: 120
+XVkbd*borderWidth: 1
+XVkbd*highlightThickness: 0

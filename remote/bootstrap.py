@@ -173,6 +173,8 @@ def install(version):
             if proc.poll() is None:
                 proc.terminate()
             proc.wait(timeout=6)
+    from system_handler import register
+    register(exe)
     with exe.open("rb") as content:
         digest = hashlib.file_digest(content, "sha256").hexdigest()
     CACHE.write_text(json.dumps({"version": version, "checked": checked, "sha256": digest}))

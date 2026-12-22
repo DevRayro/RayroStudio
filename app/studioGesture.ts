@@ -135,3 +135,45 @@ export function magnify(
   const scroll = localScroll(center, fit * scale, (fit * scale * height) / width)
   return { zoom: scale, ...scroll }
 }
+
+// Preserve rapid taps only on a visible OS keyboard. Ordinary clicks (including
+// any action in Studio) get a single pending slot and are never replayed.
+export function pointerCommand(cmd: string, p: Point, keypad: unknown) {
+  const box =
+    Array.isArray(keypad) && keypad.length === 4 && keypad.every(Number.isSafeInteger) ? keypad : undefined
+  if (box && p.x >= box[0] && p.y >= box[1] && p.x < box[0] + box[2] && p.y < box[1] + box[3]) {
+    if (cmd !== 'tap') return ''
+    cmd = 'keytap'
+  }
+  return cmd + ' ' + p.x + ' ' + p.y
+}
+
+export class PendingCommands {
+  private entries: { cmd: string; time: number; context: string }[] = []
+  get count() {
+    return this.entries.length
+  }
+  clear() {
+    this.entries.length = 0
+  }
+  offer(cmd: string, context: string, time: number) {
+    if (!cmd || cmd === 'view' || this.count >= 6) return false
+    const first = this.entries[0]
+    if (
+      first &&
+      (context !== first.context || !cmd.startsWith('keytap ') || !first.cmd.startsWith('keytap '))
+    )
+      return false
+    this.entries.push({ cmd, context, time })
+    return true
+  }
+  take(context: string, time: number) {
+    const next = this.entries.shift()
+    if (!next) return
+    if (next.context !== context || time - next.time > 2800) {
+      this.clear()
+      return null
+    }
+    return next.cmd
+  }
+}

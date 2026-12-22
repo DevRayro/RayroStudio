@@ -95,20 +95,29 @@ def packet(payload):
                 archive.writestr(name, value)
             else:
                 raise ValueError("filename")
-        for script in ("surface.py","studio_view.py"):
+        for script in ("surface.py", "studio_view.py", "keyboard.xrm"):
             archive.writestr(script, (ROOT / script).read_bytes())
     return output.getvalue()
 
 
 DROP = "/home/studio/drop/session.zip"
 LAUNCH = ["/usr/sbin/runuser", "-u", "studio", "--", "/usr/bin/python3", "-u", "-c", '''
-import sys,time,zipfile,runpy
-path="/home/studio/drop/session.zip"
+import sys, time, zipfile, runpy
+sys.path.insert(0, "/opt/atelier")
+from bootstrap import initialize, process, DROP
+path = str(DROP / "session.zip")
+display_pair = initialize()
+# Warm the blank user environment while the selected files travel.
+# No account, URI, Studio flag or personal file is passed to the warmup.
+process("wineserver", "-p18").wait(timeout=8)
+boot = process("wine", "cmd", "/c", "exit")
 until=time.monotonic()+35
 while not zipfile.is_zipfile(path) and time.monotonic()<until:
+    if (DROP / "closed").exists():
+        sys.exit(0)
     time.sleep(.035)
-if not zipfile.is_zipfile(path):
+if (DROP / "closed").exists() or not zipfile.is_zipfile(path):
     sys.exit(1)
-sys.path[0:0]=["/opt/atelier",path]
-runpy.run_module("studio_view",run_name="__main__")
+sys.path.insert(1, path)
+runpy.run_module("studio_view", run_name="__main__", init_globals={"display_pair": display_pair})
 ''']

@@ -38,9 +38,10 @@ def read_config():
     with zipfile.ZipFile(DROP / "session.zip") as packet:
         cfg = json.loads(packet.read("session.json"))
         if not (1 <= len(cfg["names"]) <= 6 and len(cfg["names"]) == len(cfg["descriptions"])
-                and type(cfg["seconds"]) is int and 60 <= cfg["seconds"] <= 36 * 60):
+                and type(cfg["seconds"]) is int and cfg["seconds"] in range(60, 24 * 60 + 1, 60)):
             raise ValueError("Invalid session")
         FOLDER.mkdir(mode=0o700, exist_ok=False)
+        (HOME / "keyboard.xrm").write_bytes(packet.read("keyboard.xrm"))
         docs = DRIVE / "users/studio/Documents"
         docs.mkdir(parents=True, exist_ok=True)
         plugins = ROBLOX / "Plugins"
@@ -210,6 +211,21 @@ class Surface:
                 except sp.TimeoutExpired:
                     self.keyboard.kill()
             self.keyboard = None
+            self.resize_browser(False)
+
+    def resize_browser(self, typing):
+        # A narrow, real browser viewport makes the sign-in page responsive.
+        # Keep the OS keyboard *outside* its content so fields stay visible.
+        windows = [w for w in self.snapshot().stack
+                   if w.owner == "browser" and w.w >= 510 and w.h >= 390]
+        if not windows:
+            return
+        target = max(windows, key=lambda w: w.w * w.h)
+        args = ["wmctrl", "-i", "-r", str(target.id)]
+        if target.w > 800:
+            tool(*args, "-b", "remove,maximized_vert,maximized_horz")
+            time.sleep(.045)
+        tool(*args, "-e", "0,338,0,600," + ("462" if typing else "764"))
 
     def focus(self, who):
         target = next((w for w in reversed(self.snapshot().stack) if w.owner == who), None)
@@ -254,6 +270,7 @@ class Surface:
         if key == "browser":
             if self.focus("browser"):
                 self.browser_until = CLOCK() + 240
+                self.resize_browser(False)
                 return True
             return False
         view = self.snapshot()
@@ -265,8 +282,10 @@ class Surface:
             if self.keyboard and self.keyboard.poll() is None:
                 self.hide_keyboard()
                 return self.focus("browser")
-            self.keyboard = process(KEYBOARD, "-secure", "-compact", "-no-repeat",
-                                   "-geometry", "1060x242+110+524")
+            self.resize_browser(True)
+            self.keyboard = process("env", "XENVIRONMENT=" + str(HOME / "keyboard.xrm"),
+                                    KEYBOARD, "-secure", "-compact", "-no-repeat",
+                                    "-geometry", "600x300+338+466")
             return True
         if CLOCK() - self.last_action < .08:
             return False
@@ -301,7 +320,7 @@ class Surface:
                     clip.wait(timeout=1)
         if key not in BUTTONS:
             return False
-        target = view.target(*parsed[1:])
+        target = (view.key_target if key == "keytap" else view.target)(*parsed[1:])
         if not target:
             return False
         x, y, wid = target
@@ -345,6 +364,7 @@ class Surface:
         self.previous = (self.generation, data) if data else None
         return json.dumps({"state": state, "image": updated, "context": self.generation if data else 0,
                            "panel": view.panel if view else None, "stale": stale,
+                           "keypad": view.keypad if view else None,
                            "keyboard": bool(view and state == "browser" and
                                            any(w.owner == "keyboard" for w in view.stack)),
                            "mask": current.mask if view else 0}), data if updated else None
@@ -414,7 +434,7 @@ class Application:
 
 if __name__ == "__main__":
     try:
-        display_server, manager = initialize()
+        display_server, manager = globals().get("display_pair") or initialize()
         cfg = read_config()
         asyncio.run(Application(cfg, verified()).run())
         process("wineserver", "-k")

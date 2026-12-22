@@ -36,9 +36,12 @@ os_image = (modal.Image.from_registry("debian:trixie-slim", add_python="3.12")
 
 def base():
     layers = os_image
-    for name in ("bootstrap.py", "openbox.xml", "firefox.json"):
+    for name in ("bootstrap.py", "system_handler.py", "openbox.xml", "firefox.json"):
         layers = layers.add_local_file(ROOT / name, "/opt/atelier/" + name, copy=True)
     return layers.run_commands(setup("""
+        apt-get update -q
+        apt-get install -y --no-install-recommends desktop-file-utils libglib2.0-bin
+        rm -rf /var/lib/apt/lists/*
         install -m 644 /opt/atelier/firefox.json /usr/lib/firefox-esr/distribution/policies.json
         chmod 755 /home/studio
         install -d -o studio -g studio -m 700 /home/studio/drop

@@ -12,6 +12,14 @@
     "PasswordManagerEnabled": false,
     "OfferToSaveLogins": false,
     "DisableFormHistory": true,
+    "Handlers": {
+      "schemes": {
+        "roblox-studio-auth": {
+          "action": "useSystemDefault",
+          "ask": false
+        }
+      }
+    },
     "ExtensionSettings": {
       "*": {
         "installation_mode": "blocked"

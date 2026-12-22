@@ -1,4 +1,4 @@
--- Used only in the isolated, unsaved Windows workspace. Dynamic values are
+-- Used only in the isolated, unsaved Studio workspace. Dynamic values are
 -- bounded base64 and numeric IDs from a verified Roblox engine read-back.
 assert(game.PlaceId == 0, "Rayro needs an empty baseplate")
 local rows = {

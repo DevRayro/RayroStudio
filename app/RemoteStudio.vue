@@ -28,7 +28,17 @@ import {
   Play,
 } from '@lucide/vue'
 import { api, fileUrl, stamp, template, textureUrl } from './state'
-import { Gesture, limitZoom, remotePoint, imagePoint, localScroll, addressed, magnify } from './studioGesture'
+import {
+  Gesture,
+  limitZoom,
+  remotePoint,
+  imagePoint,
+  localScroll,
+  addressed,
+  magnify,
+  pointerCommand,
+  PendingCommands,
+} from './studioGesture'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 type Status = {
@@ -50,7 +60,7 @@ type Status = {
   failed?: boolean
   stage?: 'waiting' | 'launch'
 }
-const props = defineProps<{ profile: Profile; item: string; jobs: Job[] }>()
+const props = defineProps<{ profile: Profile; item: string; jobs: Job[]; direct?: boolean }>()
 const stages = {
   files: 'Transfert sécurisé du masque',
   waiting: 'Ouverture de la session privée',
@@ -76,7 +86,8 @@ const zoom = ref(1),
   fit = ref(0),
   menu = ref(false),
   expanded = ref(false)
-const item = computed(() => info.value?.item || props.item)
+const choice = ref(props.item)
+const item = computed(() => info.value?.item || choice.value)
 const job = computed(() => props.jobs.find((j) => j.id === item.value))
 const additional = ref<string[]>([])
 const number = ref(0)
@@ -86,10 +97,9 @@ const isSeries = computed(() => batch.value.length > 1)
 const selectedJob = computed(() =>
   props.jobs.find((j) => j.id === batch.value[isSeries.value ? number.value - 1 : 0]),
 )
-const otherMasks = computed(() =>
+const eligible = computed(() =>
   props.jobs.filter(
     (j) =>
-      j.id !== item.value &&
       j.profile === props.profile.id &&
       j.group === props.profile.group &&
       j.place === props.profile.place &&
@@ -101,6 +111,13 @@ const otherMasks = computed(() =>
       j.image,
   ),
 )
+const otherMasks = computed(() => eligible.value.filter((j) => j.id !== item.value))
+if (props.item === 'template' && eligible.value.length) choice.value = eligible.value[0].id
+watch(choice, () => {
+  additional.value = []
+  number.value = 0
+  detected.value = 0
+})
 function duplicate(j: Job) {
   return props.jobs.some(
     (x) =>
@@ -141,9 +158,7 @@ const canStart = computed(
     info.value.supported &&
     info.value.remaining > 0 &&
     !info.value.updating &&
-    (item.value === 'template'
-      ? info.value.template
-      : job.value?.step === 'ready' && job.value.inspection?.bytes),
+    (item.value === 'template' ? info.value.template : eligible.value.some((j) => j.id === item.value)),
 )
 const left = computed(() => Math.max(0, Math.ceil(((info.value?.until || 0) - now.value) / 1000)))
 const clockText = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
@@ -169,9 +184,10 @@ let autoFramed = false
 const framing = ref<ReturnType<typeof magnify>>()
 let scrolling = 0
 let busy = false,
-  awaiting = '',
-  pendingContext = '',
   lastWheel = 0
+const pending = new PendingCommands()
+let keypad: unknown
+const overflowUntil = ref(0)
 function clearFrame() {
   if (link.value) URL.revokeObjectURL(link.value)
   link.value = ''
@@ -184,7 +200,7 @@ function clearFrame() {
   fit.value = 0
   cancelAnimationFrame(scrolling)
   touches.clear()
-  awaiting = ''
+  pending.clear()
   menu.value = false
 }
 function disconnect() {
@@ -201,10 +217,11 @@ function disconnect() {
   detected.value = 0
   touches.clear()
   cancelAnimationFrame(scrolling)
-  pendingContext = ''
+  keypad = undefined
+  overflowUntil.value = 0
   menu.value = false
   busy = false
-  awaiting = ''
+  pending.clear()
 }
 function close() {
   disconnect()
@@ -291,10 +308,8 @@ function send(cmd = 'view') {
     return
   }
   if (busy) {
-    if (cmd !== 'view' && !awaiting) {
-      awaiting = cmd
-      pendingContext = frameContext()
-    }
+    if (cmd !== 'view' && !pending.offer(cmd, frameContext(), performance.now()) && keyboard.value)
+      overflowUntil.value = now.value + 3500
     return
   }
   clearTimeout(heartbeat)
@@ -305,8 +320,8 @@ function send(cmd = 'view') {
 function next(changed = false) {
   clearTimeout(timeout)
   busy = false
-  const next = pendingContext === frameContext() ? awaiting : ''
-  awaiting = ''
+  const next = pending.take(frameContext(), performance.now())
+  if (next === null) staleUntil.value = now.value + 3200
   if (next) send(next)
   else heartbeat = window.setTimeout(() => send(), changed ? 190 : 540)
 }
@@ -328,7 +343,10 @@ function connect() {
     connection.value = ''
     if (typeof e.data === 'string') {
       const status = JSON.parse(e.data)
-      if (status.stale) staleUntil.value = now.value + 3200
+      if (status.stale) {
+        pending.clear()
+        staleUntil.value = now.value + 3200
+      }
       const observed =
         isSeries.value &&
         status.state === 'ready' &&
@@ -340,13 +358,13 @@ function connect() {
       if (observed !== detected.value) {
         detected.value = observed
         number.value = observed
-        awaiting = ''
+        pending.clear()
       }
       if (status.context !== generation.value) {
         touches.clear()
         menu.value = false
-        if (awaiting) staleUntil.value = now.value + 3200
-        awaiting = ''
+        if (pending.count) staleUntil.value = now.value + 3200
+        pending.clear()
         framing.value = undefined
         generation.value = status.context
         if (autoFramed || status.state !== state.value) {
@@ -358,6 +376,7 @@ function connect() {
       panel.value = status.panel
       state.value = status.state
       keyboard.value = status.state === 'browser' && Boolean(status.keyboard)
+      keypad = keyboard.value ? status.keypad : undefined
       if (status.context === 0 || ['signin', 'starting', 'waiting'].includes(status.state)) clearFrame()
       if (!status.image) next()
       return
@@ -442,7 +461,10 @@ function commandAt(cmd: string, e: MouseEvent) {
   const img = frame.value
   if (!img || !connected.value) return
   const point = remotePoint(img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight, coords(e))
-  if (point) send(cmd + ' ' + point.x + ' ' + point.y)
+  if (point) {
+    const command = pointerCommand(cmd, point, keypad)
+    if (command) send(command)
+  }
 }
 function wheel(e: WheelEvent) {
   if (!e.deltaY || zoom.value > 1 || Date.now() - lastWheel < 130) return
@@ -458,7 +480,10 @@ function wheelAtCenter(cmd: string) {
     x: r.x + scene.clientWidth / 2,
     y: r.y + scene.clientHeight / 2,
   })
-  if (point) send(cmd + ' ' + point.x + ' ' + point.y)
+  if (point) {
+    const command = pointerCommand(cmd, point, keypad)
+    if (command) send(command)
+  }
 }
 function accept(status: Status) {
   if (!alive) return
@@ -543,7 +568,21 @@ onMounted(() => {
   dlg.value?.showModal()
   observer = new ResizeObserver(measure)
   document.addEventListener('visibilitychange', visibility)
-  void refresh()
+  // Only an explicit tap on a prepared mask's own launch button starts it.
+  // A notification, refresh, re-entry or opening the options never does.
+  const requested = props.direct && props.item !== 'template' ? props.item : ''
+  void refresh().then(() => {
+    if (
+      alive &&
+      requested &&
+      !document.hidden &&
+      dlg.value?.open &&
+      !trouble.value &&
+      requested === item.value &&
+      canStart.value
+    )
+      void start()
+  })
   timer = window.setInterval(() => {
     now.value = Date.now() + clockDelta
     if (active.value && !left.value) {
@@ -613,9 +652,18 @@ onBeforeUnmount(() => {
         <div class="row hero">
           <img v-if="thumb" :src="thumb" alt="" />
           <span v-else class="deskbadge"><Box /></span>
-          <div class="grow">
-            <h3>{{ label }}</h3>
-            <small>{{ profile.groupName }} · Face Accessory</small>
+          <div class="grow picker">
+            <label v-if="eligible.length" for="first-mask">Premier masque · {{ profile.groupName }}</label>
+            <select id="first-mask" v-if="eligible.length" class="model-choice" v-model="choice">
+              <option v-for="candidate in eligible" :key="candidate.id" :value="candidate.id">
+                {{ candidate.name }} · {{ candidate.image }}
+              </option>
+              <option value="template">Essayer le modèle d’origine</option>
+            </select>
+            <template v-else>
+              <h3>{{ label }}</h3>
+              <small>{{ profile.groupName }} · Face Accessory</small>
+            </template>
           </div>
         </div>
         <div v-if="!info.supported" class="note">
@@ -645,10 +693,7 @@ onBeforeUnmount(() => {
               <b>Autres masques à ouvrir</b>
               <span class="tag">{{ batch.length }} / {{ MAX_STUDIO_MASKS }}</span>
             </div>
-            <small
-              >Une seule connexion. Le premier masque est « {{ label }} ». Chaque envoi se confirme séparément
-              dans Studio.</small
-            >
+            <small>Une seule connexion. Chaque envoi se confirme dans Studio.</small>
             <div class="choose">
               <label v-for="other in otherMasks" :key="other.id" class="row">
                 <input
@@ -672,7 +717,7 @@ onBeforeUnmount(() => {
               </label>
             </div>
           </div>
-          <div class="features">
+          <div v-if="item === 'template'" class="features">
             <Monitor />
             <div>
               <b>Studio préinstallé · {{ info.minutes }} min maximum</b>
@@ -695,9 +740,21 @@ onBeforeUnmount(() => {
               </p>
             </div>
           </div>
-          <button class="primary launch" @click="start">
-            <Play /> Démarrer Studio{{ isSeries ? ' · ' + batch.length + ' masques' : '' }}
-          </button>
+          <div v-else class="features">
+            <ShieldCheck />
+            <div>
+              <b>Session privée · {{ info.minutes }} min maximum</b>
+              <p>
+                Vérifie {{ profile.groupName }}, Face Accessory et les frais avant de valider. La session se
+                ferme après 3 min sans connexion.
+              </p>
+            </div>
+          </div>
+          <div class="bar">
+            <button class="primary launch" @click="start">
+              <Play /> Démarrer Studio{{ isSeries ? ' · ' + batch.length + ' masques' : '' }}
+            </button>
+          </div>
           <small class="muted"
             >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
             du crédit Modal. « Terminer » restitue le temps inutilisé. Chaque minute entamée compte.</small
@@ -735,7 +792,9 @@ onBeforeUnmount(() => {
           <li>
             Pour passer par le site Roblox, touche <b>Sign in</b> ou <b>Login via Browser</b> dans Studio,
             puis « Afficher Firefox ». Sur <b>roblox.com</b>, choisis « Email Me a One-Time Code » et utilise
-            le bouton « Clavier ». Aucun code ne doit être envoyé dans un message.
+            le bouton « Clavier ». Garde tes codes pour toi. Si Firefox te propose d’ouvrir un lien, vérifie
+            que la destination est <b>Roblox Studio</b>, puis touche <b>Open Link</b>. Si Firefox reste au
+            premier plan, touche « Studio » dans la barre du bas.
           </li>
           <li>
             Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
@@ -770,11 +829,15 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="strip" role="status">
           <span v-if="trouble">{{ trouble }}</span>
+          <span v-else-if="keyboard && overflowUntil > now"
+            >Le réseau ralentit. Vérifie ta saisie avant de continuer.</span
+          >
           <span v-else-if="staleUntil > now"
             >La fenêtre a changé. Le geste a été ignoré. Vérifie la nouvelle fenêtre avant de réessayer.</span
           >
           <span v-else-if="state === 'browser'"
-            >Vérifie roblox.com dans la barre d’adresse. Utilise « Email Me a One-Time Code ».</span
+            >Vérifie roblox.com. Après la connexion, touche « Open Link » si Firefox propose Roblox
+            Studio.</span
           >
           <span v-else-if="state === 'visible' && panel?.[2] === 480 && panel?.[3] === 198"
             >Touche « Login via Browser » puis « Afficher Firefox » pour continuer sur roblox.com.</span
@@ -949,8 +1012,33 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   margin: 4px 0;
 }
+.picker {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 13px;
+}
+.model-choice {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 9px;
+  text-overflow: ellipsis;
+}
+.picker label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.bar {
+  position: sticky;
+  bottom: -1px;
+  padding-block: 7px;
+  margin-block: -7px;
+  background: white;
+  z-index: 1;
+}
 .choose {
-  max-height: 180px;
+  max-height: clamp(150px, 28dvh, 240px);
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
