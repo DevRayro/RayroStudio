@@ -1,6 +1,7 @@
 import type { Film } from '../app/film'
 import { isId } from '../shared/model'
 import { check } from './roblox'
+import { attachmentKinds } from './fileScope'
 
 export const fileId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const file = (s: unknown) => typeof s === 'string' && fileId.test(s)
@@ -29,7 +30,7 @@ const link = (v: unknown) => {
 const price = (v: unknown) => v == null || v === '' || point(v, 0, 1e12)
 const color = (v: unknown) => typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v)
 
-export function requireFilmFiles(film: Film, sql: SqlStorage) {
+export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
   const needs = new Map<string, Set<string>>()
   function need(id: string | undefined, kinds = ['image']) {
     if (!id || !fileId.test(id)) return
@@ -58,12 +59,7 @@ export function requireFilmFiles(film: Film, sql: SqlStorage) {
   const ids = [...needs.keys()]
   for (let n = 0; n < ids.length; n += 75) {
     const part = ids.slice(n, n + 75)
-    const rows = sql
-      .exec<{ id: string; kind: string }>(
-        'SELECT id,kind FROM blobs WHERE id IN (' + part.map(() => '?').join(',') + ')',
-        ...part,
-      )
-      .toArray()
+    const rows = attachmentKinds(sql, group, part)
     check(
       rows.length === part.length && rows.every((row) => needs.get(row.id)?.has(row.kind)),
       'Un fichier de ce montage est indisponible. Réimporte la photo, la tenue ou la piste concernée.',

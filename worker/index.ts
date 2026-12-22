@@ -29,6 +29,7 @@ import {
   uncertainWrite,
 } from './recovery'
 import { Media } from './media'
+import { attachmentKinds } from './fileScope'
 import { VideoStore } from './renders'
 import { DurableObject } from 'cloudflare:workers'
 import {
@@ -1273,13 +1274,19 @@ export class Studio extends DurableObject<Env> {
       check(
         typeof b.texture === 'string' &&
           fileId.test(b.texture) &&
-          this.sql.exec("SELECT id FROM blobs WHERE id=? AND kind='image'", b.texture).toArray().length,
+          attachmentKinds(this.sql, p.group, [b.texture])[0]?.kind === 'image',
         'Texture invalide.',
       )
       if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
     } else numeric(b.image)
     if (b.geometry) {
-      check(!b.mesh && fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
+      check(
+        !b.mesh &&
+          typeof b.geometry === 'string' &&
+          fileId.test(b.geometry) &&
+          attachmentKinds(this.sql, p.group, [b.geometry])[0]?.kind === 'mesh',
+        'Maillage indisponible pour ce groupe.',
+      )
       if (!b.draft) check(p.secrets.mesh, meshAccess)
     }
     return {

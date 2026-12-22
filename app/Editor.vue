@@ -258,6 +258,7 @@ async function dress(layer: Layer, input: HTMLInputElement) {
   const upload = input.files?.[0]
   if (!upload) return
   const c = current.value
+  const previous = c.clothing?.[layer]
   input.value = ''
   wearBusy.value = layer
   pause()
@@ -266,7 +267,9 @@ async function dress(layer: Layer, input: HTMLInputElement) {
     const header = new DataView(await image.slice(0, 24).arrayBuffer())
     if (layer !== 'graphic' && Math.abs(header.getUint32(16) / header.getUint32(20) - 585 / 559) > 0.01)
       throw Error('Choisis un gabarit Roblox classique de 585 × 559 px.')
-    const attachment = { file: await file(image), name: upload.name.slice(0, 100) }
+    const attachment = { file: await file(image, 'image', group.id), name: upload.name.slice(0, 100) }
+    if (disposed || !project.value.clips.includes(c) || c.clothing?.[layer] !== previous)
+      throw Error('La tenue a changé pendant le chargement. Choisis à nouveau le vêtement.')
     remember()
     c.clothing = { ...c.clothing, [layer]: attachment }
     remember()
@@ -703,13 +706,20 @@ function titleCard(type: 'intro' | 'outro') {
   remember()
   openPanel('text')
 }
+let pictureRevision = 0
 async function picture(input: HTMLInputElement) {
   const f = input.files?.[0],
     c = current.value
   input.value = ''
   if (!f) return
+  const request = ++pictureRevision
+  const original = c.picture
   try {
-    c.picture = fileUrl(await file(await png(f)))
+    const url = fileUrl(await file(await png(f), 'image', group.id))
+    if (request !== pictureRevision || disposed) return
+    if (c.picture !== original || !project.value.clips.includes(c))
+      throw Error('La carte a changé pendant le chargement de la photo.')
+    c.picture = url
   } catch (e) {
     notify(e)
   }
@@ -762,7 +772,7 @@ async function applyTo(c: Clip, p: Picked, method: string, previewOnly = false) 
       await clothingPng(p)
       return
     }
-    const entry = await clothing(p)
+    const entry = await clothing(p, group.id)
     if (layer === 'face') {
       c.face = entry
       c.items = c.items.filter((i) => i.mode !== 'mask')
@@ -786,7 +796,7 @@ async function applyTo(c: Clip, p: Picked, method: string, previewOnly = false) 
       const test = await mounted(entry)
       disposeTree(test)
     } catch (error) {
-      if (!profile.value.keys.catalog) throw error
+      if (!group.keys.catalog) throw error
       entry = baseItem(p, 'object')
       if (renderer) {
         await renderer.prepare({ ...c, items: [entry] })
@@ -924,8 +934,11 @@ async function privateMask(input: HTMLInputElement) {
   const img = input.files?.[0]
   if (!img) return
   input.value = ''
+  const target = current.value
   try {
-    const id = await file(await png(img))
+    const id = await file(await png(img), 'image', group.id)
+    if (disposed || !editing || profile.value.id !== group.id || target !== current.value)
+      throw Error('La tenue active a changé. Choisis à nouveau le masque.')
     mode.value = 'auto'
     await importItem({
       id,
@@ -1030,14 +1043,18 @@ async function useDesign(j: Job) {
       const data = await resolveTexture(j.image!)
       try {
         const blob = await fetch(data.src).then((r) => r.blob())
-        privateFile = await file(await png(new File([blob], 'texture', { type: blob.type })))
+        privateFile = await file(
+          await png(new File([blob], 'texture', { type: blob.type })),
+          'image',
+          group.id,
+        )
       } finally {
         URL.revokeObjectURL(data.src)
       }
     }
     if (!modelFile && j.mesh && j.mesh !== MESH) {
       const { resolveGeometry } = await import('./asset-preview')
-      modelFile = await file(await resolveGeometry(j.mesh), 'mesh')
+      modelFile = await file(await resolveGeometry(j.mesh), 'mesh', group.id)
     }
     if (!editing || profile.value.id !== group.id || target !== current.value.id)
       throw Error('Choisis à nouveau la tenue à habiller.')
@@ -1286,17 +1303,24 @@ async function removeDoc(d: DocumentItem) {
   }
 }
 async function music(f?: File) {
-  if (!f) return
+  if (!f || audioBusy.value) return
+  const destination = project.value,
+    prior = destination.audio
   audioBusy.value = true
   try {
     if (f.size > 6000000 || !f.type.startsWith('audio/'))
       throw Error('Choisis un fichier audio de 6 Mo maximum.')
     pause()
     const ctx = new OfflineAudioContext(1, 1, 44100)
-    await ctx.decodeAudioData(await f.arrayBuffer())
-    project.value.audio = { name: f.name, file: await file(f, 'audio'), volume: 0.7, offset: 0, fade: 0.3 }
-  } catch {
-    notify('Utilise un MP3, AAC ou WAV lisible de 6 Mo maximum.', true)
+    await ctx.decodeAudioData(await f.arrayBuffer()).catch(() => {
+      throw Error('Utilise un MP3, AAC ou WAV lisible de 6 Mo maximum.')
+    })
+    const audio = await file(f, 'audio', group.id)
+    if (disposed || project.value !== destination || destination.audio !== prior)
+      throw Error('Le montage ou la piste a changé. Choisis à nouveau le son.')
+    destination.audio = { name: f.name.slice(0, 150), file: audio, volume: 0.7, offset: 0, fade: 0.3 }
+  } catch (e) {
+    notify(e)
   } finally {
     audioBusy.value = false
   }

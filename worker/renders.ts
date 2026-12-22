@@ -238,7 +238,7 @@ export class VideoStore {
     if (existing) return
     check(this.config, unavailable, 503)
     validateFilm(data.film)
-    requireFilmFiles(data.film, this.sql)
+    requireFilmFiles(data.film, this.sql, g)
     const problem = videoProblem(data)
     check(!problem, problem)
     const name = limited(data.name, 70, 1)
@@ -291,6 +291,10 @@ export class VideoStore {
       secret = token()
     const [cap, hash] = await Promise.all([this.vault.seal(secret, 'video:' + sid), digest(secret)])
     if (!available()) return
+    // Metadata and signatures can yield to another request. A cleanup may
+    // have removed an unlinked file in the meantime. Check in the same
+    // synchronous turn as the reservation and the ticket insert.
+    requireFilmFiles(data.film, this.sql, g)
     const now = Date.now(),
       film = spec.ticket.film
     const job: VideoJob = {

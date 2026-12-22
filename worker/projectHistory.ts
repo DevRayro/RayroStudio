@@ -107,7 +107,7 @@ export function saveProject(
     return previous
   check(base === version, stale, 409)
   validateFilm(b.data)
-  requireFilmFiles(b.data, sql)
+  requireFilmFiles(b.data, sql, group)
   const doc = { id, name, version: version + 1, modified: now, data: b.data }
   store.transactionSync(() => {
     if (previous) archive(sql, group, previous, doc)

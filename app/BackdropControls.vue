@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { ImagePlus, Trash2, RotateCcw, Copy, LoaderCircle } from '@lucide/vue'
-import { file, fileUrl, notify } from './state'
+import { file, fileUrl, notify, profile } from './state'
 import { backdropPng } from './mesh'
 import { size, type Clip, type Format } from './film'
 import { backdropFrame, unit, placeBackdrop } from '../shared/backdrop'
 const props = defineProps<{ clip: Clip; format: Format; multiple: boolean }>()
+const group = profile.value.id
 const emit = defineEmits<{ mark: []; batch: []; pause: [] }>()
 const b = computed(() => props.clip.backdrop)
 const stock = { x: 0.5, y: 0.5, scale: 1, shade: 0 }
@@ -55,7 +56,7 @@ async function pick(input: HTMLInputElement) {
   try {
     const png = await backdropPng(photo)
     if (token !== revision) return
-    const id = await file(png, 'backdrop')
+    const id = await file(png, 'backdrop', group)
     if (token !== revision) return
     commit(() => {
       props.clip.backdrop = { ...stock, file: id, name: photo.name.slice(0, 160) }

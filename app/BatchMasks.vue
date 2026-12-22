@@ -215,7 +215,7 @@ async function submit() {
       for (const [index, entry] of rows.value.entries()) {
         if (!alive) return
         progress.value = 'Copie dans Rayro · ' + (index + 1) + ' / ' + rows.value.length
-        if (!entry.reuse && !entry.texture) entry.texture = await file(entry.blob)
+        if (!entry.reuse && !entry.texture) entry.texture = await file(entry.blob, 'image', props.profile.id)
       }
       if (!alive) return
       validDates()

@@ -232,9 +232,9 @@ watch(
 const available = computed(
   () =>
     !!(
-      profile.value.keys.place &&
-      (!model.value || profile.value.keys.mesh) &&
-      (profile.value.keys.assets || reuseImage.value || texture.value || actualImage.value)
+      group.keys.place &&
+      (!model.value || group.keys.mesh) &&
+      (group.keys.assets || reuseImage.value || texture.value || actualImage.value)
     ),
 )
 const ready = computed(
@@ -700,7 +700,7 @@ const placed = new WeakMap<Blob | ArrayBuffer, string>()
 async function attachment(value: Blob | ArrayBuffer, kind = 'image') {
   const prior = placed.get(value)
   if (prior) return prior
-  const saved = await file(value, kind)
+  const saved = await file(value, kind, group.id)
   placed.set(value, saved)
   return saved
 }

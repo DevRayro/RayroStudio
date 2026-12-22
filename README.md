@@ -26,6 +26,8 @@ Les messages Web Push sont chiffrés. L’écran verrouillé n’affiche aucun n
 
 ### Stockage privé
 
+Chaque import garde le profil sélectionné au début de la conversion, même si on change de groupe pendant le chargement. Rayro vérifie l’appartenance des nouveaux fichiers avant d’enregistrer un montage, de lancer un export ou de préparer un masque. La bibliothèque installée et les fichiers historiques sans groupe restent partagés entre les profils du propriétaire.
+
 Dans **Profils et accès → Stockage privé**, consulter l’espace utilisé par la base, la bibliothèque, les exportations temporaires et les nouveaux fichiers du groupe. Le plafond affiché correspond à [Cloudflare Free](https://developers.cloudflare.com/durable-objects/platform/limits/). Les médias identiques de même type peuvent partager le même fichier dans le groupe. Dès 64 Kio, Rayro vérifie l’empreinte sur le serveur avant de transférer le contenu. Cette vérification concerne le stockage de Rayro. La création d’une image chez Roblox reste une opération distincte.
 
 Après sept jours sans ajout ni réutilisation, les fichiers suivis qui ne figurent dans aucun montage, historique, export actif ou envoi UGC deviennent sélectionnables. Télécharger un fichier au besoin, vérifier la sélection puis confirmer son retrait. Vérifier également les saisies non enregistrées sur les autres appareils. Au moment du retrait, le serveur recontrôle toute la sélection. En cas de conflit, il conserve les fichiers. La bibliothèque, les actifs Roblox et les fichiers plus anciens sans attribution à un groupe sont exclus du nettoyage.

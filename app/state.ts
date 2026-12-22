@@ -86,8 +86,7 @@ export async function api<T = any>(path: string, body?: unknown, p = current.val
   }
   return r.json()
 }
-export async function file(blob: Blob | ArrayBuffer, kind = 'image') {
-  const pid = current.value
+export async function file(blob: Blob | ArrayBuffer, kind: string, pid: string) {
   const valid = (id: unknown): id is string =>
     typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
   // Avoid a second upload of a substantial file over a mobile connection.

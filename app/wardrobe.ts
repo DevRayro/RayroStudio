@@ -47,9 +47,9 @@ export async function clothingPng(p: Product) {
   const fileType = type === 0x8950 ? 'image/png' : type === 0xffd8 ? 'image/jpeg' : 'image/webp'
   return png(new File([raw], 'Roblox', { type: fileType }))
 }
-export async function clothing(p: Product) {
+export async function clothing(p: Product, pid: string) {
   const img = await clothingPng(p)
-  return { file: await file(img), name: p.name, id: p.id, price: p.price, thumb: p.image }
+  return { file: await file(img, 'image', pid), name: p.name, id: p.id, price: p.price, thumb: p.image }
 }
 
 const identity = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]

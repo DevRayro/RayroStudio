@@ -1211,6 +1211,12 @@ test('background MP4 is private, signed once, bound to the initial clip and veri
   const index = videoCalls.length
   expect((await send('renders', b, {}, '')).status).toBe(401)
   expect((await send('renders', { ...b, fps: 29 })).status).toBe(400)
+  await json('profile', { group: '851504' })
+  const elsewhere = 'renders?p=851504'
+  const quota = (await json(elsewhere)).remaining
+  expect((await send(elsewhere, b)).status).toBe(404)
+  expect(await json(elsewhere)).toMatchObject({ entries: [], remaining: quota })
+  expect(videoCalls).toHaveLength(index)
   const [a, c] = await Promise.all([json('renders', b), json('renders', b)])
   expect(a.entries).toHaveLength(1)
   expect(c.entries[0].id).toBe(b.id)
@@ -2031,6 +2037,21 @@ test('storage only reuses matching file types in the same group, keeps the libra
   c.face = { name: 'file', file: id }
   const doc = { id: randomUUID(), data: { format: '1:1', clips: [c] }, name: 'Test' }
   const project = 'projects?p=' + group
+  expect((await send('projects?p=' + other, doc)).status).toBe(404)
+  expect(await json('projects?p=' + other)).toHaveLength(0)
+  const submission = {
+    id: randomUUID(),
+    name: 'Fichier du groupe',
+    texture: id,
+    action: 'create',
+    draft: true,
+  }
+  expect((await send('jobs?p=' + other, submission)).status).toBe(400)
+  expect(await json('jobs?p=' + other)).toHaveLength(0)
+  const mine = await json('recovery-key?p=' + group + '&space=atelier')
+  const theirs = await json('recovery-key?p=' + other + '&space=atelier')
+  expect(mine.key).not.toEqual(theirs.key)
+  expect(mine.scope).not.toEqual(theirs.scope)
   const result = await json(project, doc)
   expect((await json(path)).group.pending).toBe(0)
   delete c.face
