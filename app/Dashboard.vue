@@ -47,6 +47,8 @@ import {
 } from './state'
 import Modal from './Modal.vue'
 import Curve from './Curve.vue'
+import HourlySales from './HourlySales.vue'
+import { hourTitle, indexOfHour, zoneName, slotFile, type HourSlot } from './hours'
 import type { Bin } from './series'
 import ItemDetails from './ItemDetails.vue'
 import ReviewSales from './ReviewSales.vue'
@@ -62,6 +64,9 @@ const loading = ref(true),
   err = ref(''),
   imports = ref(false),
   busy = ref(false)
+const filterSlot = ref<HourSlot>()
+const sameHour = (s: Sale, slot?: HourSlot) => !slot || indexOfHour(s.at, slot.local) === slot.index
+const slotLabel = (slot: HourSlot) => hourTitle(slot.index) + ' · ' + (slot.local ? zoneName() : 'UTC')
 const source = ref(''),
   query = ref(''),
   status = ref(''),
@@ -111,14 +116,17 @@ const title = (s: Sale) =>
       ? 'Non précisée'
       : s.source
     : games.value[s.location]?.name || s.game || (s.location ? 'Lieu ' + s.location : 'Jeu non précisé')
-const date = (v: number, year = false) =>
+const date = (v: number, year = false, local = false) =>
   new Date(v).toLocaleDateString('fr-FR', {
     day: 'numeric',
     month: 'short',
     year: year ? 'numeric' : undefined,
-    timeZone: 'UTC',
+    timeZone: local ? undefined : 'UTC',
   })
-const clock = (v: number) => new Date(v).toISOString().slice(11, 16)
+const localTimestamp = (v: number) =>
+  new Date(v - new Date(v).getTimezoneOffset() * 60000).toISOString().slice(0, -1)
+const clock = (v: number, local = false) =>
+  (local ? localTimestamp(v) : new Date(v).toISOString()).slice(11, 16)
 const last = computed(() => sales.value[0]?.at || Date.now())
 const end = computed(() =>
   range.value === 'custom' && to.value
@@ -152,18 +160,26 @@ const filtered = computed(() => {
           .includes(q)),
   )
 })
-const rows = computed(() => filtered.value.filter((s) => s.at >= start.value && s.at < end.value))
+const allHours = computed(() => filtered.value.filter((s) => s.at >= start.value && s.at < end.value))
+const rows = computed(() =>
+  filterSlot.value ? allHours.value.filter((s) => sameHour(s, filterSlot.value)) : allHours.value,
+)
 // Every comparison ends at the same observed time of day. A partial day
 // must not be compared with the entirety of the preceding day.
 const through = computed(() => Math.min(end.value, last.value + 1))
 const shift = computed(() => end.value - start.value)
 const prior = computed(() =>
-  filtered.value.filter((s) => s.at >= start.value - shift.value && s.at < through.value - shift.value),
+  filterSlot.value
+    ? []
+    : filtered.value.filter((s) => s.at >= start.value - shift.value && s.at < through.value - shift.value),
 )
 const info = computed(() => summarize(rows.value)),
   before = computed(() => summarize(prior.value))
 const activeFilters = computed(
-  () => [source.value, status.value, query.value, filterItem.value, filterGame.value].filter(Boolean).length,
+  () =>
+    [source.value, status.value, query.value, filterItem.value, filterGame.value, filterSlot.value].filter(
+      Boolean,
+    ).length,
 )
 const compareScope = computed(() =>
   sales.value.filter(
@@ -173,7 +189,8 @@ const compareScope = computed(() =>
       s.status !== 'cancelled' &&
       (!source.value || source.value === s.source) &&
       (!status.value || s.status === status.value) &&
-      (!filterGame.value || filterGame.value === s.location),
+      (!filterGame.value || filterGame.value === s.location) &&
+      sameHour(s, filterSlot.value),
   ),
 )
 function peerAnalysis(id: string) {
@@ -182,11 +199,16 @@ function peerAnalysis(id: string) {
 }
 const selectedRows = computed(() => rows.value.filter((s) => s.item === selected.value))
 const priorItem = computed(() => prior.value.filter((s) => s.item === selected.value))
-const interval = ref<Bin>()
+const interval = ref<Pick<Bin, 'start' | 'end' | 'partial'> & { slot?: HourSlot }>()
+function inspectSlot(slot: HourSlot) {
+  interval.value = { start: start.value, end: end.value, partial: false, slot }
+}
 const segment = computed(() => {
   const b = interval.value
   if (!b) return
-  const list = rows.value.filter((s) => s.at >= b.start && s.at < b.end && s.status !== 'cancelled')
+  const list = (b.slot ? allHours.value : rows.value).filter(
+    (s) => s.at >= b.start && s.at < b.end && sameHour(s, b.slot) && s.status !== 'cancelled',
+  )
   const items = [...by(list, (s) => s.item)]
     .map(([id, v]) => ({ id, name: v[0].name, ...summarize(v) }))
     .sort((a, b) => b.net - a.net)
@@ -197,15 +219,21 @@ const segment = computed(() => {
     items,
     places: groupGames(list),
     sources: breakdown(list),
-    previous: prevValid.value ? summarize(comparison) : undefined,
+    previous: prevValid.value && !b.slot ? summarize(comparison) : undefined,
   }
 })
 function narrowPeriod(item = '', place = '') {
   const b = interval.value
   if (!b) return
-  from.value = day(b.start)
-  to.value = day(b.end - 1)
-  range.value = 'custom'
+  if (b.slot) {
+    filterSlot.value = b.slot
+    tab.value = item ? 'items' : 'journal'
+    openFilters.value = true
+  } else {
+    from.value = day(b.start)
+    to.value = day(b.end - 1)
+    range.value = 'custom'
+  }
   if (item) filterItem.value = item
   if (place) {
     source.value = 'Jeu'
@@ -213,6 +241,7 @@ function narrowPeriod(item = '', place = '') {
   }
   if (item || place) openFilters.value = true
   interval.value = undefined
+  if (b.slot && item) selected.value = item
 }
 const previousItem = computed(() => summarize(prior.value.filter((s) => s.item === selected.value)))
 const selectedInfo = computed(() => summarize(selectedRows.value))
@@ -282,21 +311,6 @@ const pie = computed(() => {
     ')'
   )
 })
-const heat = computed(() => {
-  const data = Array.from({ length: 7 }, () => Array(24).fill(0))
-  for (const s of rows.value)
-    if (s.status !== 'cancelled') {
-      const d = new Date(s.at)
-      data[(d.getUTCDay() + 6) % 7][d.getUTCHours()]++
-    }
-  return { data, max: Math.max(...data.flat(), 1) }
-})
-const weekday = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
-const peak = computed(() => {
-  const a = heat.value.data.flat(),
-    i = a.indexOf(heat.value.max)
-  return i >= 0 ? weekday[Math.floor(i / 24)] + ' · ' + (i % 24) + ' h UTC' : ''
-})
 const coverage = computed(() =>
   [...by(sales.value, (s) => day(s.at).slice(0, 7))].map(([month, a]) => ({
     month,
@@ -307,7 +321,8 @@ const coverage = computed(() =>
 )
 const older = computed(() => Date.parse(today()) - Date.parse(day(last.value)) > MS)
 const prevValid = computed(() => {
-  if (range.value === 'all' || !prior.value.length || end.value - start.value > 180 * MS) return false
+  if (filterSlot.value || range.value === 'all' || !prior.value.length || end.value - start.value > 180 * MS)
+    return false
   const days = new Set(sales.value.map((s) => day(s.at)))
   for (let d = 2 * start.value - end.value; d < end.value; d += MS) if (!days.has(day(d))) return false
   return true
@@ -322,6 +337,7 @@ watch(range, (v) => {
   if (v === 'custom' && !from.value) from.value = day(end.value - 30 * MS)
 })
 function clear() {
+  filterSlot.value = undefined
   source.value = status.value = filterItem.value = filterGame.value = query.value = ''
 }
 function filterBy(id: string, place = '') {
@@ -343,7 +359,7 @@ function itemJournal() {
 function exportCsv() {
   exportSelection(rows.value, start.value, end.value)
 }
-function exportSelection(list: Sale[], first: number, until: number) {
+function exportSelection(list: Sale[], first: number, until: number, slot = filterSlot.value) {
   const data = [
     [
       'Date UTC',
@@ -356,6 +372,7 @@ function exportSelection(list: Sale[], first: number, until: number) {
       'État',
       'Prix R$',
       'Net R$',
+      ...(slot?.local ? ['Date ' + zoneName()] : []),
     ],
     ...list.map((s) => [
       new Date(s.at).toISOString(),
@@ -368,6 +385,7 @@ function exportSelection(list: Sale[], first: number, until: number) {
       labels[s.status],
       s.price,
       s.net,
+      ...(slot?.local ? [localTimestamp(s.at)] : []),
     ]),
   ]
   download(
@@ -381,6 +399,7 @@ function exportSelection(list: Sale[], first: number, until: number) {
       '-' +
       day(until - 1) +
       (until - first < MS ? '-' + clock(first).replace(':', 'h') : '') +
+      (slot ? slotFile(slot) : '') +
       '.csv',
   )
 }
@@ -547,8 +566,16 @@ onMounted(load)
     </div>
     <div class="row between controls">
       <div class="subnav">
-        <button v-for="t in tabs" :key="t[0]" :class="{ active: tab === t[0] }" @click="tab = t[0]">
-          {{ t[1] }}
+        <button
+          v-for="t in tabs"
+          :key="t[0]"
+          :class="{ active: tab === t[0] }"
+          :aria-label="t[1]"
+          :aria-current="tab === t[0] ? 'page' : undefined"
+          @click="tab = t[0]"
+        >
+          <span v-if="t[0] === 'overview'">Vue<span class="fullOverview"> d’ensemble</span></span
+          ><template v-else>{{ t[1] }}</template>
         </button>
       </div>
       <div class="row">
@@ -574,6 +601,14 @@ onMounted(load)
       <small>Dates incluses · UTC</small>
     </div>
     <div v-if="openFilters || activeFilters" class="filters row wraprow">
+      <button
+        v-if="filterSlot"
+        class="selected slotFilter"
+        @click="filterSlot = undefined"
+        title="Retirer le filtre horaire"
+      >
+        <Clock />{{ slotLabel(filterSlot) }}<X />
+      </button>
       <div class="search grow">
         <Search /><input placeholder="Objet, jeu, ID…" v-model="query" aria-label="Rechercher une vente" />
       </div>
@@ -712,26 +747,13 @@ onMounted(load)
             :color="metrics.find((m) => m.id === metric)?.color"
           />
         </section>
-        <section v-else class="card pad">
-          <div class="row between">
-            <h2>Ventes par heure</h2>
-            <span class="tag">{{ peak }}</span>
-          </div>
-          <div class="heat">
-            <div v-for="(line, d) in heat.data" :key="d">
-              <small>{{ weekday[d] }}</small><i
-                v-for="(n, h) in line"
-                :key="h"
-                :style="{ background: 'rgba(96,68,237,' + (0.055 + (0.945 * n) / heat.max) + ')' }"
-                :title="weekday[d] + ' ' + h + ' h · ' + n + ' ventes'"
-              />
-            </div>
-            <div>
-              <small /><small v-for="h in 24" :key="h">{{ (h - 1) % 4 ? '' : h - 1 }}</small>
-            </div>
-          </div>
-          <small>Heures UTC · Plus la case est foncée, plus les ventes sont nombreuses.</small>
-        </section>
+        <HourlySales
+          v-else
+          :rows="allHours"
+          :active="filterSlot"
+          @inspect="inspectSlot"
+          @clear="filterSlot = undefined"
+        />
         <section class="card pad sourcecard">
           <div class="row between">
             <h2>Provenance</h2>
@@ -839,8 +861,8 @@ onMounted(load)
           ><small v-else>{{ fmt(rows.length) }} lignes</small>
         </div>
         <div class="transaction header-row">
-          <span>Objet</span><span>Date UTC</span><span>Lieu de l’achat</span><span>État</span><span>Prix</span
-          ><span>Net</span>
+          <span>Objet</span><span>{{ filterSlot?.local ? 'Date locale' : 'Date UTC' }}</span
+          ><span>Lieu de l’achat</span><span>État</span><span>Prix</span><span>Net</span>
         </div>
         <div class="transaction" v-for="s in tab === 'overview' ? rows.slice(0, 5) : pageRows" :key="s.id">
           <button class="row plain" @click="selectItem(s.item)">
@@ -850,7 +872,8 @@ onMounted(load)
             >
           </button>
           <span
-            >{{ date(s.at) }} <small>{{ clock(s.at) }}</small></span
+            >{{ date(s.at, false, filterSlot?.local) }}
+            <small>{{ clock(s.at, filterSlot?.local) }}</small></span
           >
           <button class="origin plain row" @click="origin = s">
             <img
@@ -865,6 +888,8 @@ onMounted(load)
               ><span v-if="s.location && title(s) !== 'Lieu ' + s.location">Lieu {{ s.location }}</span
               ><span v-if="games[s.location]?.universe">Univers {{ games[s.location].universe }}</span
               ><span v-if="gameNotice(s.location)">{{ gameNotice(s.location) }}</span
+              ><span v-if="filterSlot?.local"
+                >{{ date(s.at, true, true) }} · {{ clock(s.at, true) }} {{ zoneName() }}</span
               ><span>{{ s.source }} · {{ date(s.at, true) }} · {{ clock(s.at) }} UTC</span></span
             >
           </button>
@@ -1001,10 +1026,21 @@ onMounted(load)
         <div class="warn" v-if="err">{{ err }}</div>
       </div>
     </Modal>
-    <Modal v-if="interval && segment" title="Détail de la période" @close="interval = undefined">
+    <Modal
+      v-if="interval && segment"
+      :title="interval.slot ? 'Détail du créneau' : 'Détail de la période'"
+      @close="interval = undefined"
+    >
       <div class="stack intervalBody">
         <div class="row between wraprow">
-          <div>
+          <div v-if="interval.slot" class="slotHeader">
+            <h3>{{ slotLabel(interval.slot) }}</h3>
+            <small
+              >Du {{ date(interval.start, true) }} au {{ date(interval.end - 1, true) }} UTC · Tous les jours
+              correspondants</small
+            >
+          </div>
+          <div v-else>
             <h3>
               {{ date(interval.start, true)
               }}<template v-if="day(interval.start) !== day(interval.end - 1)">
@@ -1016,7 +1052,10 @@ onMounted(load)
               <template v-if="interval.partial">· Période partielle</template></small
             >
           </div>
-          <button v-if="segment.count" @click="exportSelection(segment.list, interval.start, interval.end)">
+          <button
+            v-if="segment.count"
+            @click="exportSelection(segment.list, interval.start, interval.end, interval.slot)"
+          >
             <Download />CSV
           </button>
         </div>
@@ -1077,7 +1116,13 @@ onMounted(load)
           </div>
         </template>
         <button class="primary" @click="narrowPeriod()">
-          {{ interval.end - interval.start < MS ? 'Analyser la journée' : 'Analyser ces dates' }}
+          {{
+            interval.slot
+              ? 'Voir les transactions du créneau'
+              : interval.end - interval.start < MS
+                ? 'Analyser la journée'
+                : 'Analyser ces dates'
+          }}
           <ArrowRight />
         </button>
       </div>
@@ -1091,6 +1136,9 @@ onMounted(load)
           <img v-if="games[origin.location]?.image" class="largeicon" :src="games[origin.location].image" />
           <div>
             <h2>{{ title(origin) }}</h2>
+            <small v-if="filterSlot?.local"
+              >{{ date(origin.at, true, true) }} · {{ clock(origin.at, true) }} {{ zoneName() }}<br
+            /></small>
             <small>{{ origin.source }} · {{ date(origin.at, true) }} · {{ clock(origin.at) }} UTC</small>
           </div>
         </div>
@@ -1138,6 +1186,9 @@ onMounted(load)
           >
             <Clapperboard />Créer une vidéo
           </button>
+        </div>
+        <div v-if="filterSlot">
+          <span class="tag">{{ slotLabel(filterSlot) }}</span>
         </div>
         <ItemDetails
           :key="selected"
@@ -1629,19 +1680,13 @@ onMounted(load)
   background: #8267f3;
   min-width: 3px;
 }
-.heat {
-  margin: 28px 0 12px;
+.slotFilter {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
-.heat > div {
-  display: grid;
-  grid-template-columns: 32px repeat(24, 1fr);
-  gap: 4px;
-  align-items: center;
-  height: 28px;
-}
-.heat i {
-  height: 24px;
-  border-radius: 4px;
+.slotHeader {
+  flex: 1 1 190px;
+  overflow-wrap: anywhere;
 }
 .paginate {
   padding: 14px 22px 9px;
@@ -1882,10 +1927,6 @@ onMounted(load)
     width: 22px;
     height: 22px;
   }
-  .heat > div {
-    gap: 2px;
-    grid-template-columns: 28px repeat(24, 1fr);
-  }
   .detail-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1920,6 +1961,15 @@ onMounted(load)
   }
   .subnav button {
     font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .fullOverview {
+    display: none;
+  }
+  .subnav {
+    justify-content: space-between;
+    gap: 5px;
   }
 }
 </style>
