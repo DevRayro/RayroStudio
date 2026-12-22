@@ -46,13 +46,38 @@ import {
 } from './state'
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
+import { appointment, nameFromTexture } from '../shared/batches'
 import AccessoryFile from './AccessoryFile.vue'
 import RemoteStudio from './RemoteStudio.vue'
+import BatchMasks from './BatchMasks.vue'
 import { JAPAN } from '../shared/model'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
 
 const group = profile.value
+const bulk = shallowRef<File[]>()
+function chooseTextures(files?: FileList | null) {
+  drag.value = false
+  if (!files?.length || busy.value) return
+  if (files.length === 1) void useFile(files[0])
+  else bulk.value = Array.from(files)
+}
+async function batchReady(added: Job[]) {
+  bulk.value = undefined
+  jobs.value = [...added, ...jobs.value.filter((x) => !added.some((y) => y.id === x.id))]
+  view.value = 'jobs'
+  const many = added.length > 1
+  notify(
+    added[0].step === 'draft'
+      ? many
+        ? added.length + ' brouillons enregistrés.'
+        : 'Brouillon enregistré.'
+      : many
+        ? added.length + ' masques dans la file.'
+        : 'Masque dans la file.',
+  )
+  await refresh()
+}
 const desktopItem = ref('')
 const texturePicker = ref<HTMLInputElement>()
 function backToJobs() {
@@ -230,16 +255,18 @@ const states: Record<Step, string> = {
   cancelled: 'Annulé',
 }
 let timer = 0,
-  live = true
+  live = true,
+  readRevision = 0
 async function refresh() {
-  if (historyBusy.value) return
+  const revision = ++readRevision
   historyBusy.value = true
   try {
-    jobs.value = await api<Job[]>('jobs', undefined, group.id)
+    const data = await api<Job[]>('jobs', undefined, group.id)
+    if (revision === readRevision) jobs.value = data
   } catch (e) {
-    notify(e)
+    if (revision === readRevision) notify(e)
   } finally {
-    historyBusy.value = false
+    if (revision === readRevision) historyBusy.value = false
   }
 }
 onMounted(() => {
@@ -247,6 +274,7 @@ onMounted(() => {
   timer = window.setInterval(() => {
     if (
       live &&
+      !historyBusy.value &&
       !document.hidden &&
       jobs.value.some(
         (x) =>
@@ -259,13 +287,18 @@ onMounted(() => {
 })
 onActivated(() => {
   live = true
-  void refresh()
+  if (!historyBusy.value) void refresh()
 })
 onDeactivated(() => (live = false))
 onUnmounted(() => {
   clearInterval(timer)
   if (preview.value) URL.revokeObjectURL(preview.value)
 })
+let autoName = ''
+function suggestTitle(value: string) {
+  if (!name.value.trim() || name.value === autoName) name.value = value
+  autoName = value
+}
 function clearTexture() {
   if (preview.value) URL.revokeObjectURL(preview.value)
   texture.value = imageId.value = filename.value = preview.value = ''
@@ -285,7 +318,7 @@ async function useFile(input?: File) {
     blob.value = data
     preview.value = URL.createObjectURL(data)
     filename.value = input.name
-    if (!name.value) name.value = input.name.replace(/\.[^.]+$/, '').slice(0, 50)
+    suggestTitle(nameFromTexture(input.name))
   } catch (e) {
     notify(e)
   } finally {
@@ -309,56 +342,92 @@ function selectMask(m: Mask) {
   clearTexture()
   texture.value = m.texture
   filename.value = m.name
-  if (!name.value) name.value = m.name
+  suggestTitle(m.name.slice(0, 50))
   showLibrary.value = false
 }
+type Submission = {
+  id: string
+  action: 'create'
+  place: string
+  universe: string
+  name: string
+  description: string
+  draft: boolean
+  autoArchive: boolean
+  due?: number
+  texture?: string
+  geometry?: string
+  mesh: string
+  image: string
+}
+const pending = shallowRef<Submission>()
 async function submit(draft: boolean) {
-  if (!ready.value) return
+  if (!ready.value || pending.value) return
   if (!draft && !available.value) {
     showProfile.value = true
     return
   }
   busy.value = true
   try {
-    const due = schedule.value && !draft ? Date.parse(date.value) : undefined
-    if (schedule.value && !draft && (!due || due <= Date.now())) throw Error('Choisis une heure future.')
+    const due = schedule.value && !draft ? appointment(date.value) : undefined
+    if (schedule.value && !draft && (!due || due <= Date.now()))
+      throw Error('Choisis une heure future valide.')
     const image = texture.value || actualImage.value
     if (!blob.value && !image) throw Error('ID d’image Roblox invalide.')
     if (meshId.value && !robloxId(meshId.value)) throw Error('ID de maillage Roblox invalide.')
-    const tex = blob.value ? await file(blob.value) : undefined
-    const geometry = model.value ? await file(model.value, 'mesh') : undefined
-    await api(
-      'jobs',
-      {
-        action: 'create',
-        draft,
-        autoArchive: autoArchive.value,
-        id: crypto.randomUUID(),
-        name: name.value,
-        description: description.value,
-        due,
-        image,
-        texture: tex,
-        geometry,
-        mesh: robloxId(meshId.value),
-      },
-      group.id,
-    )
+    const data: Submission = {
+      action: 'create',
+      draft,
+      autoArchive: autoArchive.value,
+      place: group.place,
+      universe: group.universe,
+      id: crypto.randomUUID(),
+      name: name.value,
+      description: description.value,
+      due,
+      image,
+      mesh: robloxId(meshId.value),
+    }
+    const textureFile = blob.value,
+      modelFile = model.value
+    if (textureFile) data.texture = await file(textureFile)
+    if (modelFile) data.geometry = await file(modelFile, 'mesh')
+    pending.value = data
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+  if (pending.value) await finishSubmission()
+}
+async function finishSubmission() {
+  const request = pending.value
+  if (busy.value || !request) return
+  busy.value = true
+  try {
+    const job = await api<Job>('jobs', request, group.id)
+    if (job.id !== request.id || job.profile !== group.id) throw Error('Vérification de la file incomplète.')
+    pending.value = undefined
+    jobs.value = [job, ...jobs.value.filter((x) => x.id !== job.id)]
     clearTexture()
     resetModel()
-    name.value = description.value = ''
+    name.value = description.value = autoName = ''
     schedule.value = false
-    await refresh()
     view.value = 'jobs'
+    await refresh()
     notify(
-      draft
+      request.draft
         ? 'Brouillon enregistré dans le cloud.'
-        : due
+        : request.due
           ? 'Préparation programmée.'
           : 'Préparation envoyée au serveur.',
     )
   } catch (e) {
-    notify(e)
+    const status = (e as Error & { status?: number }).status
+    if (status && status >= 400 && status < 500) {
+      pending.value = undefined
+      notify(e)
+    } else void refresh()
   } finally {
     busy.value = false
   }
@@ -413,7 +482,7 @@ async function act() {
       action.value === 'reschedule' ||
       action.value === 'market' ||
       (action.value === 'launch' && schedule.value)
-    if (planned && !(Date.parse(targetDate.value) > Date.now())) throw Error('Choisis une heure future.')
+    if (planned && !(appointment(targetDate.value) > Date.now())) throw Error('Choisis une heure future.')
     if (action.value === 'retry' && recover.value && !robloxId(recover.value))
       throw Error('L’identifiant de récupération est invalide.')
     if (action.value === 'market') {
@@ -421,7 +490,7 @@ async function act() {
       await api('market', {
         confirm: group.group,
         id: verified.value.id,
-        start: Date.parse(targetDate.value),
+        start: appointment(targetDate.value),
       })
       notify('Demande de programmation acceptée par Roblox.')
     } else {
@@ -434,7 +503,7 @@ async function act() {
         confirm: confirm.value,
         image: !target.value?.image ? robloxId(recover.value) : undefined,
         mesh: target.value?.image ? robloxId(recover.value) : undefined,
-        due: targetDate.value ? Date.parse(targetDate.value) : undefined,
+        due: targetDate.value ? appointment(targetDate.value) : undefined,
       }
       if (action.value === 'launch' && !schedule.value) data.due = undefined
       await api('jobs', data, group.id)
@@ -457,6 +526,10 @@ async function copy(value: string) {
   }
 }
 async function reuse(j: Job) {
+  if (pending.value) {
+    view.value = 'new'
+    return
+  }
   if (busy.value) return
   busy.value = true
   try {
@@ -490,6 +563,7 @@ async function reuse(j: Job) {
     }
     meshId.value = j.mesh || ''
     if (meshId.value) showOptions.value = true
+    autoName = ''
     name.value = j.name
     description.value = j.description
     autoArchive.value = j.autoArchive !== false
@@ -523,6 +597,15 @@ watch(itemId, () => {
 </script>
 <template>
   <div class="workshop">
+    <BatchMasks
+      v-if="bulk"
+      :profile="group"
+      :initial="bulk"
+      :description="description"
+      :auto-archive="autoArchive"
+      @close="bulk = undefined"
+      @done="batchReady"
+    />
     <RemoteStudio
       v-if="desktopItem"
       :profile="group"
@@ -557,7 +640,14 @@ watch(itemId, () => {
         </button>
       </div>
     </div>
-    <div v-if="view === 'new'" class="workspace">
+    <div v-if="view === 'new' && pending && !busy" class="warn row wraprow section">
+      <span class="grow"
+        >Connexion interrompue pour « {{ pending.name }} ». Reprends le même envoi pour éviter un
+        doublon.</span
+      >
+      <button @click="finishSubmission"><RefreshCw />Reprendre cet envoi</button>
+    </div>
+    <div v-if="view === 'new'" class="workspace" :inert="busy || !!pending">
       <section class="card pad stack left">
         <div class="row between">
           <div class="row">
@@ -649,13 +739,18 @@ watch(itemId, () => {
         </details>
       </section>
       <form class="stack card pad" @submit.prevent="submit(false)">
-        <h2>Nouvel accessoire</h2>
+        <div class="row between wraprow">
+          <h2>Nouvel accessoire</h2>
+          <button type="button" class="plain bulk" :disabled="busy" @click="bulk = []">
+            <Images />Plusieurs masques
+          </button>
+        </div>
         <label
           class="drop"
           :class="{ over: drag }"
           @dragover.prevent="drag = true"
           @dragleave.prevent="drag = false"
-          @drop.prevent="useFile($event.dataTransfer?.files[0])"
+          @drop.prevent="chooseTextures($event.dataTransfer?.files)"
         >
           <ImagePlus /><strong>{{ filename ? 'Changer la texture' : 'Ajouter une texture' }}</strong
           ><small>PNG, JPG ou WebP · jusqu’à 1 024 px après conversion</small>
@@ -663,9 +758,10 @@ watch(itemId, () => {
             type="file"
             ref="texturePicker"
             accept="image/png,image/jpeg,image/webp"
+            multiple
             @change="
               ($event) => {
-                useFile(($event.target as HTMLInputElement).files?.[0])
+                chooseTextures(($event.target as HTMLInputElement).files)
                 ;($event.target as HTMLInputElement).value = ''
               }
             "
@@ -749,6 +845,7 @@ watch(itemId, () => {
             <img v-if="thumb(j)" :src="thumb(j)" class="swatch" />
             <div class="grow">
               <h2>{{ j.name }}</h2>
+              <small v-if="j.batch">Série · {{ j.batch.index }} sur {{ j.batch.count }}</small>
               <small>{{ stamp(j.due) }} · {{ group.groupName }} · FaceAccessory</small>
             </div>
           </div>
@@ -990,6 +1087,11 @@ watch(itemId, () => {
   </div>
 </template>
 <style scoped>
+.bulk {
+  color: var(--purple);
+  font-size: 13px;
+  min-height: 30px;
+}
 .openStudio {
   display: flex;
   margin-bottom: 12px;

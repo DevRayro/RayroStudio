@@ -63,7 +63,7 @@ export async function api<T = any>(path: string, body?: unknown, p = current.val
   if (!r.ok) {
     if (r.status === 401) auth.value = false
     const err: any = await r.json().catch(() => ({}))
-    throw Error(err.error || 'Connexion interrompue. Réessaie.')
+    throw Object.assign(Error(err.error || 'Connexion interrompue. Réessaie.'), { status: r.status })
   }
   return r.json()
 }

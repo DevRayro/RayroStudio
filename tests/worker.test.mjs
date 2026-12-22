@@ -603,6 +603,57 @@ test('draft, idempotency, invalid schedule, changing a date, cancellation and ow
   expect((await json('jobs', { id: job.id, action: 'reschedule', due })).due).toBe(due)
   expect((await json('jobs', { id: job.id, action: 'cancel' })).step).toBe('cancelled')
 })
+test('multiple PNGs enter the queue atomically and two requests schedule each accessory only once', async () => {
+  const count = (await json('jobs')).length
+  const files = [randomUUID(), randomUUID(), randomUUID()]
+  const blue = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgNdr7HwADKAH0M6ZUEQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  )
+  for (const [i, file] of files.entries()) await json('file/' + file, i === 1 ? blue : tiny)
+  const t = Date.now() + 3600_000
+  const a = { id: randomUUID(), texture: files[0], name: 'Lune', description: 'Lot', due: t }
+  const b = { id: randomUUID(), texture: files[1], name: 'Soleil', description: '', due: t + 1000 }
+  const batch = {
+    id: randomUUID(),
+    profile: JAPAN,
+    place: profile.place,
+    universe: profile.universe,
+    items: [a, b],
+    autoArchive: true,
+    draft: false,
+  }
+  expect((await send('jobs/batch', batch, {}, '')).status).toBe(401)
+  expect((await send('jobs/batch', { ...batch, profile: '8' })).status).toBe(409)
+  for (const update of [
+    { texture: files[2] },
+    { texture: randomUUID() },
+    { id: a.id },
+    { name: ' lune ' },
+    { due: 1 },
+  ]) {
+    const res = await send('jobs/batch', { ...batch, items: [a, { ...b, ...update }] })
+    expect([400, 404, 409]).toContain(res.status)
+    expect(await json('jobs')).toHaveLength(count)
+  }
+  const both = await Promise.all([json('jobs/batch', batch), json('jobs/batch', batch)])
+  expect(both[0]).toEqual(both[1])
+  expect(both[0]).toHaveLength(2)
+  expect((await json('jobs')).length).toBe(count + 2)
+  expect(both[0][0]).toMatchObject({
+    name: 'Lune',
+    step: 'scheduled',
+    due: t,
+    batch: { id: batch.id, index: 1, count: 2 },
+  })
+  expect((await send('jobs/batch', { ...batch, items: [b, a] })).status).toBe(409)
+  for (const row of both[0]) await json('jobs', { id: row.id, action: 'cancel' })
+  expect((await json('jobs/batch', batch)).every((j) => j.step === 'cancelled')).toBe(true)
+  expect(requests.some((r) => r.form)).toBe(false)
+})
+
 const lookup = async (id) => (await json('jobs')).find((j) => j.id === id)
 const until = async (id, step) => {
   await expect.poll(async () => (await lookup(id)).step, { timeout: 48000, interval: 600 }).toBe(step)

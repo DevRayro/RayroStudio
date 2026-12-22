@@ -1,0 +1,661 @@
+<script setup lang="ts">
+import { computed, ref, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
+import {
+  ArrowRight,
+  ArrowLeft,
+  CalendarClock,
+  CloudUpload,
+  Copy,
+  ImagePlus,
+  LoaderCircle,
+  Plus,
+  Trash2,
+} from '@lucide/vue'
+import { batchLimit, batchTime, nameFromTexture, type MaskBatch, type StepTime } from '../shared/batches'
+import type { Job, Profile } from '../shared/model'
+import { api, dtLocal, file, stamp } from './state'
+import { png } from './mesh'
+import Viewer from './Viewer.vue'
+import Modal from './Modal.vue'
+
+type Row = {
+  id: string
+  name: string
+  description: string
+  blob: Blob
+  url: string
+  identity: string
+  texture?: string
+}
+const props = defineProps<{ profile: Profile; initial: File[]; description: string; autoArchive: boolean }>()
+const emit = defineEmits<{ close: []; done: [jobs: Job[]] }>()
+const id = crypto.randomUUID()
+const rows = ref<Row[]>([])
+const current = ref(0)
+const row = computed(() => rows.value[current.value])
+const picker = ref<HTMLInputElement>()
+const listing = ref<HTMLElement>()
+const review = ref(false)
+const stored = shallowRef<MaskBatch>()
+const progress = ref('')
+const busy = computed(() => !!progress.value)
+const error = ref('')
+const issues = ref<string[]>([])
+const step = ref<StepTime>('day')
+const mode = ref<'draft' | 'now' | 'later'>('later')
+const autoArchive = ref(props.autoArchive)
+const initialDate = ref(dtLocal(Date.now() + 3600_000))
+const nowDate = () => dtLocal(Date.now() + 60000)
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const connected = computed(() => props.profile.keys.assets && props.profile.keys.place)
+const due = computed(() =>
+  rows.value.map((_, i) =>
+    mode.value === 'later' ? batchTime(initialDate.value, step.value, i) : undefined,
+  ),
+)
+const blocked = computed(() => busy.value || !!stored.value)
+const problem = computed(() => {
+  if (!rows.value.length) return 'Choisis au moins une texture.'
+  if (rows.value.some((x) => !x.name.trim())) return 'Chaque masque doit avoir un nom.'
+  if (new Set(rows.value.map((x) => x.name.trim().normalize('NFC').toLowerCase())).size !== rows.value.length)
+    return 'Donne un nom différent à chaque masque.'
+  return ''
+})
+const title = computed(() => (review.value ? 'Vérifier la série' : 'Plusieurs masques'))
+const submitText = computed(() =>
+  mode.value === 'draft'
+    ? 'Enregistrer les brouillons'
+    : (mode.value === 'now' ? 'Préparer' : 'Programmer') +
+      ' ' +
+      rows.value.length +
+      ' masque' +
+      (rows.value.length > 1 ? 's' : ''),
+)
+let alive = true
+async function add(files: File[]) {
+  if (blocked.value || !files.length) return
+  applied.value = false
+  error.value = ''
+  issues.value = []
+  if (files.length + rows.value.length > batchLimit) {
+    error.value = 'Choisis jusqu’à ' + batchLimit + ' images par série.'
+    return
+  }
+  for (const [index, f] of files.entries()) {
+    if (!alive) return
+    progress.value = 'Lecture des images · ' + (index + 1) + ' / ' + files.length
+    try {
+      const data = await png(f)
+      const identity = btoa(
+        String.fromCharCode(
+          ...new Uint8Array(await crypto.subtle.digest('SHA-256', await data.arrayBuffer())),
+        ),
+      )
+      if (rows.value.some((r) => r.identity === identity)) throw Error('Texture déjà sélectionnée.')
+      if (!alive) return
+      rows.value.push({
+        id: crypto.randomUUID(),
+        name: nameFromTexture(f.name),
+        description: props.description,
+        blob: data,
+        url: URL.createObjectURL(data),
+        identity,
+      })
+    } catch (e) {
+      issues.value.push(f.name + ' · ' + (e as Error).message)
+    }
+  }
+  progress.value = ''
+}
+function read(input: HTMLInputElement) {
+  const files = Array.from(input.files || [])
+  input.value = ''
+  void add(files)
+}
+function select(index: number) {
+  current.value = index
+  nextTick(() => listing.value?.children[index]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+}
+function remove() {
+  if (!row.value || blocked.value) return
+  URL.revokeObjectURL(row.value.url)
+  rows.value.splice(current.value, 1)
+  select(Math.max(0, Math.min(current.value, rows.value.length - 1)))
+}
+function move(dir: number) {
+  if (blocked.value) return
+  const i = current.value,
+    to = i + dir
+  if (to < 0 || to >= rows.value.length) return
+  rows.value.splice(to, 0, ...rows.value.splice(i, 1))
+  select(to)
+}
+const applied = ref(false)
+function applyDescription() {
+  if (!row.value || blocked.value) return
+  const str = row.value.description
+  for (const entry of rows.value) entry.description = str
+  applied.value = true
+}
+function page(next: boolean) {
+  if (blocked.value) return
+  if (next && problem.value) {
+    error.value = problem.value
+    return
+  }
+  if (next && !connected.value) mode.value = 'draft'
+  review.value = next
+  error.value = ''
+  nextTick(() => {
+    const dialog = picker.value?.closest('dialog')
+    if (dialog) dialog.scrollTop = 0
+  })
+}
+function validDates() {
+  const now = Date.now()
+  if (
+    due.value.some((v) => v !== undefined && (!Number.isFinite(v) || v <= now || v > now + 366 * 86400_000))
+  )
+    throw Error(
+      'Vérifie les dates de la série. Chacune doit être valide et à venir dans les 366 prochains jours.',
+    )
+}
+async function submit() {
+  if (busy.value || !review.value || problem.value) return
+  error.value = ''
+  try {
+    if (!stored.value) {
+      validDates()
+      for (const [index, entry] of rows.value.entries()) {
+        if (!alive) return
+        progress.value = 'Copie dans Rayro · ' + (index + 1) + ' / ' + rows.value.length
+        if (!entry.texture) entry.texture = await file(entry.blob)
+      }
+      if (!alive) return
+      validDates()
+      stored.value = {
+        id,
+        profile: props.profile.id,
+        place: props.profile.place,
+        universe: props.profile.universe,
+        draft: mode.value === 'draft',
+        autoArchive: autoArchive.value,
+        items: rows.value.map((r, i) => ({
+          id: r.id,
+          name: r.name.trim(),
+          description: r.description.trim(),
+          texture: r.texture!,
+          due: due.value[i],
+        })),
+      }
+    }
+    progress.value = 'Vérification de la file…'
+    const result = await api<Job[]>('jobs/batch', stored.value, props.profile.id)
+    if (
+      !Array.isArray(result) ||
+      result.length !== rows.value.length ||
+      result.some((job, i) => job.id !== rows.value[i].id)
+    )
+      throw Error('Vérification de la série incomplète.')
+    if (alive) emit('done', result)
+  } catch (e) {
+    const status = (e as Error & { status?: number }).status
+    if (status && status >= 400 && status < 500) stored.value = undefined
+    error.value = stored.value
+      ? 'Réponse du serveur manquante. Réessaie avec la même série pour éviter les doublons.'
+      : (e as Error).message
+  } finally {
+    progress.value = ''
+  }
+}
+onMounted(() => void add(props.initial))
+onBeforeUnmount(() => {
+  alive = false
+  rows.value.forEach((r) => URL.revokeObjectURL(r.url))
+})
+</script>
+<template>
+  <Modal :title="title" :wide="!!rows.length" @close="!busy && emit('close')">
+    <div class="lot">
+      <input
+        type="file"
+        ref="picker"
+        hidden
+        multiple
+        accept="image/png,image/jpeg,image/webp"
+        aria-label="Textures de la série"
+        @change="read($event.target as HTMLInputElement)"
+      />
+      <div class="row lead">
+        <img v-if="profile.icon" class="thumb" :src="profile.icon" alt="" />
+        <div class="grow truncate">
+          <b>{{ profile.groupName }}</b><small>Face Accessory · Modèle de la place UGC</small>
+        </div>
+        <span class="tag" v-if="rows.length">{{ rows.length }} / {{ batchLimit }}</span>
+      </div>
+      <template v-if="!rows.length">
+        <button
+          type="button"
+          class="bulkInput"
+          @click="picker?.click()"
+          :disabled="busy"
+          @dragover.prevent
+          @drop.prevent="add(Array.from($event.dataTransfer?.files || []))"
+        >
+          <ImagePlus /> Choisir des textures
+          <small>Jusqu’à {{ batchLimit }} fichiers PNG, JPG ou WebP</small>
+        </button>
+        <small
+          >Le nom de chaque fichier sert de point de départ. Vérifie l’aperçu 3D, puis prépare les masques
+          ensemble ou à des dates différentes.</small
+        >
+      </template>
+      <div class="lotGrid" v-else-if="!review && row">
+        <div class="example">
+          <Viewer :src="row.url" />
+          <div class="row between">
+            <button
+              type="button"
+              @click="select(current - 1)"
+              class="icon"
+              title="Masque précédent"
+              :disabled="!current"
+            >
+              <ArrowLeft />
+            </button>
+            <strong>{{ current + 1 }} / {{ rows.length }} · {{ row.name || 'Sans nom' }}</strong>
+            <button
+              type="button"
+              @click="select(current + 1)"
+              class="icon"
+              title="Masque suivant"
+              :disabled="current === rows.length - 1"
+            >
+              <ArrowRight />
+            </button>
+          </div>
+        </div>
+        <div class="stack tight">
+          <div class="row between">
+            <b>Textures</b>
+            <button
+              type="button"
+              class="plain"
+              :disabled="blocked || rows.length === batchLimit"
+              @click="picker?.click()"
+            >
+              <Plus /> Ajouter
+            </button>
+          </div>
+          <div ref="listing" class="files">
+            <button
+              type="button"
+              v-for="(r, i) in rows"
+              :key="r.id"
+              :aria-pressed="current === i"
+              :aria-label="'Afficher ' + r.name"
+              @click="select(i)"
+            >
+              <img class="thumb" :src="r.url" alt="" />
+              <span>{{ i + 1 }}</span>
+            </button>
+          </div>
+          <div class="row between">
+            <div class="row">
+              <button
+                type="button"
+                class="icon"
+                title="Avancer le masque"
+                @click="move(-1)"
+                :disabled="blocked || current === 0"
+              >
+                <ArrowLeft />
+              </button>
+              <button
+                type="button"
+                class="icon"
+                title="Reculer le masque"
+                @click="move(1)"
+                :disabled="blocked || current === rows.length - 1"
+              >
+                <ArrowRight />
+              </button>
+            </div>
+            <button type="button" class="ghost danger" :disabled="blocked" @click="remove">
+              <Trash2 />Retirer
+            </button>
+          </div>
+          <label
+            ><span class="row between"
+              >Nom du masque <small>{{ row.name.length }}/50</small></span
+            ><input maxlength="50" v-model="row.name" :disabled="blocked" @input="error = ''"
+          /></label>
+          <label
+            >Description<textarea
+              maxlength="1000"
+              v-model="row.description"
+              rows="3"
+              :disabled="blocked"
+              @input="applied = false"
+            />
+          </label>
+          <button
+            class="plain copy"
+            type="button"
+            :disabled="blocked || rows.length < 2 || !row.description.trim()"
+            @click="applyDescription"
+          >
+            <Copy />{{ applied ? 'Description appliquée' : 'Utiliser cette description pour tous' }}
+          </button>
+        </div>
+      </div>
+      <div class="lotGrid" v-else-if="review">
+        <div class="stack settings">
+          <div class="tabs">
+            <button
+              type="button"
+              :disabled="blocked"
+              :class="{ active: mode === 'draft' }"
+              @click="mode = 'draft'"
+            >
+              Brouillons
+            </button>
+            <button
+              type="button"
+              :disabled="blocked || !connected"
+              :class="{ active: mode === 'now' }"
+              @click="mode = 'now'"
+            >
+              Maintenant
+            </button>
+            <button
+              type="button"
+              :disabled="blocked || !connected"
+              :class="{ active: mode === 'later' }"
+              @click="mode = 'later'"
+            >
+              Programmer
+            </button>
+          </div>
+          <template v-if="mode === 'later'">
+            <label
+              >Première préparation · {{ zone }}
+              <input type="datetime-local" :min="nowDate()" v-model="initialDate" :disabled="blocked" />
+            </label>
+            <label
+              >Rythme
+              <select v-model="step" :disabled="blocked">
+                <option value="together">À la suite</option>
+                <option value="hour">Un par heure</option>
+                <option value="day">Un par jour</option>
+                <option value="twoDays">Un tous les deux jours</option>
+                <option value="week">Un par semaine</option>
+              </select>
+            </label>
+          </template>
+          <label class="row"
+            ><input type="checkbox" v-model="autoArchive" :disabled="blocked" />Archiver dans old après
+            vérification de la fiche</label
+          >
+          <div class="note" v-if="mode === 'draft'">
+            Les textures restent dans Rayro. Tu pourras lancer chaque brouillon séparément.
+          </div>
+          <div class="note" v-else>
+            Rayro enverra chaque PNG à Roblox et créera les copies dans UGC, une par une. Ton Mac peut rester
+            éteint. La soumission au Marketplace et les frais se valident dans Studio.
+          </div>
+        </div>
+        <div class="stack tight">
+          <b>{{ mode === 'draft' ? 'Brouillons' : 'Ordre de préparation' }}</b>
+          <div class="review">
+            <div class="row" v-for="(r, i) in rows" :key="r.id">
+              <small>{{ i + 1 }}</small><img class="thumb" :src="r.url" alt="" />
+              <div class="grow truncate">
+                <b>{{ r.name }}</b><small>{{
+                  mode === 'draft'
+                    ? 'Sans envoi Roblox'
+                    : mode === 'now'
+                      ? 'Dès que possible'
+                      : Number.isFinite(due[i])
+                        ? stamp(due[i]!)
+                        : 'Vérifie la date'
+                }}</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="warn" role="alert" v-if="error || (!review && issues.length)">
+        <b v-if="error">{{ error }}</b><template v-if="!review"
+          ><div v-for="(text, i) in issues" :key="i">{{ text }}</div></template
+        >
+      </div>
+      <footer v-if="rows.length || busy" class="row between">
+        <span v-if="busy" class="row" role="status"><LoaderCircle class="spin" />{{ progress }}</span>
+        <template v-else-if="review">
+          <button type="button" class="ghost" :disabled="blocked" @click="page(false)">
+            <ArrowLeft />Retour
+          </button>
+          <button type="button" class="primary" @click="submit">
+            <CalendarClock v-if="mode === 'later'" /><CloudUpload v-else />{{
+              stored ? 'Vérifier et réessayer' : submitText
+            }}
+          </button>
+        </template>
+        <template v-else
+          ><small>{{ rows.length }} texture{{ rows.length > 1 ? 's' : '' }}</small
+          ><button type="button" class="primary" @click="page(true)">Continuer <ArrowRight /></button
+        ></template>
+      </footer>
+    </div>
+  </Modal>
+</template>
+<style scoped>
+.lot {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  min-width: 0;
+}
+.lead {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.lead .thumb {
+  width: 37px;
+  height: 37px;
+}
+.lotGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 22px;
+}
+.lotGrid > * {
+  min-width: 0;
+}
+.example :deep(.view:not(.expanded) .bottom) {
+  left: auto;
+  right: 12px;
+  bottom: 10px;
+  transform: none;
+  flex-direction: column;
+  gap: 1px;
+}
+.example :deep(.view:not(.expanded) .bottom .icon) {
+  width: 31px;
+  min-height: 31px;
+  height: 31px;
+}
+.example :deep(.view:not(.expanded) .tools .tag) {
+  visibility: hidden;
+}
+.example strong {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.example .between {
+  margin-top: 7px;
+}
+.example :deep(.view:not(.expanded)) {
+  min-height: 255px;
+  height: clamp(290px, 44dvh, 444px);
+}
+.lot .plain {
+  color: var(--purple);
+  min-height: 28px;
+  font-size: 13px;
+}
+.lot .copy {
+  align-self: flex-start;
+  text-align: left;
+}
+.files {
+  display: flex;
+  gap: 9px;
+  overflow-x: auto;
+  min-width: 0;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.files button {
+  padding: 0;
+  position: relative;
+}
+.files button[aria-pressed='true'] {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 2px var(--purple);
+}
+.files button img {
+  width: 59px;
+  height: 59px;
+  object-fit: contain;
+}
+.files button span {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 20px;
+  background: #14142dbf;
+  color: white;
+  font-size: 11px;
+}
+.files button[aria-pressed='true'] span {
+  background: var(--purple);
+}
+.bulkInput {
+  border: 1.5px dashed #b6acec;
+  background: #f8f6ff;
+  min-height: 152px;
+  flex-direction: column;
+  color: var(--purple);
+}
+.bulkInput svg {
+  width: 26px;
+  height: 26px;
+}
+.settings .tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+.settings .tabs button {
+  padding-inline: 6px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.settings input[type='datetime-local'] {
+  min-width: 0;
+  display: block;
+  max-width: 100%;
+  height: 43px;
+}
+.review {
+  max-height: min(380px, 45dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.review .row {
+  padding-block: 7px;
+  border-bottom: 1px solid var(--border);
+}
+.review .thumb {
+  object-fit: contain;
+}
+.warn {
+  overflow-wrap: anywhere;
+}
+footer {
+  position: sticky;
+  bottom: 0;
+  padding: 13px 0;
+  z-index: 2;
+  background: white;
+  border-top: 1px solid var(--border);
+  margin-bottom: -13px;
+}
+footer .primary {
+  min-height: 43px;
+}
+@media (max-width: 740px) {
+  .lot {
+    gap: 12px;
+  }
+  .lotGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .example :deep(.view:not(.expanded)) {
+    min-height: 200px;
+    height: clamp(207px, 30dvh, 290px);
+  }
+  .example .between {
+    margin-top: 3px;
+  }
+  .settings .tabs button {
+    font-size: 12px;
+  }
+  .files img {
+    width: 48px;
+    height: 48px;
+  }
+  .review {
+    max-height: 208px;
+  }
+  footer button {
+    font-size: 12px;
+    padding-inline: 12px;
+  }
+  .lead b {
+    font-size: 13px;
+  }
+  .lead small {
+    font-size: 11px;
+  }
+  .copy {
+    font-size: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .settings .tabs button {
+    font-size: 11px;
+  }
+  .lead .thumb {
+    width: 28px;
+    height: 28px;
+  }
+  .lead small {
+    white-space: normal;
+  }
+  footer button {
+    font-size: 11px;
+    padding-inline: 7px;
+    gap: 4px;
+  }
+}
+</style>

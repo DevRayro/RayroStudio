@@ -1,3 +1,4 @@
+import { batchLimit, type MaskBatch } from '../shared/batches'
 import { fileId, validateFilm } from './project'
 import {
   control,
@@ -516,12 +517,17 @@ export class Studio extends DurableObject<Env> {
           check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
           if (fileId.test(id)) data = await texturePng(data)
         }
+        const hash =
+          kind === 'image' && fileId.test(id)
+            ? btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', data))))
+            : undefined
         check(
           !fileId.test(id) || !this.sql.exec('SELECT id FROM blobs WHERE id=?', id).toArray().length,
           'Fichier déjà enregistré.',
           409,
         )
         this.media.save(id, kind, data)
+        if (hash) this.put('png:' + id, hash)
         return reply({ id })
       }
       return this.media.serve(id, req.headers.get('range'))
@@ -1030,6 +1036,7 @@ export class Studio extends DurableObject<Env> {
         },
       )
     }
+    if (path === 'jobs/batch' && post) return reply(await this.createBatch(p.id, await jsonBody(req, 90000)))
     if (path === 'jobs') {
       if (!post)
         return reply(
@@ -1150,6 +1157,122 @@ export class Studio extends DurableObject<Env> {
       JSON.stringify(job),
     )
   }
+  newJob(p: Account, b: any, now: number, jobs: Job[]): Job {
+    const due = dueTime(b.due, now)
+    if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
+    if (b.texture) {
+      check(!b.image, 'Choisis une nouvelle texture ou une image existante.')
+      check(
+        typeof b.texture === 'string' &&
+          fileId.test(b.texture) &&
+          this.sql.exec("SELECT id FROM blobs WHERE id=? AND kind='image'", b.texture).toArray().length,
+        'Texture invalide.',
+      )
+      if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
+    } else numeric(b.image)
+    if (b.geometry) {
+      check(!b.mesh && fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
+      if (!b.draft) check(p.secrets.mesh, meshAccess)
+    }
+    return {
+      id: b.id,
+      profile: p.id,
+      group: p.group,
+      autoArchive: b.autoArchive !== false,
+      place: p.place,
+      universe: p.universe,
+      created: now,
+      due,
+      next: due,
+      step: b.draft ? 'draft' : 'scheduled',
+      name: limited(b.name, 50, 1),
+      description: limited(b.description || '', 1000),
+      texture: b.texture || storedTexture(jobs, p.id, b.image),
+      image: b.texture ? undefined : numeric(b.image),
+      geometry: b.geometry || undefined,
+      mesh: !b.geometry && b.mesh ? numeric(b.mesh) : undefined,
+    }
+  }
+  async createBatch(profileId: string, b: MaskBatch) {
+    check(
+      b &&
+        typeof b.id === 'string' &&
+        fileId.test(b.id) &&
+        typeof b.draft === 'boolean' &&
+        typeof b.autoArchive === 'boolean' &&
+        Array.isArray(b.items) &&
+        b.items.length >= 1 &&
+        b.items.length <= batchLimit,
+      'Vérifie le nombre de textures et le mode de préparation.',
+    )
+    const key = 'batch:' + profileId + ':' + b.id
+    const signature = await digest(JSON.stringify(b))
+    const previous = this.get<string>(key)
+    const p = this.profile(profileId)
+    const now = Date.now()
+    const jobs = this.jobs()
+    if (previous) {
+      check(previous === signature, 'Cette série a déjà été enregistrée avec des paramètres différents.', 409)
+      const created = jobs.filter((j) => j.batch?.id === b.id && j.profile === p.id)
+      await this.schedule()
+      return created.sort((a, b) => a.batch!.index - b.batch!.index)
+    }
+    check(
+      b.profile === p.id && p.id === p.group && b.place === p.place && b.universe === p.universe,
+      'La destination du profil a changé. Vérifie le groupe et la place.',
+      409,
+    )
+    const ids = new Set<string>(),
+      textures = new Set<string>(),
+      names = new Set<string>()
+    const prepared = b.items.map((row, index) => {
+      check(
+        row &&
+          typeof row.id === 'string' &&
+          fileId.test(row.id) &&
+          typeof row.texture === 'string' &&
+          fileId.test(row.texture),
+        'Fichier ou identifiant de masque invalide.',
+      )
+      check(
+        !jobs.some((j) => j.id === row.id) && !ids.has(row.id),
+        'Cet envoi existe déjà dans la file.',
+        409,
+      )
+      const hash = this.get<string>('png:' + row.texture) || row.texture
+      check(!textures.has(hash), 'La même texture est présente plusieurs fois.')
+      check(!b.draft || row.due === undefined, 'Un brouillon ne déclenche aucune préparation.')
+      const job = this.newJob(
+        p,
+        {
+          id: row.id,
+          texture: row.texture,
+          name: row.name,
+          description: row.description,
+          due: row.due,
+          autoArchive: b.autoArchive,
+          draft: b.draft,
+        },
+        now,
+        jobs,
+      )
+      const name = job.name.normalize('NFC').toLowerCase()
+      check(!names.has(name), 'Donne un nom distinct à chaque masque.')
+      ids.add(row.id)
+      textures.add(hash)
+      names.add(name)
+      job.batch = { id: b.id, index: index + 1, count: b.items.length }
+      return job
+    })
+    // All checks have succeeded. No await before the SQLite transaction.
+    this.ctx.storage.transactionSync(() => {
+      for (const row of prepared) this.saveJob(row)
+      this.put(key, signature)
+    })
+    await this.schedule()
+    return prepared
+  }
+
   async changeJob(p: Account, b: any) {
     check(typeof b.id === 'string' && fileId.test(b.id))
     const now = Date.now()
@@ -1160,35 +1283,13 @@ export class Studio extends DurableObject<Env> {
         check(j.profile === p.id)
         return j
       }
-      const due = dueTime(b.due, now)
-      if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
-      if (b.texture) {
-        check(!b.image, 'Choisis une nouvelle texture ou une image existante.')
-        check(fileId.test(b.texture) && this.blob(b.texture).kind === 'image', 'Texture invalide.')
-        if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
-      } else numeric(b.image)
-      if (b.geometry) {
-        check(!b.mesh && fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
-        if (!b.draft) check(p.secrets.mesh, meshAccess)
-      }
-      j = {
-        id: b.id,
-        profile: p.id,
-        group: p.group,
-        autoArchive: b.autoArchive !== false,
-        place: p.place,
-        universe: p.universe,
-        created: now,
-        due,
-        next: due,
-        step: b.draft ? 'draft' : 'scheduled',
-        name: limited(b.name, 50, 1),
-        description: limited(b.description || '', 1000),
-        texture: b.texture || storedTexture(jobs, p.id, b.image),
-        image: b.texture ? undefined : numeric(b.image),
-        geometry: b.geometry || undefined,
-        mesh: !b.geometry && b.mesh ? numeric(b.mesh) : undefined,
-      }
+      check(
+        (b.place === undefined && b.universe === undefined) ||
+          (p.place === b.place && p.universe === b.universe),
+        'La destination du profil a changé. Vérifie la place UGC.',
+        409,
+      )
+      j = this.newJob(p, b, now, jobs)
     } else {
       check(j && j.profile === p.id, 'Préparation introuvable.', 404)
       if (b.action === 'launch') {

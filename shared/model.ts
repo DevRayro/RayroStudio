@@ -94,6 +94,7 @@ export type Step =
   | 'error'
   | 'cancelled'
 export type Job = {
+  batch?: { id: string; index: number; count: number }
   inspection?: Inspection
   id: string
   name: string

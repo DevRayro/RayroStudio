@@ -17,6 +17,7 @@ import { api, profile, showProfile, dtLocal, stamp, fmt, loadCatalog } from './s
 import { robloxId, type Job } from '../shared/model'
 import type { Listing, Order, Estimate, Receipt } from '../shared/market'
 import Modal from './Modal.vue'
+import { appointment } from '../shared/batches'
 
 const props = defineProps<{ job?: Job }>()
 const emit = defineEmits<{ close: []; schedule: [] }>()
@@ -133,7 +134,8 @@ function review() {
     const user = robloxId(payer.value, 'users')
     if (!user) throw Error('Indique le compte Roblox qui règle les frais.')
     if (!name.value.trim()) throw Error('Ajoute un nom.')
-    if (later.value && !(Date.parse(date.value) > Date.now() + 60000)) throw Error('Choisis une date future.')
+    if (later.value && !(appointment(date.value) > Date.now() + 60000))
+      throw Error('Choisis une date future.')
     await request({
       action: 'quote',
       payer: user,
@@ -141,7 +143,7 @@ function review() {
       description: description.value,
       price: price.value,
       regional: regional.value,
-      start: later.value ? Date.parse(date.value) : null,
+      start: later.value ? appointment(date.value) : null,
     })
   })
 }
