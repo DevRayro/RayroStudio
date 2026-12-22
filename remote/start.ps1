@@ -32,6 +32,8 @@ foreach ($property in @('BrowserSignin','PasswordManagerEnabled','AutofillCredit
 $plugins = Join-Path $env:LOCALAPPDATA 'Roblox\Plugins'
 New-Item -Path $plugins -ItemType Directory -Force | Out-Null
 Copy-Item -Path "$base\Rayro.lua" -Destination $plugins -Force
+# A file verified by Roblox is also available for Studio's Insert from File.
+Copy-Item -Path "$base\Masque.rbxm" -Destination ([Environment]::GetFolderPath('MyDocuments')) -Force
 $source = Get-Content "$base\StudioView.cs" -Raw -Encoding UTF8
 Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.dll','System.Net.Http.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Web.Extensions.dll','System.Core.dll'
 $view = [StudioView]::new($studio.FullName, $browser, $keyboard, $cfg.session, $cfg.name, $cfg.description, [int]$cfg.seconds)

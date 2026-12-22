@@ -38,6 +38,7 @@ def files(data):
     settings = dict(session=sid, name=data["name"], description=data["description"], seconds=LIMIT)
     return {
         "session.json": json.dumps(settings).encode(),
+        "Masque.rbxm": binary,
         "select.luau": select.encode(),
         "Rayro.lua": plugin.encode(),
         "atelier.rbxlx": (ROOT / "atelier.rbxlx").read_bytes(),

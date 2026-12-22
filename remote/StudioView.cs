@@ -245,6 +245,11 @@ public sealed class StudioView {
             WebSocketReceiveResult result;
             using (var limit = new CancellationTokenSource(14000))
                 result = socket.ReceiveAsync(storage, limit.Token).GetAwaiter().GetResult();
+            if (result.MessageType == WebSocketMessageType.Close) {
+                using (var limit = new CancellationTokenSource(1800))
+                    socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", limit.Token).GetAwaiter().GetResult();
+                break;
+            }
             if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage) break;
             var cmd = System.Text.Encoding.ASCII.GetString(storage.Array, 0, result.Count);
             var ids = Processes(executable);

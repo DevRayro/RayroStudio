@@ -2,8 +2,29 @@ import { check, Fault } from './roblox'
 import type { Vault } from './vault'
 
 export const duration = 12 * 60_000
-export const sessionLimit = 22
+export const budget = 264
 export const windowMs = 30 * 86400_000
+export type Usage = number | { at: number; minutes: number }
+export function allowance(history: Usage[] = [], now: number, finished?: number) {
+  const minutes = duration / 60000
+  const entries = history
+    .map((entry) => (typeof entry === 'number' ? { at: entry, minutes } : entry))
+    .filter((entry) => entry.at + windowMs > now)
+    .map((entry) =>
+      entry.at === finished
+        ? { ...entry, minutes: Math.min(minutes, Math.max(1, Math.ceil((now - entry.at) / 60000))) }
+        : entry,
+    )
+  const remaining = Math.max(0, budget - entries.reduce((sum, e) => sum + e.minutes, 0))
+  let next: number | undefined
+  let available = remaining
+  for (const entry of entries) {
+    if (available >= minutes) break
+    available += entry.minutes
+    next = entry.at + windowMs
+  }
+  return { entries, remaining, limit: budget, next, minutes }
+}
 
 export type Desk = {
   id: string

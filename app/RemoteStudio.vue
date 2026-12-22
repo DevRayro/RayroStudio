@@ -49,7 +49,7 @@ const stages = {
   waiting: 'Réservation de Windows',
   windows: 'Ouverture de la machine',
   install: 'Installation de Roblox Studio',
-  launch: 'Chargement du masque dans Studio',
+  launch: 'Ouverture de Roblox Studio',
 }
 const emit = defineEmits<{ close: []; jobs: [] }>()
 const dlg = ref<HTMLDialogElement>(),
@@ -86,7 +86,7 @@ const canStart = computed(
   () =>
     info.value?.phase === 'off' &&
     info.value.supported &&
-    info.value.remaining > 0 &&
+    info.value.remaining >= info.value.minutes &&
     (item.value === 'template'
       ? info.value.template
       : job.value?.step === 'ready' && job.value.inspection?.bytes),
@@ -401,8 +401,8 @@ onBeforeUnmount(() => {
         <div v-if="!info.supported" class="note">
           La session privée est disponible pour la place UGC du profil japannn.
         </div>
-        <div v-else-if="!info.remaining" class="note">
-          Les sessions des 30 derniers jours sont utilisées.
+        <div v-else-if="info.remaining < info.minutes" class="note">
+          Il reste {{ info.remaining }} min. Une nouvelle session demande {{ info.minutes }} min de réserve.
           <span v-if="info.next">Nouvelle disponibilité le {{ stamp(info.next) }}.</span>
         </div>
         <div v-else-if="!canStart" class="note">
@@ -443,8 +443,8 @@ onBeforeUnmount(() => {
           </div>
           <button class="primary launch" @click="start"><Play /> Démarrer Studio</button>
           <small class="muted"
-            >{{ info.remaining }} sessions disponibles sur {{ info.limit }} pour 30 jours glissants, dans la
-            limite du crédit Modal.</small
+            >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
+            du crédit Modal. Termine la session pour récupérer les minutes inutilisées.</small
           >
         </template>
       </template>
@@ -477,7 +477,9 @@ onBeforeUnmount(() => {
           <li>
             Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
             masque ». Dans l’onglet Plugins, « Rayro » sélectionne le masque et « Envoi » ouvre la fenêtre
-            Roblox. Tu peux aussi faire un clic droit dans Explorer et choisir « Save to Roblox ».
+            Roblox. Tu peux aussi faire un clic droit dans Explorer et choisir « Save to Roblox ». Si la
+            sélection ne se charge pas, utilise « Insert from File » dans Workspace et choisis
+            <b>Documents → Masque.rbxm</b>.
           </li>
           <li>
             Choisis <b>Avatar Asset → Face Accessory</b> puis <b>{{ profile.groupName }}</b>. Vérifie le nom,

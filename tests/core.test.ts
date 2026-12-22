@@ -22,6 +22,18 @@ import {
 import { sources, torsoById } from '../app/imports'
 import { cframe, skeleton, type Rig } from '../app/skeleton'
 import { contentId, imageReference, model } from '../app/rbxm'
+import { allowance, budget, windowMs } from '../worker/desktop'
+
+it('reserves one Windows session and releases only unused whole minutes after confirmed stop', () => {
+  const stamp = Date.now()
+  expect(allowance([stamp - windowMs, stamp], stamp).remaining).toBe(budget - 12)
+  expect(allowance([stamp], stamp + 61000, stamp).remaining).toBe(budget - 2)
+  expect(allowance([stamp], stamp + 250, stamp).remaining).toBe(budget - 1)
+  expect(allowance([stamp], stamp + 820000, stamp).remaining).toBe(budget - 12)
+  const full = Array.from({ length: budget }, (_, i) => ({ at: stamp + i, minutes: 1 }))
+  expect(allowance(full, stamp + budget)).toMatchObject({ remaining: 0, next: stamp + 11 + windowMs })
+  expect(allowance(full, stamp + 11 + windowMs)).toMatchObject({ remaining: 12, next: undefined })
+})
 
 it('resolves Studio binary Content properties without shifting URIs past missing or object values', () => {
   const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24]

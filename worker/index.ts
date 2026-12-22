@@ -4,8 +4,8 @@ import {
   duration,
   forward,
   sealLabel,
-  sessionLimit,
-  windowMs,
+  allowance,
+  type Usage,
   type Desk,
   type RemoteResult,
 } from './desktop'
@@ -1281,7 +1281,7 @@ export class Studio extends DurableObject<Env> {
     const row = this.get<Desk>('desktop')
     const active = row && row.until > now ? row : undefined
     const owned = active?.session === session && active.profile === p.id
-    const starts = (this.get<number[]>('desktop-history') || []).filter((t) => t + windowMs > now)
+    const { remaining, limit, next, minutes } = allowance(this.get<Usage[]>('desktop-history'), now)
     return {
       supported:
         !!this.env.STUDIO_REMOTE &&
@@ -1290,10 +1290,10 @@ export class Studio extends DurableObject<Env> {
         p.place === PLACE &&
         p.universe === UNIVERSE,
       template: !!this.get('rbxm:' + p.id + ':template'),
-      remaining: Math.max(0, sessionLimit - starts.length),
-      limit: sessionLimit,
-      next: starts.length >= sessionLimit ? starts[0] + windowMs : undefined,
-      minutes: duration / 60000,
+      remaining,
+      limit,
+      next,
+      minutes,
       phase: !active ? 'off' : owned ? active.phase : 'occupied',
       until: active?.until,
       item: owned ? active.item : undefined,
@@ -1321,7 +1321,13 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     try {
       await control(this.env.STUDIO_REMOTE, remote.id)
-      if (this.get<Desk>('desktop')?.id === remote.id) this.put('desktop', null)
+      if (this.get<Desk>('desktop')?.id === remote.id) {
+        this.put(
+          'desktop-history',
+          allowance(this.get<Usage[]>('desktop-history'), Date.now(), remote.started).entries,
+        )
+        this.put('desktop', null)
+      }
     } catch {
       /* The sandbox also has an independent, enforced time limit. */
     }
@@ -1360,7 +1366,11 @@ export class Studio extends DurableObject<Env> {
     const status = this.desktopStatus(p, session)
     check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
     check(status.phase === 'off', 'Une session est déjà ouverte. Reprends-la sur ton appareil.', 409)
-    check(status.remaining > 0, 'Limite de sessions atteinte pour les 30 derniers jours.', 429)
+    check(
+      status.remaining >= status.minutes,
+      'Crédit de temps insuffisant pour ouvrir une nouvelle session.',
+      429,
+    )
     const job =
       item === 'template'
         ? undefined
@@ -1398,8 +1408,8 @@ export class Studio extends DurableObject<Env> {
     this.put('desktop', row)
     this.put('desktop-error', null)
     this.put('desktop-history', [
-      ...(this.get<number[]>('desktop-history') || []).filter((x) => x + windowMs > t),
-      t,
+      ...allowance(this.get<Usage[]>('desktop-history'), t).entries,
+      { at: t, minutes: status.minutes },
     ])
     await this.schedule()
     try {
