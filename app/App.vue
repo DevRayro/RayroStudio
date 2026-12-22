@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, onMounted, watch } from 'vue'
+import { defineAsyncComponent, ref, onMounted, watch, type Component } from 'vue'
 import {
   ChartNoAxesCombined,
   Clapperboard,
   Box,
   ChevronsUpDown,
-  LoaderCircle,
   LockKeyhole,
   ArrowRight,
   CircleAlert,
@@ -28,9 +27,24 @@ import {
 } from './state'
 import { receive, registerSharing } from './receive'
 import Profile from './Profile.vue'
-const Dashboard = defineAsyncComponent(() => import('./Dashboard.vue'))
-const Editor = defineAsyncComponent(() => import('./Editor.vue'))
-const Workshop = defineAsyncComponent(() => import('./Workshop.vue'))
+import Opening from './Opening.vue'
+function page(loader: () => Promise<{ default: Component }>) {
+  return defineAsyncComponent({
+    loader,
+    loadingComponent: Opening,
+    errorComponent: Opening,
+    delay: 100,
+    timeout: 30000,
+    onError(_, retry, fail, attempt) {
+      if (attempt === 1 && navigator.onLine) window.setTimeout(retry, 600)
+      else fail()
+    },
+  })
+}
+const Dashboard = page(() => import('./Dashboard.vue'))
+const Editor = page(() => import('./Editor.vue'))
+const Workshop = page(() => import('./Workshop.vue'))
+const sharing = ref(false)
 const pages = [
   { id: 'analytics', name: 'Analytics', icon: ChartNoAxesCombined, view: Dashboard },
   { id: 'video', name: 'Montage', icon: Clapperboard, view: Editor },
@@ -47,6 +61,7 @@ onMounted(() => {
   let key = ''
   if (location.hash.startsWith('#partage=')) {
     const ref = location.hash.slice(9)
+    sharing.value = true
     history.replaceState(null, '', '/')
     void receive(ref)
       .then((data) => {
@@ -54,6 +69,7 @@ onMounted(() => {
         navigate(data.reports?.length ? 'analytics' : data.files.length ? 'ugc' : 'video')
       })
       .catch(notify)
+      .finally(() => (sharing.value = false))
   }
   if (location.hash.startsWith('#acces=')) {
     key = location.hash.slice(7)
@@ -97,14 +113,10 @@ watch(auth, (ok) => {
       </div>
     </header>
     <main class="wrap">
-      <Suspense>
-        <KeepAlive :max="3"
-          ><component :is="pages.find((x) => x.id === screen)!.view" :key="profile.id + screen"
-        /></KeepAlive>
-        <template #fallback
-          ><div class="empty"><LoaderCircle class="spin" /> Chargement…</div></template
-        >
-      </Suspense>
+      <Opening v-if="sharing" sharing />
+      <KeepAlive v-else :max="3"
+        ><component :is="pages.find((x) => x.id === screen)!.view" :key="profile.id + screen"
+      /></KeepAlive>
     </main>
     <Profile v-if="showProfile" @close="showProfile = false" />
   </div>
