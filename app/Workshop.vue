@@ -26,6 +26,7 @@ import {
   Trash2,
   Pencil,
   Eye,
+  Monitor,
 } from '@lucide/vue'
 import { robloxId, MESH, storedTexture, type Step, type Job, type Mask, type Product } from '../shared/model'
 import {
@@ -46,10 +47,19 @@ import {
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
 import AccessoryFile from './AccessoryFile.vue'
+import RemoteStudio from './RemoteStudio.vue'
+import { JAPAN } from '../shared/model'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
 
 const group = profile.value
+const desktopItem = ref('')
+const texturePicker = ref<HTMLInputElement>()
+function backToJobs() {
+  desktopItem.value = ''
+  view.value = 'jobs'
+  void refresh()
+}
 const autoArchive = ref(true),
   marketVisible = ref(false),
   marketTarget = ref<Job>()
@@ -513,12 +523,20 @@ watch(itemId, () => {
 </script>
 <template>
   <div class="workshop">
+    <RemoteStudio
+      v-if="desktopItem"
+      :profile="group"
+      :item="desktopItem"
+      :jobs="jobs"
+      @close="desktopItem = ''"
+      @jobs="backToJobs"
+    />
     <div class="heading">
       <div>
         <h1>Atelier UGC</h1>
         <p>Masques · Accessoires de visage pour {{ group.groupName }}</p>
       </div>
-      <div class="row">
+      <div class="row tools">
         <button
           @click="
             () => {
@@ -527,12 +545,15 @@ watch(itemId, () => {
             }
           "
         >
-          <Store /> Mise en vente
+          <Store /> <span>Mise en vente</span>
+        </button>
+        <button v-if="group.id === JAPAN && group.keys.place" @click="desktopItem = 'template'">
+          <Monitor /><span>Studio distant</span>
         </button>
         <button class="primary" @click="view = view === 'new' ? 'jobs' : 'new'">
-          <CalendarClock v-if="view === 'new'" /><Plus v-else />{{
+          <CalendarClock v-if="view === 'new'" /><Plus v-else /><span>{{
             view === 'new' ? 'File d’envoi' + (ongoing ? ' (' + ongoing + ')' : '') : 'Nouveau masque'
-          }}
+          }}</span>
         </button>
       </div>
     </div>
@@ -568,9 +589,12 @@ watch(itemId, () => {
           </button>
         </div>
         <Viewer v-else :src="stableSrc" :model="model || remoteModel" />
-        <div class="row between">
-          <small>Fais glisser le masque pour le tourner.</small
-          ><button class="plain" @click="showLibrary = true">
+        <div class="row between textureActions">
+          <small>Fais glisser le masque pour le tourner.</small>
+          <button type="button" class="primary pickTexture" @click="texturePicker?.click()">
+            <ImagePlus />{{ filename || actualImage || texture ? 'Changer' : 'Ajouter' }} la texture
+          </button>
+          <button class="plain" @click="showLibrary = true">
             <Images /> Bibliothèque ({{ masks.length }})
           </button>
         </div>
@@ -637,6 +661,7 @@ watch(itemId, () => {
           ><small>PNG, JPG ou WebP · jusqu’à 1 024 px après conversion</small>
           <input
             type="file"
+            ref="texturePicker"
             accept="image/png,image/jpeg,image/webp"
             @change="
               ($event) => {
@@ -758,7 +783,17 @@ watch(itemId, () => {
           :report="j.inspection"
         />
         <div v-if="j.step === 'ready'" class="note">
-          Dans la place UGC, sélectionne « {{ j.name }} » puis
+          <button
+            v-if="j.inspection?.bytes && group.id === JAPAN"
+            class="primary openStudio"
+            @click="desktopItem = j.id"
+          >
+            <Monitor /> Ouvrir ce masque dans Studio
+          </button>
+          <span v-if="j.inspection?.bytes && group.id === JAPAN"
+            >Dans Studio distant, ouvre Plugins → Envoi, puis choisis</span
+          >
+          <span v-else>Dans la place UGC, sélectionne « {{ j.name }} » puis</span>
           <b>Save to Roblox → Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais
           et la miniature, <span v-if="!j.nextCheck">puis associe l’ID obtenu pour ranger cette copie.</span
           ><span v-else>puis laisse la recherche automatique vérifier la fiche.</span>
@@ -955,6 +990,10 @@ watch(itemId, () => {
   </div>
 </template>
 <style scoped>
+.openStudio {
+  display: flex;
+  margin-bottom: 12px;
+}
 .waiting-preview {
   display: grid;
   align-content: center;
@@ -1067,7 +1106,41 @@ details[open] .end {
   aspect-ratio: 1;
   background: #f5f6fa;
 }
+.pickTexture {
+  display: none;
+}
 @media (max-width: 850px) {
+  .textureActions small {
+    display: none;
+  }
+  .textureActions button {
+    font-size: 12px;
+    padding: 10px 8px;
+    gap: 6px;
+    min-height: 42px;
+  }
+  .pickTexture {
+    display: inline-flex;
+    flex: 1;
+  }
+  .heading .tools {
+    width: 100%;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+  }
+  .heading .tools button {
+    padding: 9px 3px;
+    flex-direction: column;
+    gap: 4px;
+    line-height: 1.15;
+    min-width: 0;
+    height: 100%;
+    font-size: 12px;
+  }
+  .heading .tools button span {
+    white-space: normal;
+  }
   .workspace {
     display: flex;
     flex-direction: column;
@@ -1095,6 +1168,18 @@ details[open] .end {
   }
   .workshop .row.grow {
     flex-basis: 100%;
+  }
+}
+@media (max-width: 370px) {
+  .textureActions button {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  .textureActions .plain {
+    flex: 1;
+  }
+  .heading .tools button {
+    font-size: 11px;
   }
 }
 </style>

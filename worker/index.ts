@@ -1,4 +1,14 @@
 import { fileId, validateFilm } from './project'
+import {
+  control,
+  duration,
+  forward,
+  sealLabel,
+  sessionLimit,
+  windowMs,
+  type Desk,
+  type RemoteResult,
+} from './desktop'
 import type { Order, Receipt } from '../shared/market'
 import { asProduct, estimate, fresh, listCreator, quote, readListing, submitOrder } from './market'
 import { archiveReady, runnable, terminal, candidate, matchingName, waitForId } from './queue'
@@ -8,6 +18,8 @@ import {
   JAPAN,
   PLACE,
   UNIVERSE,
+  MESH,
+  TEMPLATE,
   isId,
   storedTexture,
   type Profile,
@@ -48,6 +60,7 @@ type Env = {
   CF_VERSION_METADATA?: WorkerVersionMetadata
   ACCESS_HASH: string
   VAULT_KEY: string
+  STUDIO_REMOTE?: string
 } & Record<`SALES_${string}`, string>
 type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
 type StoreRow = { v: string }
@@ -236,6 +249,7 @@ export class Studio extends DurableObject<Env> {
           ? reply({ error: e.message }, e.status)
           : reply({ error: 'L’opération a échoué. Vérifie les données et réessaie.' }, 500)
     }
+    if (res.status === 101) return res
     res.headers.set('Cache-Control', 'private, no-store')
     res.headers.set('X-Content-Type-Options', 'nosniff')
     res.headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
@@ -339,6 +353,8 @@ export class Studio extends DurableObject<Env> {
         )
         if (this.get<{ owner: string }>('pair')?.owner === key) this.put('pair', null)
         this.sql.exec('DELETE FROM sessions WHERE k=?', key)
+        const remote = this.get<Desk>('desktop')
+        if (remote?.session === key) await this.closeDesktop(remote)
       }
       this.sql.exec('DELETE FROM sessions WHERE expires<=?', now)
       for (const { k } of this.sql
@@ -388,6 +404,8 @@ export class Studio extends DurableObject<Env> {
       if (q.has('all') || this.get<{ owner: string }>('pair')?.owner === session) this.put('pair', null)
       if (q.has('all')) this.sql.exec('DELETE FROM sessions')
       else this.sql.exec('DELETE FROM sessions WHERE k=?', session)
+      const remote = this.get<Desk>('desktop')
+      if (remote && (q.has('all') || remote.session === session)) await this.closeDesktop(remote)
       return reply({ ok: true }, 200, { 'Set-Cookie': cookieFor('', 0) })
     }
     if (path === 'profile' && post) {
@@ -508,6 +526,58 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'desktop/socket') return forward(req, this.get<Desk>('desktop'), session, p.id, this.vault)
+    if (path === 'desktop') {
+      if (!post) {
+        const row = this.get<Desk>('desktop')
+        if (
+          row &&
+          row.session === session &&
+          row.profile === p.id &&
+          row.phase === 'preparing' &&
+          row.poll &&
+          row.poll <= Date.now()
+        ) {
+          this.put('desktop', { ...row, poll: Date.now() + 15000 })
+          try {
+            const result = await control(this.env.STUDIO_REMOTE, row.id, 'status')
+            await this.receiveDesktop(row, result)
+          } catch {
+            const current = this.get<Desk>('desktop')
+            if (
+              current?.id === row.id &&
+              current.phase === 'preparing' &&
+              current.poll &&
+              current.poll > Date.now() + 4000
+            )
+              this.put('desktop', { ...current, poll: Date.now() + 3500 })
+          }
+        }
+        return reply(this.desktopStatus(p, session))
+      }
+      const b = await jsonBody(req, 500)
+      if (b.action === 'stop') {
+        const remote = this.get<Desk>('desktop')
+        if (remote) {
+          check(
+            remote.session === session && remote.profile === p.id && b.ticket === remote.id,
+            'Cette session n’est plus ouverte sur cet appareil.',
+            409,
+          )
+          await this.closeDesktop(remote)
+        }
+      } else {
+        check(
+          b.action === 'start' &&
+            b.confirm === true &&
+            typeof b.item === 'string' &&
+            (b.item === 'template' || fileId.test(b.item)),
+          'Confirme le lancement de Studio sur cet appareil.',
+        )
+        await this.startDesktop(p, session, b.item)
+      }
+      return reply(this.desktopStatus(p, session))
+    }
     if (path === 'wardrobe' && !post) {
       const id = numeric(q.get('id') || ''),
         type = q.get('type') || 'avatar'
@@ -1206,6 +1276,152 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     return j
   }
+  desktopStatus(p: Account, session: string) {
+    const now = Date.now()
+    const row = this.get<Desk>('desktop')
+    const active = row && row.until > now ? row : undefined
+    const owned = active?.session === session && active.profile === p.id
+    const starts = (this.get<number[]>('desktop-history') || []).filter((t) => t + windowMs > now)
+    return {
+      supported:
+        !!this.env.STUDIO_REMOTE &&
+        !!p.secrets.place &&
+        p.id === JAPAN &&
+        p.place === PLACE &&
+        p.universe === UNIVERSE,
+      template: !!this.get('rbxm:' + p.id + ':template'),
+      remaining: Math.max(0, sessionLimit - starts.length),
+      limit: sessionLimit,
+      next: starts.length >= sessionLimit ? starts[0] + windowMs : undefined,
+      minutes: duration / 60000,
+      phase: !active ? 'off' : owned ? active.phase : 'occupied',
+      until: active?.until,
+      item: owned ? active.item : undefined,
+      ticket: owned ? active.id : undefined,
+      stage: owned ? active.step : undefined,
+      started: owned ? active.started : undefined,
+      failed: !active && this.get<string>('desktop-error') === session,
+    }
+  }
+  async closeDesktop(remote: Desk) {
+    if (this.get<Desk>('desktop')?.id !== remote.id) return
+    if (remote.until <= Date.now() && remote.phase === 'closing') {
+      this.put('desktop', null)
+      return
+    }
+    // Immediately invalidate new connections, then terminate the guest to close
+    // any existing socket. A failed shutdown is retried by the same durable alarm.
+    this.put('desktop', {
+      ...remote,
+      phase: 'closing',
+      sealed: undefined,
+      retry: Date.now() + 25000,
+      until: remote.phase === 'closing' ? remote.until : Math.max(remote.until, Date.now() + 55000),
+    })
+    await this.schedule()
+    try {
+      await control(this.env.STUDIO_REMOTE, remote.id)
+      if (this.get<Desk>('desktop')?.id === remote.id) this.put('desktop', null)
+    } catch {
+      /* The sandbox also has an independent, enforced time limit. */
+    }
+    await this.schedule()
+  }
+  async receiveDesktop(row: Desk, result: RemoteResult) {
+    const current = this.get<Desk>('desktop')
+    if (current?.id !== row.id || current.phase !== 'preparing') return
+    if (result.phase === 'ready' && result.expires * 1000 > Date.now()) {
+      const sealed = await this.vault.seal(JSON.stringify(result), sealLabel(row))
+      const latest = this.get<Desk>('desktop')
+      if (latest?.id === row.id && latest.phase === 'preparing')
+        this.put('desktop', {
+          ...row,
+          phase: 'open',
+          step: undefined,
+          poll: undefined,
+          sealed,
+          until: Math.min(Date.now() + duration, result.expires * 1000),
+        })
+    } else if (
+      result.phase === 'waiting' ||
+      result.phase === 'windows' ||
+      result.phase === 'install' ||
+      result.phase === 'launch'
+    ) {
+      this.put('desktop', { ...row, step: result.phase, poll: Date.now() + 2000 })
+    } else {
+      this.put('desktop-error', row.session)
+      await this.closeDesktop(row)
+    }
+    await this.schedule()
+  }
+  async startDesktop(p: Account, session: string, item: string) {
+    const t = Date.now()
+    const status = this.desktopStatus(p, session)
+    check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
+    check(status.phase === 'off', 'Une session est déjà ouverte. Reprends-la sur ton appareil.', 409)
+    check(status.remaining > 0, 'Limite de sessions atteinte pour les 30 derniers jours.', 429)
+    const job =
+      item === 'template'
+        ? undefined
+        : this.jobs().find(
+            (j) =>
+              j.id === item &&
+              j.profile === p.id &&
+              j.group === p.group &&
+              j.place === p.place &&
+              j.universe === p.universe &&
+              j.step === 'ready' &&
+              j.verifiedVersion &&
+              j.image,
+          )
+    check(item === 'template' || job, 'Ce masque n’est pas en attente de soumission.', 409)
+    const file = this.get<string>('rbxm:' + p.id + ':' + item)
+    check(file, 'Relance le diagnostic de la place pour créer le fichier du modèle.', 409)
+    check(
+      this.sql
+        .exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, t + duration + 210000)
+        .toArray().length,
+      'Reconnecte cet appareil avant de démarrer Studio.',
+      401,
+    )
+    const row: Desk = {
+      id: crypto.randomUUID().replaceAll('-', ''),
+      profile: p.id,
+      session,
+      item,
+      started: t,
+      phase: 'preparing',
+      until: t + 210000,
+    }
+    // Nothing may yield between checking the one-session lock and acquiring it.
+    this.put('desktop', row)
+    this.put('desktop-error', null)
+    this.put('desktop-history', [
+      ...(this.get<number[]>('desktop-history') || []).filter((x) => x + windowMs > t),
+      t,
+    ])
+    await this.schedule()
+    try {
+      const link = await control(this.env.STUDIO_REMOTE, row.id, {
+        file,
+        mesh: job?.mesh || MESH,
+        image: job?.image || TEMPLATE,
+        name: job?.name || 'template',
+        description: job?.description || '',
+      })
+      await this.receiveDesktop(row, link)
+    } catch (e) {
+      if (this.get<Desk>('desktop')?.id === row.id) await this.closeDesktop(row)
+      else
+        try {
+          await control(this.env.STUDIO_REMOTE, row.id)
+        } catch {}
+      throw e
+    } finally {
+      await this.schedule()
+    }
+  }
   async schedule() {
     const jobs = this.jobs(),
       next = runnable(jobs, this.get<string>('active'))
@@ -1213,6 +1429,8 @@ export class Studio extends DurableObject<Env> {
       .filter((x) => x.syncAuto)
       .map((x) => (x.syncAt || 0) + 900000)
     if (next) work.push(next.next)
+    const row = this.get<Desk>('desktop')
+    if (row) work.push(Math.min(row.until, row.retry || Infinity))
     for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
     if (!work.length) return this.ctx.storage.deleteAlarm()
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
@@ -1257,6 +1475,11 @@ export class Studio extends DurableObject<Env> {
   async alarm() {
     try {
       const now = Date.now()
+      const desk = this.get<Desk>('desktop')
+      if (desk && (desk.until <= now || (desk.retry && desk.retry <= now))) {
+        if (desk.phase === 'preparing') this.put('desktop-error', desk.session)
+        await this.closeDesktop(desk)
+      }
       const jobs = this.jobs()
       const current = runnable(jobs, this.get<string>('active'))
       if (current && current.next <= now) {

@@ -1,0 +1,859 @@
+<script setup lang="ts">
+import { computed, onMounted, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import {
+  Monitor,
+  Power,
+  ZoomIn,
+  ZoomOut,
+  RotateCw,
+  ShieldCheck,
+  Keyboard,
+  CircleHelp,
+  X,
+  MousePointerClick,
+  LoaderCircle,
+  ArrowRight,
+  LockKeyhole,
+  Globe,
+  Maximize,
+  Minimize,
+  ChevronUp,
+  ChevronDown,
+  Copy,
+  Clock,
+  Eye,
+  Box,
+  RefreshCw,
+  Play,
+} from '@lucide/vue'
+import { api, fileUrl, stamp, template, textureUrl } from './state'
+import type { Job, Profile } from '../shared/model'
+
+type Status = {
+  supported: boolean
+  template: boolean
+  phase: 'off' | 'open' | 'occupied' | 'closing' | 'preparing'
+  until?: number
+  ticket?: string
+  item?: string
+  remaining: number
+  limit: number
+  minutes: number
+  next?: number
+  started?: number
+  failed?: boolean
+  stage?: 'waiting' | 'windows' | 'install' | 'launch'
+}
+const props = defineProps<{ profile: Profile; item: string; jobs: Job[] }>()
+const stages = {
+  waiting: 'Réservation de Windows',
+  windows: 'Ouverture de la machine',
+  install: 'Installation de Roblox Studio',
+  launch: 'Chargement du masque dans Studio',
+}
+const emit = defineEmits<{ close: []; jobs: [] }>()
+const dlg = ref<HTMLDialogElement>(),
+  frame = ref<HTMLImageElement>(),
+  view = ref<HTMLDivElement>()
+const info = ref<Status>(),
+  loading = ref(true),
+  launching = ref(false),
+  closing = ref(false),
+  trouble = ref('')
+const now = ref(Date.now()),
+  help = ref(false),
+  link = ref(''),
+  connection = ref(''),
+  state = ref('starting')
+const zoom = ref(1),
+  fit = ref(0),
+  menu = ref(false),
+  expanded = ref(false)
+const item = computed(() => info.value?.item || props.item)
+const job = computed(() => props.jobs.find((j) => j.id === item.value))
+const label = computed(() =>
+  item.value === 'template' ? 'Modèle de la place UGC' : job.value?.name || 'Masque prêt',
+)
+const thumb = computed(() =>
+  job.value?.texture
+    ? fileUrl(job.value.texture)
+    : item.value === 'template' && template.value
+      ? textureUrl(template.value)
+      : '',
+)
+const active = computed(() => info.value?.phase === 'open' && !!info.value.ticket)
+const canStart = computed(
+  () =>
+    info.value?.phase === 'off' &&
+    info.value.supported &&
+    info.value.remaining > 0 &&
+    (item.value === 'template'
+      ? info.value.template
+      : job.value?.step === 'ready' && job.value.inspection?.bytes),
+)
+const left = computed(() => Math.max(0, Math.ceil(((info.value?.until || 0) - now.value) / 1000)))
+const countdown = computed(() => Math.floor(left.value / 60) + ':' + String(left.value % 60).padStart(2, '0'))
+const browser = computed(() => state.value === 'browser' || state.value === 'signin')
+const connected = computed(() => active.value && !!link.value && !connection.value)
+const progress = computed(() => launching.value || info.value?.phase === 'preparing')
+let socket: WebSocket | undefined, observer: ResizeObserver | undefined
+let alive = true,
+  heartbeat = 0,
+  later = 0,
+  timer = 0,
+  progressTimer = 0,
+  timeout = 0,
+  failures = 0
+let busy = false,
+  awaiting = '',
+  down: { x: number; y: number; t: number } | undefined,
+  lastWheel = 0
+function clearFrame() {
+  if (link.value) URL.revokeObjectURL(link.value)
+  link.value = ''
+}
+function disconnect() {
+  const old = socket
+  socket = undefined
+  old?.close()
+  clearTimeout(later)
+  clearTimeout(timeout)
+  clearTimeout(heartbeat)
+  clearFrame()
+  busy = false
+  awaiting = ''
+}
+function close() {
+  disconnect()
+  emit('close')
+}
+function measure() {
+  const v = view.value,
+    img = frame.value
+  if (v && img?.naturalWidth && img.naturalHeight) {
+    fit.value = Math.floor(Math.min(v.clientWidth, (img.naturalWidth * v.clientHeight) / img.naturalHeight))
+  }
+}
+function resize(scale: number) {
+  const scene = view.value,
+    prev = zoom.value
+  zoom.value = Math.max(1, Math.min(4, Math.round(scale * 2) / 2))
+  if (scene) {
+    const x = (scene.scrollLeft + scene.clientWidth / 2) / scene.scrollWidth
+    const y = (scene.scrollTop + scene.clientHeight / 2) / scene.scrollHeight
+    requestAnimationFrame(() => {
+      if (zoom.value !== prev)
+        scene.scrollTo(
+          x * scene.scrollWidth - scene.clientWidth / 2,
+          y * scene.scrollHeight - scene.clientHeight / 2,
+        )
+    })
+  }
+}
+function send(cmd = 'view') {
+  if (!socket || socket.readyState !== WebSocket.OPEN || document.hidden || closing.value) return
+  if (busy) {
+    if (cmd !== 'view' && !awaiting) awaiting = cmd
+    return
+  }
+  clearTimeout(heartbeat)
+  busy = true
+  socket.send(cmd)
+  timeout = window.setTimeout(() => socket?.close(), 11000)
+}
+function next(changed = false) {
+  clearTimeout(timeout)
+  busy = false
+  const next = awaiting
+  awaiting = ''
+  if (next) send(next)
+  else heartbeat = window.setTimeout(() => send(), changed ? 190 : 540)
+}
+function connect() {
+  disconnect()
+  if (!active.value || !alive || document.hidden || closing.value || !left.value) return
+  connection.value = failures ? 'Reconnexion à Studio…' : 'Ouverture de la fenêtre…'
+  const url = new URL('/api/desktop/socket', location.href)
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.searchParams.set('p', props.profile.id)
+  const ws = (socket = new WebSocket(url))
+  ws.binaryType = 'blob'
+  ws.onopen = () => {
+    if (ws === socket) send()
+  }
+  ws.onmessage = (e) => {
+    if (ws !== socket) return
+    failures = 0
+    connection.value = ''
+    if (typeof e.data === 'string') {
+      const status = JSON.parse(e.data)
+      state.value = status.state
+      if (['signin', 'starting', 'waiting'].includes(status.state)) clearFrame()
+      if (!status.image) next()
+      return
+    }
+    const last = link.value
+    link.value = URL.createObjectURL(e.data)
+    if (last) URL.revokeObjectURL(last)
+    next(true)
+  }
+  ws.onerror = () => ws.close()
+  ws.onclose = () => {
+    if (socket !== ws) return
+    disconnect()
+    clearTimeout(timeout)
+    if (!alive || document.hidden || closing.value || !active.value) return
+    failures++
+    connection.value = 'Reconnexion à Studio…'
+    later = window.setTimeout(() => refresh(), Math.min(6000, 1000 * failures))
+  }
+}
+function visibility() {
+  if (document.hidden) disconnect()
+  else if (active.value) void refresh()
+}
+function gesture(e: PointerEvent) {
+  if (e.button !== 0 || !e.isPrimary) {
+    down = undefined
+    return
+  }
+  down = { x: e.clientX, y: e.clientY, t: Date.now() }
+}
+function pointer(e: PointerEvent) {
+  const start = down
+  down = undefined
+  if (!start || e.button !== 0 || Math.hypot(start.x - e.clientX, start.y - e.clientY) > 9) return
+  commandAt(menu.value || Date.now() - start.t > 470 ? 'menu' : 'tap', e)
+  menu.value = false
+}
+function commandAt(cmd: string, e: MouseEvent) {
+  const img = frame.value
+  if (!img || !connected.value) return
+  const r = img.getBoundingClientRect()
+  if (r.width && r.height)
+    send(
+      cmd +
+        ' ' +
+        Math.floor(((e.clientX - r.left) * img.naturalWidth) / r.width) +
+        ' ' +
+        Math.floor(((e.clientY - r.top) * img.naturalHeight) / r.height),
+    )
+}
+function wheel(e: WheelEvent) {
+  if (!e.deltaY || zoom.value > 1 || Date.now() - lastWheel < 130) return
+  lastWheel = Date.now()
+  commandAt(e.deltaY < 0 ? 'wheelUp' : 'wheelDown', e)
+}
+function wheelAtCenter(cmd: string) {
+  const img = frame.value
+  if (img) send(cmd + ' ' + Math.round(img.naturalWidth / 2) + ' ' + Math.round(img.naturalHeight / 2))
+}
+function accept(status: Status) {
+  if (!alive) return
+  info.value = status
+  if (status.failed)
+    trouble.value =
+      'Studio n’a pas pu démarrer. Aucune soumission n’a eu lieu. Réessaie dans quelques minutes.'
+  clearTimeout(progressTimer)
+  if (status.phase === 'open') {
+    if (!socket) connect()
+  } else {
+    disconnect()
+    if (status.phase !== 'off') progressTimer = window.setTimeout(() => refresh(), 3500)
+  }
+}
+async function refresh() {
+  try {
+    const status = await api<Status>('desktop', undefined, props.profile.id)
+    if (launching.value || closing.value) return
+    trouble.value = ''
+    accept(status)
+  } catch (e) {
+    trouble.value = (e as Error).message
+    clearTimeout(progressTimer)
+    if (alive && info.value && info.value.phase !== 'off')
+      progressTimer = window.setTimeout(() => refresh(), 5500)
+  } finally {
+    loading.value = false
+  }
+}
+async function start() {
+  if (launching.value || !canStart.value) return
+  trouble.value = ''
+  launching.value = true
+  try {
+    const status = await api<Status>(
+      'desktop',
+      { action: 'start', item: item.value, confirm: true },
+      props.profile.id,
+    )
+    launching.value = false
+    accept(status)
+  } catch (e) {
+    launching.value = false
+    await refresh()
+    trouble.value = (e as Error).message
+  }
+}
+async function stop() {
+  if (!info.value?.ticket || closing.value) return
+  closing.value = true
+  disconnect()
+  try {
+    const status = await api<Status>(
+      'desktop',
+      { action: 'stop', ticket: info.value.ticket },
+      props.profile.id,
+    )
+    accept(status)
+    if (status.phase === 'off') close()
+  } catch (e) {
+    trouble.value = (e as Error).message
+  } finally {
+    closing.value = false
+  }
+}
+onMounted(() => {
+  dlg.value?.showModal()
+  observer = new ResizeObserver(measure)
+  document.addEventListener('visibilitychange', visibility)
+  void refresh()
+  timer = window.setInterval(() => {
+    now.value = Date.now()
+    if (active.value && !left.value) {
+      disconnect()
+      info.value = undefined
+      void refresh().then(() => {
+        trouble.value = 'Session terminée. La copie de la place UGC reste disponible.'
+      })
+    }
+  }, 1000)
+})
+watch(view, (node, old) => {
+  if (old) observer?.unobserve(old)
+  if (node) observer?.observe(node)
+})
+onDeactivated(close)
+onBeforeUnmount(() => {
+  alive = false
+  disconnect()
+  clearTimeout(timeout)
+  clearTimeout(progressTimer)
+  clearInterval(timer)
+  observer?.disconnect()
+  document.removeEventListener('visibilitychange', visibility)
+  dlg.value?.close()
+})
+</script>
+<template>
+  <dialog
+    ref="dlg"
+    class="remote"
+    :class="{ active, expanded }"
+    aria-label="Studio distant"
+    @cancel.prevent="close"
+  >
+    <article v-if="!active" class="stack">
+      <header class="row between">
+        <h2>Studio distant</h2>
+        <button class="icon" title="Fermer" @click="close"><X /></button>
+      </header>
+      <div v-if="trouble" class="warn" role="alert">{{ trouble }}</div>
+      <div v-if="loading || closing || info?.phase === 'closing'" class="row">
+        <LoaderCircle class="spin" />{{
+          loading ? 'Vérification de la disponibilité…' : 'Fermeture de la machine…'
+        }}
+      </div>
+      <div v-else-if="progress" class="stack start">
+        <span class="deskbadge"><LoaderCircle class="spin" /></span>
+        <h3 aria-live="polite">{{ stages[info?.stage || 'waiting'] }}</h3>
+        <div class="steps" aria-hidden="true">
+          <span
+            v-for="(label, index) in Object.values(stages)"
+            :key="label"
+            :class="{ reached: index <= Object.keys(stages).indexOf(info?.stage || 'waiting') }"
+          ></span>
+        </div>
+        <p>
+          <template v-if="info?.started && now - info.started > 60000"
+            >Le démarrage est plus long que prévu. La demande s’arrêtera dans {{ countdown }} si la machine
+            reste indisponible.</template
+          >
+          <template v-else
+            >Compte environ une minute. Tu peux reprendre ici depuis le même appareil.</template
+          >
+        </p>
+        <button v-if="info?.ticket" @click="stop">Arrêter la session</button>
+      </div>
+      <div v-else-if="info?.phase === 'occupied'" class="note">
+        Une session est déjà ouverte sur un autre appareil. Elle se terminera dans {{ countdown }} au plus
+        tard.
+      </div>
+      <template v-else-if="info">
+        <div class="row hero">
+          <img v-if="thumb" :src="thumb" alt="" />
+          <span v-else class="deskbadge"><Box /></span>
+          <div class="grow">
+            <h3>{{ label }}</h3>
+            <small>{{ profile.groupName }} · Face Accessory</small>
+          </div>
+        </div>
+        <div v-if="!info.supported" class="note">
+          La session privée est disponible pour la place UGC du profil japannn.
+        </div>
+        <div v-else-if="!info.remaining" class="note">
+          Les sessions des 30 derniers jours sont utilisées.
+          <span v-if="info.next">Nouvelle disponibilité le {{ stamp(info.next) }}.</span>
+        </div>
+        <div v-else-if="!canStart" class="note">
+          Le fichier du masque n’est pas encore vérifié. Relance le diagnostic de la place dans Profils ou
+          ouvre une préparation terminée.
+        </div>
+        <template v-else>
+          <div v-if="item === 'template'" class="note">
+            Ce mode ouvre le modèle d’origine. Pour envoyer une nouvelle texture, ouvre le masque préparé dans
+            la file.
+            <button class="plain" @click="emit('jobs')">Voir les préparations <ArrowRight /></button>
+          </div>
+          <div class="features">
+            <Monitor />
+            <div>
+              <b>Windows privé pendant {{ info.minutes }} min</b>
+              <p>
+                Installation comprise. Ton Mac peut rester éteint. La machine est détruite à la fermeture ou à
+                la fin du temps.
+              </p>
+            </div>
+            <LockKeyhole />
+            <div>
+              <b>Connexion dans Roblox</b>
+              <p>
+                Utilise la connexion rapide depuis l’appli Roblox ou le code par e-mail sur le site officiel.
+                Garde tes codes pour toi.
+              </p>
+            </div>
+            <ShieldCheck />
+            <div>
+              <b>Tu valides chaque envoi</b>
+              <p>
+                Contrôle le groupe, la catégorie, la vignette et les frais dans Studio. Le lancement seul ne
+                dépense aucun Robux.
+              </p>
+            </div>
+          </div>
+          <button class="primary launch" @click="start"><Play /> Démarrer Studio</button>
+          <small class="muted"
+            >{{ info.remaining }} sessions disponibles sur {{ info.limit }} pour 30 jours glissants, dans la
+            limite du crédit Modal.</small
+          >
+        </template>
+      </template>
+      <button v-else-if="trouble" @click="refresh"><RefreshCw /> Réessayer</button>
+    </article>
+    <div v-else class="desk">
+      <header class="row between">
+        <div class="row desk-title">
+          <Monitor /><b>{{ label }}</b>
+        </div>
+        <div class="row">
+          <span class="time" :class="{ urgent: left <= 100 }"><Clock />{{ countdown }}</span>
+          <button class="icon" title="Guide" @click="help = !help"><CircleHelp /></button>
+          <button class="stop" :disabled="closing" @click="stop"><Power /> Terminer</button>
+          <button class="icon" title="Réduire la session" @click="close"><X /></button>
+        </div>
+      </header>
+      <div v-if="help" class="tips">
+        <h3>Ouvrir et envoyer le masque</h3>
+        <ol>
+          <li>
+            Sur ton téléphone connecté, ouvre Roblox, puis <b>Plus → Connexion rapide</b>. Saisis le code
+            affiché par Studio dans Roblox et vérifie la session Windows.
+          </li>
+          <li>
+            Si la distance bloque la connexion, touche <b>Sign in</b> dans Studio, puis « Afficher Edge ». Sur
+            <b>roblox.com</b>, choisis « Email Me a One-Time Code » et utilise le clavier Windows. Aucun code
+            ne doit être envoyé dans un message.
+          </li>
+          <li>
+            Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
+            masque ». Dans l’onglet Plugins, « Rayro » sélectionne le masque et « Envoi » ouvre la fenêtre
+            Roblox. Tu peux aussi faire un clic droit dans Explorer et choisir « Save to Roblox ».
+          </li>
+          <li>
+            Choisis <b>Avatar Asset → Face Accessory</b> puis <b>{{ profile.groupName }}</b>. Vérifie le nom,
+            la description et les frais affichés avant de confirmer toi-même. Le traitement par Roblox peut
+            prendre plus longtemps que cette session.
+          </li>
+          <li>
+            Garde l’ID si disponible. Dans la file, la détection automatique peut ensuite ranger la copie
+            vérifiée dans <b>old</b>.
+          </li>
+        </ol>
+        <p>
+          Le bouton × réduit la fenêtre. « Terminer » détruit la machine. Les modifications locales ne sont
+          pas sauvegardées.
+        </p>
+        <button @click="help = false">Revenir à Studio</button>
+      </div>
+      <template v-else>
+        <div class="strip" role="status">
+          <span v-if="trouble">{{ trouble }}</span>
+          <span v-else-if="state === 'browser'"
+            >Vérifie roblox.com dans la barre d’adresse. Utilise « Email Me a One-Time Code ».</span
+          >
+          <span v-else-if="state === 'ready'"
+            >Masque sélectionné · Plugins → Envoi · Avatar Asset → Face Accessory ·
+            {{ profile.groupName }}</span
+          >
+          <span v-else-if="item === 'template'"
+            >Essai du modèle original · Ne le soumets pas. Connexion rapide depuis l’appli Roblox.</span
+          >
+          <span v-else
+            >Dans l’appli Roblox, ouvre Plus → Connexion rapide. Pour un code par e-mail, touche « Sign in
+            ».</span
+          >
+        </div>
+        <div ref="view" class="screen" @contextmenu.prevent>
+          <div v-if="link" class="align">
+            <img
+              ref="frame"
+              :src="link"
+              alt="Fenêtre privée de Roblox Studio"
+              draggable="false"
+              :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
+              @load="measure"
+              @pointerdown="gesture"
+              @pointerup="pointer"
+              @pointercancel="down = undefined"
+              @contextmenu.prevent="
+                (e) => {
+                  if (e.button === 2) commandAt('menu', e)
+                }
+              "
+              @wheel.passive="wheel"
+            />
+          </div>
+          <div v-else class="centered stack">
+            <template v-if="closing"><LoaderCircle class="spin" />Fermeture…</template>
+            <template v-else-if="connection"
+              ><LoaderCircle class="spin" />{{ connection
+              }}<button v-if="failures > 1" @click="connect">Réessayer</button></template
+            >
+            <template v-else-if="state === 'signin'">
+              <Globe />
+              <b>Microsoft Edge a ouvert la connexion Roblox.</b>
+              <p>Pour te connecter par code e-mail, affiche le navigateur de cette machine temporaire.</p>
+              <button @click="send('browser')"><Eye /> Afficher Edge pendant 4 min</button>
+            </template>
+            <template v-else-if="state === 'waiting'"
+              ><button @click="send('focus')"><Monitor /> Afficher Studio</button></template
+            >
+            <template v-else><LoaderCircle class="spin" />Démarrage de Studio…</template>
+          </div>
+        </div>
+        <footer class="toolbar">
+          <button class="icon" title="Zoom arrière" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
+            <ZoomOut />
+          </button>
+          <button class="icon" title="Agrandir" :disabled="zoom >= 4" @click="resize(zoom + 0.5)">
+            <ZoomIn />
+          </button>
+          <button class="icon" title="Plein écran" @click="expanded = !expanded">
+            <Minimize v-if="expanded" /><Maximize v-else />
+          </button>
+          <button v-if="browser" @click="send('keyboard')"><Keyboard /> Clavier Windows</button>
+          <button v-if="browser" @click="send('focus')"><Monitor /> Studio</button>
+          <button v-if="!browser" :class="{ armed: menu }" @click="menu = !menu">
+            <MousePointerClick />Clic droit
+          </button>
+          <button v-if="state === 'ready'" @click="send('name')"><Copy />Nom</button>
+          <button v-if="state === 'ready' && job?.description" @click="send('description')">
+            <Copy />Description
+          </button>
+          <button @click="send('next')">Tab</button><button @click="send('enter')">Entrée</button
+          ><button @click="send('escape')">Échap</button>
+          <button class="icon" title="Défiler vers le haut" @click="wheelAtCenter('wheelUp')">
+            <ChevronUp />
+          </button>
+          <button class="icon" title="Défiler vers le bas" @click="wheelAtCenter('wheelDown')">
+            <ChevronDown />
+          </button>
+          <button v-if="!browser" @click="send('open')"><RotateCw />Rouvrir le masque</button>
+          <button @click="connect"><RefreshCw /> Reconnecter</button>
+        </footer>
+      </template>
+    </div>
+  </dialog>
+</template>
+<style scoped>
+.steps {
+  display: flex;
+  width: min(100%, 280px);
+  gap: 5px;
+}
+.steps span {
+  flex: 1;
+  background: var(--border);
+  height: 5px;
+  border-radius: 4px;
+}
+.steps .reached {
+  background: var(--purple);
+}
+.remote article {
+  gap: 17px;
+}
+.remote article > header {
+  padding-bottom: 0;
+}
+.start,
+.centered {
+  padding: 26px 15px;
+  align-items: center;
+  text-align: center;
+}
+.start p,
+.features p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 3px 0;
+}
+.hero {
+  background: #f5f4fd;
+  border: 1px solid #eae8f7;
+  border-radius: 14px;
+  padding: 12px;
+}
+.hero h3 {
+  overflow-wrap: anywhere;
+}
+.hero img,
+.deskbadge {
+  width: 54px;
+  height: 54px;
+  background: white;
+  border-radius: 12px;
+  object-fit: contain;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.deskbadge svg,
+.features svg {
+  color: var(--purple);
+}
+.features {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 14px 12px;
+}
+.features svg {
+  margin-top: 2px;
+  width: 19px;
+  height: 19px;
+}
+.launch {
+  width: 100%;
+  padding-block: 13px;
+}
+.muted {
+  color: var(--muted);
+  text-align: center;
+}
+.remote.active {
+  width: min(96vw, 1200px);
+  max-width: 100vw;
+  max-height: 100dvh;
+  height: min(94dvh, 1000px);
+  background: #15161d;
+  color: #fafafd;
+  overflow: hidden;
+}
+.remote.active.expanded {
+  width: 100vw;
+  height: 100dvh;
+  border-radius: 0;
+}
+.desk {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.desk > header {
+  padding: 10px 14px;
+  min-width: 0;
+  flex: none;
+  background: #1f202a;
+}
+.desk-title {
+  min-width: 0;
+}
+.desk-title b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desk-title svg {
+  flex-shrink: 0;
+}
+.desk button {
+  background: #30323e;
+  border: 1px solid #414351;
+  color: white;
+  min-height: 34px;
+  padding: 7px 10px;
+  font-size: 12px;
+  gap: 6px;
+  border-radius: 8px;
+}
+.desk button:hover,
+.desk button.armed {
+  background: var(--purple);
+  border-color: #a293fb;
+}
+.desk .icon {
+  min-width: 34px;
+  padding: 7px;
+}
+.desk .stop {
+  color: #ffb6b9;
+  border-color: #814a59;
+  background: #512f3b;
+}
+.desk .stop:hover {
+  background: #88344b;
+}
+.time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a6f2cb;
+  font-variant-numeric: tabular-nums;
+}
+.urgent {
+  color: #ffbd79;
+}
+.tips {
+  overflow-y: auto;
+  padding: 18px 26px;
+  color: #e3e3ed;
+  line-height: 1.55;
+}
+.tips ol {
+  padding-left: 22px;
+}
+.tips li,
+.tips p,
+.tips button {
+  margin: 12px 0;
+}
+.strip {
+  font-size: 12px;
+  color: #d4d7e8;
+  padding: 8px 14px;
+  background: #282938;
+  flex: none;
+}
+.screen {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  position: relative;
+  overscroll-behavior: contain;
+}
+.align {
+  min-width: 100%;
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  width: max-content;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.align img {
+  max-width: none;
+  display: block;
+  cursor: crosshair;
+  touch-action: pan-x pan-y pinch-zoom;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+.centered {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  justify-content: center;
+  gap: 12px;
+}
+.centered p {
+  max-width: 54ch;
+  color: #bbbccd;
+}
+.toolbar {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: #20212a;
+  flex: none;
+  scrollbar-width: thin;
+}
+.toolbar button {
+  white-space: nowrap;
+}
+@media (max-width: 760px), (max-height: 520px) {
+  .remote.active {
+    border-radius: 0;
+    width: 100vw;
+    height: 100dvh;
+    margin: 0;
+  }
+  .desk > header {
+    padding: max(7px, env(safe-area-inset-top)) 8px 7px;
+    gap: 7px;
+  }
+  .desk-title svg {
+    display: none;
+  }
+  .desk-title b {
+    font-size: 12px;
+  }
+  .desk .row {
+    gap: 6px;
+  }
+  .toolbar {
+    padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+  }
+  .strip {
+    padding: 6px 9px;
+    font-size: 11px;
+  }
+  .time {
+    font-size: 12px;
+  }
+  .time svg {
+    display: none;
+  }
+  .remote article {
+    gap: 13px;
+  }
+}
+@media (max-height: 520px) {
+  .strip {
+    display: none;
+  }
+  .desk {
+    position: relative;
+  }
+  .desk > header {
+    padding-block: 5px;
+  }
+  .toolbar {
+    padding-block: 6px;
+  }
+}
+</style>

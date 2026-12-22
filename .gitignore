@@ -13,6 +13,7 @@ test-results/
 *.env
 *.access
 *.rbxl*
+!remote/atelier.rbxlx
 *.rbxm*
 *.mesh
 *.r6.gz

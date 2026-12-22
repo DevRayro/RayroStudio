@@ -1,0 +1,39 @@
+# Studio distant
+
+## Depuis le téléphone
+
+Dans **Atelier UGC → File d’envoi**, choisir un accessoire dont la préparation a été vérifiée. Toucher **Ouvrir ce masque dans Studio**, puis **Démarrer Studio**. Le bouton Studio distant en haut de page ouvre le modèle d’origine pour un essai. Ne pas soumettre le modèle de référence.
+
+Une machine Windows neuve télécharge Roblox Studio et vérifie la signature de Roblox. L’installation prend en général moins d’une minute sur les machines testées. La durée maximale de 12 minutes comprend l’installation. Si le réseau se coupe, revenir sur le même navigateur et ouvrir Studio distant. Toute session active est attachée à l’appareil qui l’a lancée.
+
+1. Essayer la [connexion rapide Roblox](https://en.help.roblox.com/hc/en-us/articles/360056582012-Quick-Login) en utilisant le code dans l’application Roblox déjà connectée. Ne jamais communiquer le code à un tiers. Roblox demande que les deux appareils soient proches.
+2. En voyage, si cette méthode échoue, toucher **Sign in** dans Studio puis **Afficher Edge**. Vérifier le domaine Roblox dans la barre d’adresse. Utiliser **Email Me a One-Time Code** si le compte y est éligible. Le bouton **Clavier Windows** ouvre le clavier visuel de Microsoft. Entrer le code directement dans la fenêtre officielle. Ne pas l’envoyer dans le chat. La vue Edge se referme au bout de quatre minutes et peut être réactivée.
+3. Revenir à Studio. Si nécessaire, toucher **Rouvrir le masque**. Studio charge une copie locale du fichier Roblox vérifié dans un espace de travail vide. Le modèle garde le nom, l’attache du visage et les propriétés de miniature. Les copies sauvegardées dans la place d’origine restent dans Roblox.
+4. Le bouton **Rayro** de l’onglet Plugins permet de refaire la sélection. **Envoi** ouvre la fenêtre Roblox. L’autre chemin est un clic droit sur l’accessoire dans Explorer puis **Save to Roblox**. Sur un écran tactile, sélectionner Clic droit puis toucher l’accessoire. Utiliser **Avatar Asset → Face Accessory**. Vérifier le groupe, la miniature, les éventuels frais et le contenu avant de confirmer l’[envoi officiel](https://create.roblox.com/docs/marketplace/publish-to-marketplace).
+5. Relever l’ID si disponible. **Terminer** détruit la machine. La croix réduit la vue sans arrêter le décompte. L’identification automatique dans la file est indépendante de Windows. Si elle ne trouve pas la fiche, l’association manuelle reste disponible.
+
+## Confidentialité et durée
+
+- Le serveur prépare les textures et les copies dans la place à l’échéance. Le téléphone et le Mac peuvent être éteints. L’envoi initial de chaque nouvel accessoire au Marketplace passe par la confirmation du créateur dans Studio.
+- La machine démarre depuis une image Windows vierge à chaque lancement. Elle n’a aucun volume persistant, aucune clé Open Cloud et aucune identité Modal déléguée. L’accès passe par un [jeton de connexion Modal](https://modal.com/docs/guide/sandbox-networking) gardé chiffré côté serveur. Les trames ne sont pas conservées par Rayro. Le compte reste connecté dans la machine pendant la session. La fermeture et l’expiration détruisent le disque temporaire.
+- L’accès à l’écran est réservé à la session Rayro d’origine. Un autre appareil authentifié peut révoquer cette session depuis Profils. Le code de contrôle ne contient aucune commande de paiement ou de publication.
+- Une seule machine à la fois, au maximum 22 lancements par période glissante de 30 jours. Ce plafond local réserve une marge. Les [tarifs Windows en bêta](https://modal.com/docs/guide/sandbox-windows) et le [coefficient régional](https://modal.com/docs/guide/region-selection) peuvent changer. Le solde réel de Modal et les autres usages du compte s’appliquent aussi. À 2 CPU et 6 Gio dans la région européenne, 12 minutes consomment environ 0,13 USD du crédit de calcul, hors fonction de contrôle et trafic. La limite du compte prévaut en cas d’épuisement.
+- Si le service est indisponible, la préparation, les téléchargements privés et le reste de l’application demeurent utilisables. Il n’existe pas de session permanente à restaurer.
+
+## Maintenance
+
+L’application principale s’exécute dans Cloudflare Workers. L’application Modal `rayro-studio-control` reste déployée quand la CLI est déconnectée. Les conteneurs de contrôle peuvent revenir à zéro. La fonction de démarrage utilise les droits natifs de l’application Modal, jamais un jeton personnel transféré au navigateur.
+
+Pour une **nouvelle installation uniquement**, sur le compte privé du propriétaire, vérifier le plafond de consommation Modal et s’authentifier avec les CLI officielles. À la racine du dépôt, après `npm ci`, utiliser Python 3.11 dans un environnement virtuel.
+
+```sh
+python -m pip install modal==1.7.1
+python remote/deploy.py --init
+npm run deploy
+```
+
+Le script configure uniquement le secret Modal `rayro-studio-access` et le secret Worker `STUDIO_REMOTE`. Le fichier local `private/bridge.json` est privé et exclu de Git. Ne pas le partager. Pour redéployer le code seul, utiliser `python remote/deploy.py` sans option avec la configuration existante ou avec le libellé de l’application dans `RAYRO_LABEL`.
+
+Pour arrêter la fonctionnalité, terminer d’abord toute session dans l’atelier, retirer le secret Worker `STUDIO_REMOTE`, puis arrêter l’application Modal. Les préparations dans la place, les ventes et les montages fonctionnent indépendamment de ce service.
+
+La procédure de contrôle vérifie les signatures des requêtes, l’unicité des démarrages, la révocation des appareils et l’absence de clés côté client. Les tests de la file sont simulés avec Miniflare. L’essai réel du modèle vérifie l’installation de Studio sans envoyer l’accessoire au Marketplace.

@@ -2,9 +2,9 @@ import { monthlyStatement } from '../shared/statements'
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import { Miniflare, convertV4MiniflareOptions, Response as Reply } from 'miniflare'
 import { build } from 'esbuild'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { clip } from '../app/film'
-import { JAPAN } from '../shared/model'
+import { JAPAN, PLACE, UNIVERSE, TEMPLATE, MESH } from '../shared/model'
 
 // All fetches made by workerd terminate in this function, including alarm callbacks.
 // No browser, real account, Cloudflare subscription, or Roblox write required.
@@ -15,6 +15,9 @@ const assets = 'testing-asset-key-only',
   market = 'testing-market-key-only'
 const catalog = 'separate-catalog-test-key'
 const meshKey = 'separate-mesh-test-key'
+const remoteSigning = randomBytes(36).toString('base64url')
+const remoteAccess = randomBytes(36).toString('base64url')
+const remoteCalls = []
 const simulatedFile = Buffer.concat([Buffer.from('<roblox!\x89\xff\r\n\x1a\n', 'latin1'), Buffer.alloc(64)])
 const requests = [],
   tasks = new Map()
@@ -35,6 +38,26 @@ async function fake(req) {
   const good = (value) => Reply.json(value)
   const trace = { path: u.pathname, method: req.method, key, host: u.host }
   requests.push(trace)
+  if (u.host === 'fake.us-east.modal.run') {
+    const body = await req.text()
+    const time = req.headers.get('x-rayro-time')
+    const signed = createHmac('sha256', remoteSigning)
+      .update(time + '.' + body)
+      .digest('hex')
+    if (req.headers.get('x-rayro-signature') !== signed || Math.abs(Number(time) - Date.now() / 1000) > 10)
+      return new Reply('', { status: 403 })
+    const command = JSON.parse(body)
+    remoteCalls.push(command)
+    if (command.action === 'stop') return good({ stopped: true })
+    if (command.action === 'start')
+      return good({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 720 })
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    return good({
+      url: 'https://test.w.modal.host',
+      token: remoteAccess,
+      expires: Math.floor(Date.now() / 1000) + 719,
+    })
+  }
   if (u.host === 'groups.roblox.com')
     return good({ name: 'Tests', id: Number(u.pathname.split('/').pop()), memberCount: 7 })
   if (u.host === 'thumbnails.roblox.com') return good({ data: [] })
@@ -94,7 +117,13 @@ async function fake(req) {
       if (placeId === 5) return new Reply('Slow', { status: 429 })
       return good({ universeId: 500 + placeId })
     }
-    if ((key === place || key === meshKey) && u.pathname === '/place-version-history-api/v1/32/history')
+    if (
+      (key === place || key === meshKey) &&
+      [
+        '/place-version-history-api/v1/32/history',
+        '/place-version-history-api/v1/' + PLACE + '/history',
+      ].includes(u.pathname)
+    )
       return good({ placeVersions: [{ version: '14' }, { version: '16' }, { version: '15' }] })
     if (key === assets && u.pathname === '/assets/v1/assets' && req.method === 'POST') {
       const form = await req.formData()
@@ -104,7 +133,9 @@ async function fake(req) {
     }
     if (key === assets && u.pathname === '/assets/v1/operations/image1')
       return good({ done: true, response: { assetType: 'Image', assetId: 981 } })
-    const base = 'universes/21/places/32/versions/16'
+    const base = u.pathname.includes('/places/' + PLACE + '/')
+      ? 'universes/' + UNIVERSE + '/places/' + PLACE + '/versions/16'
+      : 'universes/21/places/32/versions/16'
     if (
       (key === place || key === meshKey) &&
       u.pathname === '/cloud/v2/' + base + '/luau-execution-session-tasks' &&
@@ -184,6 +215,7 @@ beforeAll(async () => {
       bindings: {
         ACCESS_HASH: createHash('sha256').update(owner).digest('base64'),
         VAULT_KEY: randomBytes(32).toString('base64'),
+        STUDIO_REMOTE: JSON.stringify({ url: 'https://fake.us-east.modal.run/', secret: remoteSigning }),
       },
       outboundService: fake,
     }),
@@ -239,6 +271,61 @@ test('one device can be signed out without disclosing session credentials or clo
   expect((await send('session', undefined, {}, paired)).status).toBe(401)
   expect((await send('login', { code: orphan.code })).status).toBe(401)
   expect((await send('session')).status).toBe(200)
+})
+test('disposable Studio is bound to the initiating browser, validates the file and signs only fixed commands', async () => {
+  const start = { action: 'start', item: 'template', confirm: true }
+  expect((await send('desktop', start, {}, '')).status).toBe(401)
+  expect((await send('desktop', start)).status).toBe(403)
+  await json('profile', { ...profile, universe: UNIVERSE, place: PLACE })
+  expect((await send('desktop', start)).status).toBe(409)
+  expect((await send('desktop', { ...start, confirm: false })).status).toBe(400)
+  await json('verify', { inspect: true })
+  await json('verify')
+  expect(await json('desktop')).toMatchObject({ phase: 'off', template: true, supported: true })
+  const second = readCookie(await send('login', { code: owner }))
+  const both = await Promise.all([
+    send('desktop', { ...start, file: 'replaced', mesh: '7', script: 'ignored' }),
+    send('desktop', start),
+  ])
+  expect(both.map((r) => r.status).sort()).toEqual([200, 409])
+  expect(await json('desktop')).toMatchObject({ phase: 'preparing', stage: 'waiting' })
+  await new Promise((resolve) => setTimeout(resolve, 2200))
+  expect((await json('desktop', undefined, {}, second)).phase).toBe('occupied')
+  expect(remoteCalls).toHaveLength(1)
+  const status = await json('desktop')
+  expect(status.phase).toBe('open')
+  expect(JSON.stringify(status)).not.toContain(remoteAccess)
+  expect(JSON.stringify(status)).not.toContain(remoteSigning)
+  expect(await json('desktop', undefined, {}, second)).toMatchObject({ phase: 'occupied' })
+  expect((await json('desktop', undefined, {}, second)).ticket).toBeUndefined()
+  expect((await send('desktop/socket')).status).toBe(403)
+  expect(
+    (await send('desktop/socket', undefined, { origin: 'https://unrelated.example', upgrade: 'websocket' }))
+      .status,
+  ).toBe(403)
+  expect((await send('desktop/socket', undefined, { upgrade: 'websocket' }, second)).status).toBe(403)
+  expect(remoteCalls).toEqual([
+    {
+      action: 'start',
+      session: status.ticket,
+      file: simulatedFile.toString('base64'),
+      mesh: MESH,
+      image: TEMPLATE,
+      name: 'template',
+      description: '',
+    },
+    { action: 'status', session: status.ticket },
+  ])
+  const stop = { action: 'stop', ticket: status.ticket }
+  expect((await send('desktop', stop, {}, second)).status).toBe(409)
+  expect((await json('desktop', stop)).phase).toBe('off')
+  expect(remoteCalls.at(-1)).toEqual({ action: 'stop', session: status.ticket })
+  const resumed = await json('desktop', start, {}, second)
+  expect(resumed.phase).toBe('preparing')
+  expect((await send('desktop', stop, {}, second)).status).toBe(409)
+  await json('logout', {}, {}, second)
+  expect(remoteCalls.at(-1)).toEqual({ action: 'stop', session: resumed.ticket })
+  expect((await json('desktop')).phase).toBe('off')
 })
 test('profile secrets, scoping and dry inspection', async () => {
   expect(
