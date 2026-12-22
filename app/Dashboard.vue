@@ -53,6 +53,7 @@ import type { Bin } from './series'
 import ItemDetails from './ItemDetails.vue'
 import { avatarInsights, manageAvatar } from './creator'
 import Loyalty from './Loyalty.vue'
+import Costs from './Costs.vue'
 import ReviewSales from './ReviewSales.vue'
 import { readDashboard } from './readDashboard'
 
@@ -87,6 +88,7 @@ const range = ref('recent'),
 const selected = ref(''),
   metric = ref<'net' | 'count' | 'buyers' | 'average'>('net'),
   order = ref<'net' | 'count' | 'buyers' | 'average'>('net')
+const costItem = ref<string>()
 const MS = 86400000
 const tabs = [
   ['overview', 'Vue d’ensemble'],
@@ -553,6 +555,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="row wraprow">
         <button @click="exportCsv" :disabled="!rows.length"><Download />Exporter</button>
+        <button v-if="tab === 'items'" @click="costItem = ''"><Wallet />Rentabilité</button>
         <button v-if="group.keys.sales" @click="imports = true"><Upload /> Importer</button>
         <button class="primary" @click="sync()" :disabled="busy">
           <RefreshCw v-if="group.keys.sales || busy" :class="{ spin: busy }" /><Upload v-else />{{
@@ -1034,7 +1037,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="stack tight">
-            <h3>Objets les plus rentables</h3>
+            <h3>Objets par revenu net</h3>
             <button
               type="button"
               class="row plain periodLine"
@@ -1137,6 +1140,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="row wraprow creatorLinks">
+          <button @click="costItem = selected"><Wallet />Rentabilité</button>
           <a
             target="_blank"
             rel="noopener noreferrer"
@@ -1212,6 +1216,16 @@ onBeforeUnmount(() => {
         <button @click="itemJournal">Voir les transactions de cet objet <ArrowRight /></button>
       </div>
     </Modal>
+    <Costs
+      v-if="costItem !== undefined"
+      :pid="pid"
+      :group="group.group"
+      :sales="sales"
+      :products="catalog"
+      :initial="costItem"
+      :image="image"
+      @close="costItem = undefined"
+    />
   </div>
 </template>
 <style scoped>

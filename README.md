@@ -46,6 +46,14 @@ Quand tu reviens à l’analyse après une minute, Rayro vérifie si le groupe a
 
 Pour limiter le transfert sur téléphone, les historiques de vente jusqu’à 40 000 lignes et environ 10 Mo de texte sont regroupés dans une seule réponse privée. Les acheteurs y sont repérés par leur première ligne dans cette réponse. Seules les ventes candidates à un rapprochement manuel ont besoin de conserver leur identifiant pseudonyme. Le serveur garde au plus une réponse en mémoire pour cinq minutes et en vérifie la version à chaque lecture. Pour les historiques plus grands, il vérifie que toutes les pages viennent de la même version.
 
+### Rentabilité d’un objet
+
+Dans **Analytics → Objets → Rentabilité** ou depuis la fiche d’un article, saisir les dépenses cumulées en Robux. Les cases vides comptent pour zéro après enregistrement. **Saisir en série** applique les mêmes frais d’envoi et d’avance à plusieurs objets encore vierges. La liste de confirmation montre chaque masque concerné. Les frais ne provoquent aucun paiement.
+
+Le résultat versé additionne les ventes nettes versées et les remboursements d’avance déjà crédités, puis retranche l’envoi, l’avance initiale, la création et la promotion. Roblox détaille les [remboursements d’avance](https://create.roblox.com/docs/marketplace/marketplace-fees-and-commissions) séparément des commissions de vente. Ne les compter qu’une seule fois. La deuxième colonne ajoute les ventes en attente au dernier relevé. Les ventes annulées ou sans statut de versement connu sont exclues de ces calculs. Le nombre de ventes restant à effectuer est une estimation au net moyen connu, sans frais ni remboursement ultérieurs.
+
+La rentabilité s’appuie sur tout l’historique importé. Une période manquante ou des frais incomplets peuvent modifier le résultat. Les totaux couvrent uniquement les objets renseignés, y compris ceux sans vente. Les montants restent propres au groupe et sont partagés entre les appareils connectés. **Exporter la liste** produit un CSV de la sélection, sans acheteurs.
+
 ### Montage
 
 - Choisir **Normal**, **Woman** ou **Girl**. Girl utilise le torse cintré classique et les membres carrés du R6. Woman reprend ses bras assortis avec une option de bras classiques. Le mannequin est immobile de face par défaut.

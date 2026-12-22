@@ -1852,3 +1852,56 @@ test('edited series keep distinct names, textures, order and the place model, ev
     await server.dispose()
   }
 }, 12000)
+
+test('item costs stay scoped and changes are atomic, versioned and safe to retry after a lost response', async () => {
+  const path = 'item-costs'
+  expect((await send(path, undefined, {}, '')).status).toBe(401)
+  const prices = { advance: 1500, repaid: 120, upload: 80, creation: 0, promotion: 0 }
+  const changes = ['7', '8', '9'].map((item) => ({
+    item,
+    version: 0,
+    costs: { ...prices, unexpected: 'private' },
+  }))
+  expect((await send(path, { changes: [...changes, changes[1]] })).status).toBe(400)
+  expect(
+    (
+      await send(path, {
+        changes: [...changes, { item: '13', version: 0, costs: { ...prices, repaid: 2000 } }],
+      })
+    ).status,
+  ).toBe(400)
+  expect(
+    (
+      await send(path, {
+        changes: [...changes, { item: '13', version: 0, costs: { ...prices, upload: '50' } }],
+      })
+    ).status,
+  ).toBe(400)
+  expect(
+    (
+      await send(path, {
+        changes: [...changes, { item: '13', version: 0, costs: { ...prices, promotion: -1 } }],
+      })
+    ).status,
+  ).toBe(400)
+  expect(await json(path)).toEqual([])
+  const rows = await json(path, { changes })
+  expect(rows).toHaveLength(3)
+  expect(rows[0].costs).toEqual(prices)
+  expect(rows.every((x) => x.version === 1)).toBe(true)
+  expect(await json(path, { changes })).toEqual(rows)
+  await json('profile', { group: '452' })
+  expect(await json('item-costs?p=452')).toEqual([])
+  const one = await json(path, { changes: [{ item: '8', version: 1, costs: { ...prices, promotion: 999 } }] })
+  const stale = [
+    { item: '7', version: 1, costs: null },
+    { item: '8', version: 1, costs: { ...prices, promotion: 1 } },
+  ]
+  expect((await send(path, { changes: stale })).status).toBe(409)
+  expect(await json(path)).toEqual(one)
+  const removed = await json(path, { changes: stale.slice(0, 1) })
+  expect(removed[0]).toMatchObject({ item: '7', version: 2, costs: null })
+  expect((await send(path, { changes })).status).toBe(409)
+  expect(await json(path)).toEqual(removed)
+  expect(await json('item-costs?p=452')).toEqual([])
+})

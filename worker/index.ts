@@ -1,4 +1,5 @@
 import { isZone } from '../shared/time'
+import { costLedger } from './costLedger'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
@@ -585,6 +586,8 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'item-costs')
+      return reply(costLedger(this.ctx.storage, p.group, post ? await jsonBody(req, 40000) : undefined))
     if (path === 'known-textures' && !post) {
       const refs = this.known(p.id, this.jobs())
       return reply(
