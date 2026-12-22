@@ -17,6 +17,7 @@ import { api, profile, profiles, activate, notify, fmt, showProfile } from './st
 import Modal from './Modal.vue'
 import Pair from './Pair.vue'
 import Alerts from './Alerts.vue'
+import ZonePicker from './ZonePicker.vue'
 const emit = defineEmits<{ close: [] }>()
 const blank = () => ({
   id: '',
@@ -28,6 +29,7 @@ const blank = () => ({
   universe: UNIVERSE,
   name: '',
   syncAuto: false,
+  timeZone: '',
   keys: { assets: false, catalog: false, place: false, mesh: false, market: false, sales: false },
 })
 const fields = [
@@ -82,6 +84,7 @@ async function submit() {
       universe,
       place,
       syncAuto,
+      timeZone: form.value.timeZone,
       credentials: { ...secrets },
     })
     const existing = profiles.value.find((x) => x.id === saved.id)
@@ -186,6 +189,14 @@ async function logout() {
         <label>ID de l’univers<input v-model.trim="form.universe" inputmode="numeric" required /></label>
         <label>ID de la place UGC<input v-model.trim="form.place" inputmode="numeric" required /></label>
       </div>
+      <label
+        >Fuseau de l’atelier<ZonePicker v-model="form.timeZone" device :disabled="busy" />
+        <small
+          >Ce choix suit le groupe sur tous tes appareils. Les préparations déjà enregistrées gardent leur
+          heure de déclenchement.</small
+        >
+      </label>
+
       <div class="row between">
         <h3>Clés Open Cloud</h3>
         <a href="https://create.roblox.com/dashboard/credentials" target="_blank" rel="noopener"

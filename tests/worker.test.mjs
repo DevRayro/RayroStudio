@@ -853,6 +853,33 @@ const until = async (id, step) => {
   return lookup(id)
 }
 const ugcProfile = { ...profile, universe: UNIVERSE, place: PLACE }
+test('workshop time zone persists per group and cannot move an existing preparation', async () => {
+  const server = await testServer()
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body) => json(name, body, {}, c, server)
+    const update = (timeZone) => data('profile', { ...ugcProfile, timeZone })
+    const zone = async () => (await data('session')).profiles.find((p) => p.id === JAPAN)?.timeZone
+    await update('Europe/Paris')
+    expect(await zone()).toBe('Europe/Paris')
+    const due = Date.now() + 3600_000
+    const job = await data('jobs', { ...newJob(), due })
+    await update('Asia/Tokyo')
+    await update(undefined)
+    expect(await zone()).toBe('Asia/Tokyo')
+    for (const bad of ['UTC+2', 'Europe/Unknown', null, []])
+      expect((await send('profile', { ...ugcProfile, timeZone: bad }, {}, c, server)).status).toBe(400)
+    expect(await zone()).toBe('Asia/Tokyo')
+    await update('UTC')
+    expect(await zone()).toBe('UTC')
+    await update('')
+    expect(await zone()).toBe('')
+    expect((await data('jobs')).find((j) => j.id === job.id)).toMatchObject({ due, step: 'scheduled' })
+    await data('jobs', { id: job.id, action: 'cancel' })
+  } finally {
+    await server.dispose()
+  }
+})
 test('real Durable Object alarms serialize preparation, only archive after confirmation, stop if the template is absent', async () => {
   await json('profile', ugcProfile)
   const id = randomUUID()

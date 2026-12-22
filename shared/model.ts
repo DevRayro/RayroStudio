@@ -37,6 +37,7 @@ export function robloxId(
 }
 export type Credential = 'assets' | 'catalog' | 'place' | 'market' | 'sales' | 'mesh'
 export type Profile = {
+  timeZone?: string
   id: string
   name: string
   group: string

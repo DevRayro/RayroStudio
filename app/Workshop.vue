@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ScheduleField from './ScheduleField.vue'
+import { deviceZone, localInput, occurrences, zoneStamp } from '../shared/time'
+
 import { computed, ref, shallowRef, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
 import {
   Clapperboard,
@@ -44,7 +47,6 @@ import {
   jobThumbnail as thumb,
   showProfile,
   notify,
-  dtLocal,
   stamp,
   catalog,
   editDesign,
@@ -71,6 +73,15 @@ import { knownImages, identity, equivalents } from './textureMatch'
 import type { KnownImage } from '../shared/textureKey'
 
 const group = profile.value
+const groupZone = computed(() => group.timeZone || deviceZone())
+const zone = ref(groupZone.value),
+  targetZone = ref(groupZone.value)
+const second = ref(false),
+  targetSecond = ref(false)
+watch(groupZone, (value) => {
+  zone.value = value
+  second.value = false
+})
 const bulk = shallowRef<File[]>()
 function chooseTextures(files?: FileList | File[] | null) {
   drag.value = false
@@ -117,7 +128,7 @@ const autoArchive = ref(true),
 const name = ref(''),
   description = ref(''),
   schedule = ref(false),
-  date = ref(dtLocal(Date.now() + 3600000))
+  date = ref(localInput(Date.now() + 3600000, zone.value))
 const blob = shallowRef<Blob>(),
   preview = ref(''),
   filename = ref(''),
@@ -285,8 +296,6 @@ watch(
   },
   { flush: 'sync' },
 )
-const nowDate = () => dtLocal(Date.now() + 60000)
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const list = computed(() =>
   masks.value.filter((x) => x.name.toLowerCase().includes(search.value.toLowerCase())),
 )
@@ -539,7 +548,7 @@ async function submit(draft: boolean) {
   }
   busy.value = true
   try {
-    const due = schedule.value && !draft ? appointment(date.value) : undefined
+    const due = schedule.value && !draft ? appointment(date.value, zone.value, second.value) : undefined
     if (schedule.value && !draft && (!due || due <= Date.now()))
       throw Error('Choisis une heure future valide.')
     const image = texture.value || actualImage.value || reuseImage.value || ''
@@ -583,6 +592,9 @@ async function finishSubmission() {
     resetModel()
     name.value = description.value = autoName = ''
     schedule.value = false
+    zone.value = groupZone.value
+    second.value = false
+    date.value = localInput(Date.now() + 3600000, zone.value)
     focusBatch()
     view.value = 'jobs'
     await refresh()
@@ -617,7 +629,11 @@ function open(mode: string, j?: Job) {
   verified.value = undefined
   err.value = recover.value = ''
   confirm.value = false
-  targetDate.value = dtLocal(j && j.due > Date.now() ? j.due : Date.now() + 3600000)
+  targetZone.value = groupZone.value
+  const proposed = j && j.due > Date.now() ? j.due : Date.now() + 3600000
+  targetDate.value = localInput(proposed, targetZone.value)
+  targetSecond.value =
+    occurrences(targetDate.value, targetZone.value)[1] === Math.floor(proposed / 60000) * 60000
   action.value = mode
 }
 async function verify() {
@@ -653,7 +669,8 @@ async function act() {
       action.value === 'reschedule' ||
       action.value === 'market' ||
       (action.value === 'launch' && schedule.value)
-    if (planned && !(appointment(targetDate.value) > Date.now())) throw Error('Choisis une heure future.')
+    if (planned && !(appointment(targetDate.value, targetZone.value, targetSecond.value) > Date.now()))
+      throw Error('Choisis une heure future.')
     if (action.value === 'retry' && recover.value && !robloxId(recover.value))
       throw Error('L’identifiant de récupération est invalide.')
     if (action.value === 'market') {
@@ -661,7 +678,7 @@ async function act() {
       await api('market', {
         confirm: group.group,
         id: verified.value.id,
-        start: appointment(targetDate.value),
+        start: appointment(targetDate.value, targetZone.value, targetSecond.value),
       })
       notify('Demande de programmation acceptée par Roblox.')
     } else {
@@ -674,7 +691,9 @@ async function act() {
         confirm: confirm.value,
         image: !target.value?.image ? robloxId(recover.value) : undefined,
         mesh: target.value?.image ? robloxId(recover.value) : undefined,
-        due: targetDate.value ? appointment(targetDate.value) : undefined,
+        due: targetDate.value
+          ? appointment(targetDate.value, targetZone.value, targetSecond.value)
+          : undefined,
       }
       if (action.value === 'launch' && !schedule.value) data.due = undefined
       await api('jobs', data, group.id)
@@ -714,7 +733,9 @@ async function reuse(j: Job) {
     resetModel()
     clearTexture()
     schedule.value = false
-    date.value = dtLocal(Date.now() + 3600000)
+    zone.value = groupZone.value
+    second.value = false
+    date.value = localInput(Date.now() + 3600000, zone.value)
     showOptions.value = false
     if (image) {
       blob.value = image
@@ -996,9 +1017,14 @@ watch(itemId, () => {
               <Clock />Programmer
             </button>
           </div>
-          <label v-if="schedule"
-            >Date et heure · {{ zone }}<input type="datetime-local" v-model="date" :min="nowDate()" required
-          /></label>
+          <ScheduleField
+            v-if="schedule"
+            v-model="date"
+            v-model:zone="zone"
+            v-model:second="second"
+            :disabled="busy"
+            :preferred="group.timeZone"
+          />
         </div>
         <label class="row"
           ><input type="checkbox" v-model="autoArchive" />Archiver dans old après détection de la fiche</label
@@ -1087,8 +1113,12 @@ watch(itemId, () => {
               </button>
               <small v-else-if="j.batch">Série · {{ j.batch.index }} sur {{ j.batch.count }}</small>
               <small
-                >{{ j.step === 'draft' ? 'Créé le ' + stamp(j.created) : stamp(j.due) }} ·
-                {{ group.groupName }} · FaceAccessory</small
+                >{{
+                  j.step === 'draft'
+                    ? 'Créé le ' + stamp(j.created)
+                    : zoneStamp(j.due, groupZone, j.step === 'scheduled')
+                }}
+                · {{ group.groupName }} · FaceAccessory</small
               >
             </div>
           </div>
@@ -1287,9 +1317,15 @@ watch(itemId, () => {
         <label class="row" v-if="action === 'launch'"
           ><input type="checkbox" v-model="schedule" /> Programmer pour plus tard</label
         >
-        <label v-if="action === 'market' || action === 'reschedule' || (action === 'launch' && schedule)"
-          >Date et heure · {{ zone }}<input type="datetime-local" :min="nowDate()" v-model="targetDate"
-        /></label>
+        <ScheduleField
+          v-if="action === 'market' || action === 'reschedule' || (action === 'launch' && schedule)"
+          v-model="targetDate"
+          v-model:zone="targetZone"
+          v-model:second="targetSecond"
+          :max-days="action === 'market' ? 30 : 366"
+          :disabled="busy"
+          :preferred="group.timeZone"
+        />
         <div v-if="action === 'retry' && target?.unsafeRetry" class="stack">
           <label
             >{{ target.image ? 'ID du maillage' : 'ID de l’image' }} déjà créé, si disponible<input

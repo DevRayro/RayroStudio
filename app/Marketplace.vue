@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ScheduleField from './ScheduleField.vue'
+import { deviceZone, localInput, offsetText } from '../shared/time'
+
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowUpRight,
@@ -13,7 +16,7 @@ import {
   ShieldCheck,
   Store,
 } from '@lucide/vue'
-import { api, profile, showProfile, dtLocal, stamp, fmt, loadCatalog, catalog } from './state'
+import { api, profile, showProfile, stamp, fmt, loadCatalog, catalog } from './state'
 import { avatarHub, manageAvatar } from './creator'
 import { robloxId, type Job } from '../shared/model'
 import type { Listing, Order, Estimate, Receipt } from '../shared/market'
@@ -23,6 +26,8 @@ import { appointment } from '../shared/batches'
 const props = defineProps<{ job?: Job }>()
 const emit = defineEmits<{ close: []; schedule: [] }>()
 const group = profile.value
+const zone = ref(group.timeZone || deviceZone()),
+  second = ref(false)
 const id = ref(props.job?.marketId || ''),
   payer = ref(''),
   name = ref(''),
@@ -30,7 +35,7 @@ const id = ref(props.job?.marketId || ''),
 const price = ref<number | ''>(''),
   regional = ref(true),
   later = ref(false),
-  date = ref(dtLocal(Date.now() + 3600_000))
+  date = ref(localInput(Date.now() + 3600_000, zone.value))
 const listings = ref<Listing[]>([]),
   estimate = ref<Estimate>(),
   order = ref<Order>(),
@@ -42,12 +47,14 @@ const busy = ref(false),
   confirmed = ref(false),
   access = ref('')
 const selected = computed(() => robloxId(id.value, 'catalog|library|asset'))
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+
 const state = computed(() => receipt.value?.state)
 const dateLabel = (at: number | null) =>
   at === null
     ? 'Dès publication'
-    : new Date(at).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })
+    : new Date(at).toLocaleString('fr-FR', { timeZone: zone.value, dateStyle: 'long', timeStyle: 'short' }) +
+      ' · ' +
+      offsetText(at, zone.value)
 const dismiss = () => {
   if (!busy.value) {
     access.value = ''
@@ -137,7 +144,7 @@ function review() {
     const user = robloxId(payer.value, 'users')
     if (!user) throw Error('Indique le compte Roblox qui règle les frais.')
     if (!name.value.trim()) throw Error('Ajoute un nom.')
-    if (later.value && !(appointment(date.value) > Date.now() + 60000))
+    if (later.value && !(appointment(date.value, zone.value, second.value) > Date.now() + 60000))
       throw Error('Choisis une date future.')
     await request({
       action: 'quote',
@@ -146,7 +153,7 @@ function review() {
       description: description.value,
       price: price.value,
       regional: regional.value,
-      start: later.value ? appointment(date.value) : null,
+      start: later.value ? appointment(date.value, zone.value, second.value) : null,
     })
   })
 }
@@ -282,14 +289,15 @@ function publish() {
           <button :class="{ active: !later }" @click="later = false"><Send /> Maintenant</button
           ><button :class="{ active: later }" @click="later = true"><Clock /> Programmer</button>
         </div>
-        <label v-if="later"
-          >Date et heure · {{ zone
-          }}<input
-            type="datetime-local"
-            v-model="date"
-            :min="dtLocal(Date.now() + 120000)"
-            :max="dtLocal(Date.now() + 30 * 86400000)"
-        /></label>
+        <ScheduleField
+          v-if="later"
+          v-model="date"
+          v-model:zone="zone"
+          v-model:second="second"
+          :max-days="30"
+          :disabled="busy"
+          :preferred="group.timeZone"
+        />
         <div class="note">
           <CircleAlert /> Frais annoncés par Roblox pour cet accessoire non limité ·
           <b>{{ fmt(estimate.fee) }} Robux</b>. L’étape suivante vérifie le total avant tout paiement.

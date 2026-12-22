@@ -14,6 +14,7 @@ import {
 } from './queue'
 import { download, notify, stamp, editBatch, jobThumbnail } from './state'
 import PlanBatch from './PlanBatch.vue'
+import { deviceZone, zoneStamp } from '../shared/time'
 
 const filter = defineModel<QueueFilter>({ required: true })
 const props = defineProps<{ jobs: Job[]; profile: Profile; list: ReturnType<typeof selectJobs> }>()
@@ -35,7 +36,7 @@ const batch = computed(() => (filter.value.batch ? inBatch(props.jobs, filter.va
 const clips = computed(() => batch.value.filter((j) => j.step !== 'cancelled' && jobThumbnail(j)))
 const future = computed(() => props.list.results.filter((j) => j.step === 'scheduled'))
 const pending = computed(() => batch.value.filter(canPlan))
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const zone = computed(() => props.profile.timeZone || deviceZone())
 function exportCalendar() {
   try {
     const content = queueCalendar(future.value, props.profile.groupName)
@@ -110,7 +111,7 @@ function reload() {
     <div class="row between wraprow next" v-if="list.next">
       <div class="grow">
         <small>Prochaine préparation · {{ zone }}</small>
-        <b>{{ stamp(list.next.due) }} · {{ list.next.name }}</b>
+        <b>{{ zoneStamp(list.next.due, zone, true) }} · {{ list.next.name }}</b>
       </div>
       <button title="Exporter les préparations affichées au format iCalendar" @click="exportCalendar">
         <CalendarPlus />Calendrier (.ics)

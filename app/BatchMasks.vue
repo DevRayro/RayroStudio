@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ScheduleField from './ScheduleField.vue'
+import { deviceZone, localInput, zoneStamp } from '../shared/time'
+
 import { computed, ref, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
 import {
   ArrowRight,
@@ -14,13 +17,15 @@ import {
 import {
   batchLimit,
   batchTime,
+  missingTime,
+  repeatedTime,
   nameFromTexture,
   paceOptions,
   type MaskBatch,
   type StepTime,
 } from '../shared/batches'
 import type { Job, Profile } from '../shared/model'
-import { api, dtLocal, file, stamp } from './state'
+import { api, file } from './state'
 import { png } from './mesh'
 import Viewer from './Viewer.vue'
 import ReuseTexture from './ReuseTexture.vue'
@@ -56,9 +61,11 @@ const issues = ref<string[]>([])
 const step = ref<StepTime>('day')
 const mode = ref<'draft' | 'now' | 'later'>('later')
 const autoArchive = ref(props.autoArchive)
-const initialDate = ref(dtLocal(Date.now() + 3600_000))
-const nowDate = () => dtLocal(Date.now() + 60000)
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const zone = ref(props.profile.timeZone || deviceZone())
+const initialDate = ref(localInput(Date.now() + 3600000, zone.value))
+const second = ref(false)
+const fold = computed(() => repeatedTime(initialDate.value, step.value, rows.value.length, zone.value))
+const gap = computed(() => missingTime(initialDate.value, step.value, rows.value.length, zone.value))
 const reused = computed(() => rows.value.filter((r) => r.reuse).length)
 const proposals = computed(() => rows.value.filter((r) => !r.reuse && r.matches.length === 1))
 const automatic = ref<string[]>([])
@@ -78,7 +85,9 @@ const connected = computed(
 )
 const due = computed(() =>
   rows.value.map((_, i) =>
-    mode.value === 'later' ? batchTime(initialDate.value, step.value, i) : undefined,
+    mode.value === 'later'
+      ? batchTime(initialDate.value, step.value, i, zone.value, second.value)
+      : undefined,
   ),
 )
 const blocked = computed(() => busy.value || !!stored.value)
@@ -423,10 +432,16 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <template v-if="mode === 'later'">
-            <label
-              >Première préparation · {{ zone }}
-              <input type="datetime-local" :min="nowDate()" v-model="initialDate" :disabled="blocked" />
-            </label>
+            <ScheduleField
+              label="Première préparation"
+              v-model="initialDate"
+              v-model:zone="zone"
+              v-model:second="second"
+              :series-fold="fold"
+              :series-gap="gap"
+              :disabled="blocked"
+              :preferred="profile.timeZone"
+            />
             <label
               >Rythme
               <select v-model="step" :disabled="blocked">
@@ -480,7 +495,7 @@ onBeforeUnmount(() => {
                     : mode === 'now'
                       ? 'Dès que possible'
                       : Number.isFinite(due[i])
-                        ? stamp(due[i]!)
+                        ? zoneStamp(due[i]!, zone, true)
                         : 'Vérifie la date'
                 }}</small>
                 <small v-if="r.reuse">Image réutilisée · {{ r.reuse }}</small>

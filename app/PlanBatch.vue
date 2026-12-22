@@ -1,10 +1,20 @@
 <script setup lang="ts">
+import ScheduleField from './ScheduleField.vue'
+import { deviceZone, localInput, occurrences, zoneStamp } from '../shared/time'
+
 import { computed, ref, shallowRef } from 'vue'
 import { CalendarClock, RefreshCw, LoaderCircle } from '@lucide/vue'
-import { batchTime, paceOptions, type StepTime, type BatchPlan } from '../shared/batches'
+import {
+  batchTime,
+  missingTime,
+  repeatedTime,
+  paceOptions,
+  type StepTime,
+  type BatchPlan,
+} from '../shared/batches'
 import type { Job, Profile } from '../shared/model'
 import { canPlan } from './queue'
-import { api, jobThumbnail, dtLocal } from './state'
+import { api, jobThumbnail } from './state'
 import Modal from './Modal.vue'
 
 const props = defineProps<{ profile: Profile; jobs: Job[] }>()
@@ -20,19 +30,19 @@ const connected = computed(
 const mode = ref<BatchPlan['action']>(connected.value ? 'later' : 'draft')
 const pace = ref<StepTime>('day')
 const initial = available.find((j) => j.step === 'scheduled' && j.due > Date.now() + 60000)
-const date = ref(dtLocal(initial?.due || Date.now() + 3600000))
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-const time = (at: number) =>
-  new Date(at).toLocaleString('fr-FR', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  })
+const zone = ref(props.profile.timeZone || deviceZone())
+const date = ref(localInput(initial?.due || Date.now() + 3600000, zone.value))
+const second = ref(
+  !!initial && occurrences(date.value, zone.value)[1] === Math.floor(initial.due / 60000) * 60000,
+)
+const fold = computed(() => repeatedTime(date.value, pace.value, picked.value.length, zone.value))
+const gap = computed(() => missingTime(date.value, pace.value, picked.value.length, zone.value))
+const time = (at: number) => zoneStamp(at, zone.value, true)
 const proposed = computed(
-  () => new Map(picked.value.map((j, i) => [j.id, batchTime(date.value, pace.value, i)])),
+  () =>
+    new Map(
+      picked.value.map((j, i) => [j.id, batchTime(date.value, pace.value, i, zone.value, second.value)]),
+    ),
 )
 function future(j: Job) {
   if (!chosen.value.includes(j.id)) return ''
@@ -126,10 +136,16 @@ async function apply() {
           >L’envoi nécessite les clés de place et d’images du profil.</small
         >
         <template v-if="mode === 'later'">
-          <label
-            >Première préparation · {{ zone }}
-            <input type="datetime-local" :min="dtLocal(Date.now() + 60000)" v-model="date" />
-          </label>
+          <ScheduleField
+            label="Première préparation"
+            v-model="date"
+            v-model:zone="zone"
+            v-model:second="second"
+            :series-fold="fold"
+            :series-gap="gap"
+            :disabled="frozen"
+            :preferred="profile.timeZone"
+          />
           <label
             >Rythme
             <select v-model="pace">

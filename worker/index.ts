@@ -1,3 +1,4 @@
+import { isZone } from '../shared/time'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
@@ -464,6 +465,7 @@ export class Studio extends DurableObject<Env> {
         !('assets' in b) && !('catalog' in b) && !('market' in b) && (!b.place || isId(b.place)),
         'Recharge la page avant de renseigner la clé Open Cloud.',
       )
+      check(b.timeZone === undefined || b.timeZone === '' || isZone(b.timeZone), 'Fuseau horaire inconnu.')
       const info = await groupInfo(group)
       const fields: Partial<Record<Credential, string>> = {}
       for (const k of allowed as Credential[]) {
@@ -501,6 +503,7 @@ export class Studio extends DurableObject<Env> {
         place: numeric(b.place || prev?.place || PLACE),
         universe: numeric(b.universe || prev?.universe || UNIVERSE),
         secrets: { ...prev?.secrets, ...fields },
+        timeZone: b.timeZone ?? prev?.timeZone ?? '',
         syncAuto: b.syncAuto ?? prev?.syncAuto ?? false,
       }
       if (!this.public(p).keys.sales) p.syncAuto = false
