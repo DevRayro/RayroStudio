@@ -41,6 +41,7 @@ import {
   file,
   textureUrl,
   fileUrl,
+  jobThumbnail as thumb,
   showProfile,
   notify,
   dtLocal,
@@ -64,6 +65,10 @@ import { initialQueue, selectJobs, archived } from './queue'
 import { JAPAN } from '../shared/model'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
+
+import ReuseTexture from './ReuseTexture.vue'
+import { knownImages, identity, equivalents } from './textureMatch'
+import type { KnownImage } from '../shared/textureKey'
 
 const group = profile.value
 const bulk = shallowRef<File[]>()
@@ -152,12 +157,40 @@ const hasTexture = computed(() => !!(blob.value || texture.value || actualImage.
 const stableSrc = computed(
   () => preview.value || remoteTexture.value || textureUrl(texture.value || template.value),
 )
+const matches = shallowRef<KnownImage[]>([])
+const preferredImage = ref('')
+const finding = ref(false)
+const reuseImage = computed(() => matches.value.find((item) => item.image === preferredImage.value)?.image)
+watch(
+  blob,
+  async (file, _, cleanup) => {
+    let cancelled = false
+    cleanup(() => {
+      cancelled = true
+    })
+    matches.value = []
+    preferredImage.value = ''
+    finding.value = !!file
+    if (!file) return
+    try {
+      const [images, key] = await Promise.all([knownImages(group.id), identity(file)])
+      if (cancelled) return
+      const list = await equivalents(file, key, images)
+      if (!cancelled) matches.value = list
+    } catch {
+      /* A failure to find an earlier file must not block a new one. */
+    } finally {
+      if (!cancelled) finding.value = false
+    }
+  },
+  { flush: 'sync' },
+)
 const available = computed(
   () =>
     !!(
       profile.value.keys.place &&
       (!model.value || profile.value.keys.mesh) &&
-      (profile.value.keys.assets || texture.value || actualImage.value)
+      (profile.value.keys.assets || reuseImage.value || texture.value || actualImage.value)
     ),
 )
 const ready = computed(
@@ -509,7 +542,7 @@ async function submit(draft: boolean) {
     const due = schedule.value && !draft ? appointment(date.value) : undefined
     if (schedule.value && !draft && (!due || due <= Date.now()))
       throw Error('Choisis une heure future valide.')
-    const image = texture.value || actualImage.value
+    const image = texture.value || actualImage.value || reuseImage.value || ''
     if (!blob.value && !image) throw Error('ID d’image Roblox invalide.')
     if (meshId.value && !robloxId(meshId.value)) throw Error('ID de maillage Roblox invalide.')
     const data: Submission = {
@@ -527,7 +560,7 @@ async function submit(draft: boolean) {
     }
     const textureFile = blob.value,
       modelFile = model.value
-    if (textureFile) data.texture = await file(textureFile)
+    if (textureFile && !image) data.texture = await file(textureFile)
     if (modelFile) data.geometry = await file(modelFile, 'mesh')
     pending.value = data
   } catch (e) {
@@ -712,13 +745,6 @@ async function reuse(j: Job) {
     busy.value = false
   }
 }
-function thumb(j: Job) {
-  return j.texture
-    ? fileUrl(j.texture)
-    : masks.value.some((m) => m.texture === j.image)
-      ? textureUrl(j.image!)
-      : ''
-}
 const titles: Record<string, string> = {
   launch: 'Lancer ce brouillon',
   market: 'Programmer la remise en vente',
@@ -869,6 +895,15 @@ watch(itemId, () => {
             <X />
           </button>
         </div>
+        <small v-if="finding" role="status" class="row"
+          ><LoaderCircle class="spin" />Recherche dans les images enregistrées…</small
+        >
+        <ReuseTexture
+          v-else-if="matches.length"
+          :matches="matches"
+          v-model="preferredImage"
+          :disabled="busy || !!pending"
+        />
         <button class="plain" v-if="priorTexture" @click="undoAdjustment">
           <RotateCcw />Rétablir la texture d’origine
         </button>
@@ -970,8 +1005,8 @@ watch(itemId, () => {
         >
         <p class="note">
           Le serveur teste <b>template</b>,
-          {{ actualImage || texture ? 'réutilise l’image Roblox' : 'envoie la texture' }} et sauvegarde la
-          copie dans UGC. La première soumission et les éventuels frais se valident dans Studio.
+          {{ actualImage || texture || reuseImage ? 'réutilise l’image Roblox' : 'envoie la texture' }} et
+          sauvegarde la copie dans UGC. La première soumission et les éventuels frais se valident dans Studio.
           <span v-if="autoArchive"
             >Après vérification de la fiche et de la texture, la copie rejoint <b>old</b> à +3 studs.</span
           >

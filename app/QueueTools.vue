@@ -12,7 +12,7 @@ import {
   canPlan,
   initialQueue,
 } from './queue'
-import { download, notify, stamp, editBatch } from './state'
+import { download, notify, stamp, editBatch, jobThumbnail } from './state'
 import PlanBatch from './PlanBatch.vue'
 
 const filter = defineModel<QueueFilter>({ required: true })
@@ -32,7 +32,7 @@ const packs = computed(() => {
   return [...map.values()].sort((a, b) => b.created - a.created)
 })
 const batch = computed(() => (filter.value.batch ? inBatch(props.jobs, filter.value.batch) : []))
-const clips = computed(() => batch.value.filter((j) => j.step !== 'cancelled' && j.texture))
+const clips = computed(() => batch.value.filter((j) => j.step !== 'cancelled' && jobThumbnail(j)))
 const future = computed(() => props.list.results.filter((j) => j.step === 'scheduled'))
 const pending = computed(() => batch.value.filter(canPlan))
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone

@@ -157,16 +157,18 @@ export type Job = {
 }
 // Earlier verified jobs predate the imageCreated flag. Never associate a recovery
 // ID supplied by hand with a PNG we have not seen Roblox accept.
+export function acceptedPNG(j: Job, profile: string) {
+  return (
+    j.profile === profile &&
+    j.group === profile &&
+    !!j.texture &&
+    isId(j.image) &&
+    (j.imageCreated === true || (j.imageCreated === undefined && !!j.verifiedVersion))
+  )
+}
 export function storedTexture(jobs: Job[], profile: string, image: string) {
   if (!isId(image)) return
-  return jobs.find(
-    (j) =>
-      j.profile === profile &&
-      j.group === profile &&
-      j.image === image &&
-      j.texture &&
-      (j.imageCreated === true || (j.imageCreated === undefined && j.verifiedVersion)),
-  )?.texture
+  return jobs.find((j) => j.image === image && acceptedPNG(j, profile))?.texture
 }
 export type DocumentItem = { id: string; name: string; modified: number; version: number; data: any }
 export type Inspection = {

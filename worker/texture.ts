@@ -1,3 +1,4 @@
+import { scanlineKey } from './rgba'
 import { check } from './roblox'
 
 // Canvas exports non-interlaced, 8-bit PNGs. Keep pixel data and colour information only.
@@ -13,7 +14,7 @@ function crc32(bytes: Uint8Array) {
   return (n ^ 0xffffffff) >>> 0
 }
 
-export async function texturePng(data: ArrayBuffer) {
+export async function texturePng(data: ArrayBuffer, index?: { key?: string }) {
   const view = new DataView(data)
   check(
     data.byteLength >= 57 &&
@@ -34,6 +35,7 @@ export async function texturePng(data: ArrayBuffer) {
     out = new Uint8Array(data.byteLength)
   out.set(encoded.subarray(0, 8))
   const pixels: ArrayBuffer[] = []
+  let table: Uint8Array | undefined, alpha: Uint8Array | undefined
   let written = 8,
     palette = false,
     end = false,
@@ -52,6 +54,7 @@ export async function texturePng(data: ArrayBuffer) {
     else if (tag === 'PLTE') {
       check(!palette && !pixels.length && n > 0 && n <= 768 && n % 3 === 0, invalid)
       palette = true
+      table = encoded.subarray(pos + 8, next - 4)
     } else if (tag === 'IDAT') {
       check(mode !== 3 || palette, invalid)
       if (n) pixels.push(data.slice(pos + 8, next - 4))
@@ -63,6 +66,7 @@ export async function texturePng(data: ArrayBuffer) {
       pos = next
       continue
     }
+    if (tag === 'tRNS') alpha = encoded.subarray(pos + 8, next - 4)
     out.set(encoded.subarray(pos, next), written)
     written += next - pos
     pos = next
@@ -72,6 +76,7 @@ export async function texturePng(data: ArrayBuffer) {
   const row = 1 + width * channels,
     expected = row * height
   const stream = new Blob(pixels).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
+  const rows = index ? new Uint8Array(expected) : undefined
   let offset = 0
   try {
     for (;;) {
@@ -80,6 +85,7 @@ export async function texturePng(data: ArrayBuffer) {
       check(offset + chunk.value.length <= expected, invalid)
       for (let i = (row - (offset % row)) % row; i < chunk.value.length; i += row)
         check(chunk.value[i] <= 4, invalid)
+      rows?.set(chunk.value, offset)
       offset += chunk.value.length
     }
     check(offset === expected, invalid)
@@ -87,5 +93,6 @@ export async function texturePng(data: ArrayBuffer) {
     void stream.cancel().catch(() => {})
     check(false, invalid)
   }
+  if (index && rows) index.key = await scanlineKey(rows, width, height, mode, table, alpha)
   return out.buffer.slice(0, written)
 }

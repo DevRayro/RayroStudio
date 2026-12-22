@@ -32,7 +32,7 @@ export function archived(j: Job) {
   return j.step === 'archived' || j.step === 'cancelled'
 }
 export function canPlan(j: Job): j is Job & { step: 'draft' | 'scheduled' } {
-  return !!j.batch && (j.step === 'draft' || j.step === 'scheduled') && !!j.texture && !j.started
+  return !!j.batch && (j.step === 'draft' || j.step === 'scheduled') && !!(j.texture || j.image) && !j.started
 }
 export function inBatch(list: Job[], batch: string) {
   return list.filter((j) => j.batch?.id === batch).sort((a, b) => a.batch!.index - b.batch!.index)

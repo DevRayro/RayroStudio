@@ -23,6 +23,9 @@ import type { Job, Profile } from '../shared/model'
 import { api, dtLocal, file, stamp } from './state'
 import { png } from './mesh'
 import Viewer from './Viewer.vue'
+import ReuseTexture from './ReuseTexture.vue'
+import { knownImages, identity as visibleIdentity, equivalents } from './textureMatch'
+import type { KnownImage } from '../shared/textureKey'
 import Modal from './Modal.vue'
 
 type Row = {
@@ -33,6 +36,8 @@ type Row = {
   url: string
   identity: string
   texture?: string
+  matches: KnownImage[]
+  reuse: string
 }
 const props = defineProps<{ profile: Profile; initial: File[]; description: string; autoArchive: boolean }>()
 const emit = defineEmits<{ close: []; done: [jobs: Job[]] }>()
@@ -54,7 +59,23 @@ const autoArchive = ref(props.autoArchive)
 const initialDate = ref(dtLocal(Date.now() + 3600_000))
 const nowDate = () => dtLocal(Date.now() + 60000)
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-const connected = computed(() => props.profile.keys.assets && props.profile.keys.place)
+const reused = computed(() => rows.value.filter((r) => r.reuse).length)
+const proposals = computed(() => rows.value.filter((r) => !r.reuse && r.matches.length === 1))
+const automatic = ref<string[]>([])
+function switchReuse() {
+  if (blocked.value) return
+  if (automatic.value.length) {
+    for (const r of rows.value) if (automatic.value.includes(r.id)) r.reuse = ''
+    automatic.value = []
+    if (!connected.value) mode.value = 'draft'
+    return
+  }
+  automatic.value = proposals.value.map((r) => r.id)
+  for (const r of proposals.value) r.reuse = r.matches[0].image
+}
+const connected = computed(
+  () => props.profile.keys.place && (props.profile.keys.assets || rows.value.every((r) => !!r.reuse)),
+)
 const due = computed(() =>
   rows.value.map((_, i) =>
     mode.value === 'later' ? batchTime(initialDate.value, step.value, i) : undefined,
@@ -88,26 +109,34 @@ async function add(files: File[]) {
     error.value = 'Choisis jusqu’à ' + batchLimit + ' images par série.'
     return
   }
+  const saved = knownImages(props.profile.id)
   for (const [index, f] of files.entries()) {
     if (!alive) return
     progress.value = 'Lecture des images · ' + (index + 1) + ' / ' + files.length
     try {
       const data = await png(f)
-      const identity = btoa(
-        String.fromCharCode(
-          ...new Uint8Array(await crypto.subtle.digest('SHA-256', await data.arrayBuffer())),
-        ),
-      )
+      const identity = await visibleIdentity(data)
       if (rows.value.some((r) => r.identity === identity)) throw Error('Texture déjà sélectionnée.')
       if (!alive) return
+      const rowId = crypto.randomUUID()
       rows.value.push({
-        id: crypto.randomUUID(),
+        id: rowId,
+        matches: [],
+        reuse: '',
         name: nameFromTexture(f.name),
         description: props.description,
         blob: data,
         url: URL.createObjectURL(data),
         identity,
       })
+      void saved
+        .then((images) => equivalents(data, identity, images))
+        .then((matches) => {
+          if (!alive || stored.value) return
+          const current = rows.value.find((r) => r.id === rowId)
+          if (current) current.matches = matches
+        })
+        .catch(() => {})
     } catch (e) {
       issues.value.push(f.name + ' · ' + (e as Error).message)
     }
@@ -151,6 +180,7 @@ function page(next: boolean) {
     return
   }
   if (next && !connected.value) mode.value = 'draft'
+  automatic.value = []
   review.value = next
   error.value = ''
   nextTick(() => {
@@ -176,7 +206,7 @@ async function submit() {
       for (const [index, entry] of rows.value.entries()) {
         if (!alive) return
         progress.value = 'Copie dans Rayro · ' + (index + 1) + ' / ' + rows.value.length
-        if (!entry.texture) entry.texture = await file(entry.blob)
+        if (!entry.reuse && !entry.texture) entry.texture = await file(entry.blob)
       }
       if (!alive) return
       validDates()
@@ -191,7 +221,8 @@ async function submit() {
           id: r.id,
           name: r.name.trim(),
           description: r.description.trim(),
-          texture: r.texture!,
+          texture: r.reuse ? undefined : r.texture,
+          image: r.reuse || undefined,
           due: due.value[i],
         })),
       }
@@ -332,6 +363,13 @@ onBeforeUnmount(() => {
               <Trash2 />Retirer
             </button>
           </div>
+          <ReuseTexture
+            v-if="row.matches.length"
+            :key="row.id"
+            :matches="row.matches"
+            v-model="row.reuse"
+            :disabled="blocked"
+          />
           <label
             ><span class="row between"
               >Nom du masque <small>{{ row.name.length }}/50</small></span
@@ -407,12 +445,31 @@ onBeforeUnmount(() => {
             séparément.
           </div>
           <div class="note" v-else>
-            Rayro enverra chaque PNG à Roblox et créera les copies dans UGC, une par une. Ton Mac peut rester
-            éteint. La soumission au Marketplace et les frais se valident dans Studio.
+            <b
+              >{{ rows.length - reused }} nouveau{{ rows.length - reused > 1 ? 'x' : '' }} PNG ·
+              {{ reused }} image{{ reused > 1 ? 's' : '' }} réutilisée{{ reused > 1 ? 's' : '' }}</b
+            >
+            <p>
+              Rayro préparera les copies dans UGC, même si ton Mac est éteint. La soumission au Marketplace et
+              les frais se valident dans Studio.
+            </p>
           </div>
         </div>
         <div class="stack tight">
           <b>{{ mode === 'draft' ? 'Brouillons' : 'Ordre de préparation' }}</b>
+          <button
+            type="button"
+            v-if="proposals.length || automatic.length"
+            @click="switchReuse"
+            :disabled="blocked"
+          >
+            <template v-if="automatic.length">Annuler la réutilisation groupée</template>
+            <template v-else
+              >Réutiliser {{ proposals.length }} image{{ proposals.length > 1 ? 's' : '' }} reconnue{{
+                proposals.length > 1 ? 's' : ''
+              }}</template
+            >
+          </button>
           <div class="review">
             <div class="row" v-for="(r, i) in rows" :key="r.id">
               <small>{{ i + 1 }}</small><img class="thumb" :src="r.url" alt="" />
@@ -426,6 +483,8 @@ onBeforeUnmount(() => {
                         ? stamp(due[i]!)
                         : 'Vérifie la date'
                 }}</small>
+                <small v-if="r.reuse">Image réutilisée · {{ r.reuse }}</small>
+                <small v-else-if="r.matches.length">Déjà connue · nouveau PNG</small>
               </div>
             </div>
           </div>
@@ -564,6 +623,9 @@ onBeforeUnmount(() => {
   display: block;
   max-width: 100%;
   height: 43px;
+}
+.settings .note p {
+  margin: 5px 0 0;
 }
 .review {
   max-height: min(380px, 45dvh);

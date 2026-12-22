@@ -27,7 +27,7 @@ import {
   RefreshCw,
   Play,
 } from '@lucide/vue'
-import { api, fileUrl, stamp, template, textureUrl } from './state'
+import { api, jobThumbnail, stamp, template, textureUrl } from './state'
 import {
   Gesture,
   limitZoom,
@@ -144,12 +144,10 @@ function paste(field: 'name' | 'description') {
 const label = computed(() =>
   item.value === 'template' ? 'Modèle de la place UGC' : job.value?.name || 'Masque prêt',
 )
-const thumb = computed(() =>
-  job.value?.texture
-    ? fileUrl(job.value.texture)
-    : item.value === 'template' && template.value
-      ? textureUrl(template.value)
-      : '',
+const thumb = computed(
+  () =>
+    jobThumbnail(job.value) ||
+    (item.value === 'template' && template.value ? textureUrl(template.value) : ''),
 )
 const active = computed(() => info.value?.phase === 'open' && !!info.value.ticket)
 const canStart = computed(
@@ -704,7 +702,13 @@ onBeforeUnmount(() => {
                     duplicate(other) || (!additional.includes(other.id) && batch.length >= MAX_STUDIO_MASKS)
                   "
                 />
-                <img v-if="other.texture" :src="fileUrl(other.texture)" class="thumb" alt="" loading="lazy" />
+                <img
+                  v-if="jobThumbnail(other)"
+                  :src="jobThumbnail(other)"
+                  class="thumb"
+                  alt=""
+                  loading="lazy"
+                />
                 <span class="grow truncate"
                   >{{ other.name
                   }}<small>{{
@@ -859,7 +863,7 @@ onBeforeUnmount(() => {
           >
         </div>
         <div v-if="state === 'ready' && isSeries" class="paste row">
-          <img v-if="selectedJob?.texture" :src="fileUrl(selectedJob.texture)" class="choice" alt="" />
+          <img v-if="jobThumbnail(selectedJob)" :src="jobThumbnail(selectedJob)" class="choice" alt="" />
           <span v-if="detected" class="row grow" role="status"
             ><b>N° {{ detected }}</b>
             <span class="grow truncate">{{ selectedJob?.name || 'Masque sélectionné' }}</span>

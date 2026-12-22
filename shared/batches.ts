@@ -1,5 +1,12 @@
 export const batchLimit = 12
-export type BatchRow = { id: string; texture: string; name: string; description: string; due?: number }
+export type BatchRow = {
+  id: string
+  texture?: string
+  image?: string
+  name: string
+  description: string
+  due?: number
+}
 export type MaskBatch = {
   id: string
   profile: string

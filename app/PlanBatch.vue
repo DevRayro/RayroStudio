@@ -4,7 +4,7 @@ import { CalendarClock, RefreshCw, LoaderCircle } from '@lucide/vue'
 import { batchTime, paceOptions, type StepTime, type BatchPlan } from '../shared/batches'
 import type { Job, Profile } from '../shared/model'
 import { canPlan } from './queue'
-import { api, fileUrl, dtLocal } from './state'
+import { api, jobThumbnail, dtLocal } from './state'
 import Modal from './Modal.vue'
 
 const props = defineProps<{ profile: Profile; jobs: Job[] }>()
@@ -14,8 +14,10 @@ const emit = defineEmits<{ close: []; done: [jobs: Job[]]; reload: [] }>()
 const available = props.jobs.filter(canPlan).map((j) => ({ ...j }))
 const chosen = ref(available.map((j) => j.id))
 const picked = computed(() => available.filter((j) => chosen.value.includes(j.id)))
-const connected = props.profile.keys.place && props.profile.keys.assets
-const mode = ref<BatchPlan['action']>(connected ? 'later' : 'draft')
+const connected = computed(
+  () => props.profile.keys.place && (props.profile.keys.assets || picked.value.every((j) => !!j.image)),
+)
+const mode = ref<BatchPlan['action']>(connected.value ? 'later' : 'draft')
 const pace = ref<StepTime>('day')
 const initial = available.find((j) => j.step === 'scheduled' && j.due > Date.now() + 60000)
 const date = ref(dtLocal(initial?.due || Date.now() + 3600000))
@@ -45,7 +47,10 @@ const error = ref('')
 const stale = ref(false)
 const frozen = computed(() => busy.value || !!stored.value || stale.value)
 const disabled = computed(
-  () => !picked.value.length || (mode.value === 'draft' && !picked.value.some((j) => j.step === 'scheduled')),
+  () =>
+    !picked.value.length ||
+    (mode.value !== 'draft' && !connected.value) ||
+    (mode.value === 'draft' && !picked.value.some((j) => j.step === 'scheduled')),
 )
 const submitText = computed(
   () =>
@@ -144,7 +149,7 @@ async function apply() {
         <div class="roster">
           <label class="row" v-for="j in available" :key="j.id">
             <input type="checkbox" v-model="chosen" :value="j.id" :aria-label="j.name" />
-            <img class="thumb" :src="fileUrl(j.texture!)" alt="" />
+            <img class="thumb" :src="jobThumbnail(j)" alt="" />
             <div class="grow">
               <b>{{ j.name }}</b>
               <small :class="{ old: chosen.includes(j.id) }">{{

@@ -1446,3 +1446,81 @@ test('offline preflight checks the installation once and cannot start Studio or 
     await server.dispose()
   }
 }, 18000)
+test('approved library masks can mix with new PNGs and be rescheduled without duplicate image creation', async () => {
+  const server = await testServer()
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const call = (name, body, headers = {}) => send(name, body, headers, c, server)
+    const data = async (name, body, headers) => {
+      const r = await call(name, body, headers),
+        result = await r.json()
+      expect(r.status, JSON.stringify(result.error)).toBe(200)
+      return result
+    }
+    expect((await send('known-textures', undefined, {}, '', server)).status).toBe(401)
+    const admin = { 'X-Rayro-Owner': owner }
+    const blue = Uint8Array.from(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgNdr7HwADKAH0M6ZUEQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    )
+    await data('profile', ugcProfile)
+    await data('file/texture-232', tiny, admin)
+    await data('library', { masks: [{ texture: '232', name: 'Hiver', id: '112' }], template: '232' }, admin)
+    const index = await data('known-textures')
+    expect(index.images).toHaveLength(1)
+    expect(index.images[0]).toMatchObject({
+      source: 'collection',
+      file: 'texture-232',
+      image: '232',
+      asset: '112',
+    })
+    expect(index.remaining).toBe(0)
+    expect(await data('known-textures')).toEqual(index)
+    await data('profile', { group: '98' })
+    expect((await data('known-textures?p=98')).images).toEqual([])
+    const a = randomUUID(),
+      b = randomUUID()
+    await data('file/' + a, tiny)
+    await data('file/' + b, blue)
+    const same = { profile: JAPAN, place: PLACE, universe: UNIVERSE }
+    const batch = { ...same, id: randomUUID(), draft: true, autoArchive: false }
+    const old = { id: randomUUID(), name: 'Reprise', description: '', image: '232' }
+    const other = { id: randomUUID(), name: 'Nouvelle', description: '', texture: b }
+    for (const rows of [
+      [old, { ...other, texture: a }],
+      [{ ...old, image: '9999' }],
+      [{ ...old, texture: b }],
+      [{ ...old, image: '1.4' }],
+    ]) {
+      expect((await call('jobs/batch', { ...batch, items: rows })).status).toBe(400)
+      expect(await data('jobs')).toHaveLength(0)
+    }
+    const payload = { ...batch, items: [old, other] }
+    const result = await data('jobs/batch', payload)
+    expect(await data('jobs/batch', payload)).toEqual(result)
+    expect(result[0].texture).toBeUndefined()
+    expect(result[0].image).toBe('232')
+    expect(result[1].texture).toBe(b)
+    expect(result[1].image).toBeUndefined()
+    await data('profile', { ...ugcProfile, credentials: { assets: null } })
+    const t = Date.now() + 3600_000
+    const plan = {
+      ...same,
+      id: randomUUID(),
+      batch: batch.id,
+      action: 'later',
+      items: result.map(({ id, due }) => ({ id, due, current: 'draft', next: t })),
+    }
+    expect((await call('jobs/plan', plan)).status).toBe(400)
+    expect((await data('jobs')).every((j) => j.step === 'draft')).toBe(true)
+    const selected = { ...plan, items: [plan.items[0]] }
+    expect(await data('jobs/plan', selected)).toMatchObject([{ step: 'scheduled', image: '232', due: t }])
+    await data('jobs', { action: 'cancel', id: old.id })
+    await data('file/texture-232', blue, admin)
+    expect((await data('known-textures')).images[0].key).not.toBe(index.images[0].key)
+  } finally {
+    await server.dispose()
+  }
+}, 18000)

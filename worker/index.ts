@@ -1,3 +1,4 @@
+import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
 import { fileId, validateFilm } from './project'
@@ -542,6 +543,7 @@ export class Studio extends DurableObject<Env> {
           await this.requireOwner(req)
           check(kind === (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' ? 'rig' : 'image'))
         }
+        const index: TextureCache = { revision: crypto.randomUUID() }
         if (kind === 'rig')
           check(
             id === 'r6-studio' &&
@@ -559,7 +561,7 @@ export class Studio extends DurableObject<Env> {
           )
           const view = new DataView(data)
           check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
-          if (fileId.test(id)) data = await texturePng(data)
+          if (fileId.test(id)) data = await texturePng(data, index)
         }
         const hash =
           kind === 'image' && fileId.test(id)
@@ -572,11 +574,23 @@ export class Studio extends DurableObject<Env> {
         )
         this.media.save(id, kind, data)
         if (hash) this.put('png:' + id, hash)
+        if (kind === 'image') this.put('pixels:' + id, index)
         return reply({ id })
       }
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'known-textures' && !post) {
+      const refs = this.known(p.id, this.jobs())
+      return reply(
+        await collectKnown(
+          refs,
+          (file) => this.blob(file).data,
+          (file) => this.get<TextureCache>('pixels:' + file),
+          (file, val) => this.put('pixels:' + file, val),
+        ),
+      )
+    }
     if (path === 'alerts') {
       const settings = await this.alerts.settings(
         req,
@@ -1231,6 +1245,9 @@ export class Studio extends DurableObject<Env> {
         this.alerts.add(job.group, job.step, source)
     }
   }
+  private known(profile: string, jobs: Job[]) {
+    return references(profile, jobs, this.get<Mask[]>('masks') || [], this.get<string>('template'))
+  }
   newJob(p: Account, b: any, now: number, jobs: Job[]): Job {
     const due = dueTime(b.due, now)
     if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
@@ -1299,13 +1316,14 @@ export class Studio extends DurableObject<Env> {
     const ids = new Set<string>(),
       textures = new Set<string>(),
       names = new Set<string>()
+    const known = this.known(p.id, jobs)
     const prepared = b.items.map((row, index) => {
       check(
         row &&
           typeof row.id === 'string' &&
           fileId.test(row.id) &&
-          typeof row.texture === 'string' &&
-          fileId.test(row.texture),
+          ((typeof row.texture === 'string' && fileId.test(row.texture) && row.image === undefined) ||
+            (row.texture === undefined && isId(row.image) && known.has(row.image))),
         'Fichier ou identifiant de masque invalide.',
       )
       check(
@@ -1313,7 +1331,9 @@ export class Studio extends DurableObject<Env> {
         'Cet envoi existe déjà dans la file.',
         409,
       )
-      const hash = this.get<string>('png:' + row.texture) || row.texture
+      const source = row.texture || known.get(row.image!)!.file
+      const hash =
+        this.get<TextureCache>('pixels:' + source)?.key || this.get<string>('png:' + source) || source
       check(!textures.has(hash), 'La même texture est présente plusieurs fois.')
       check(!b.draft || row.due === undefined, 'Un brouillon ne déclenche aucune préparation.')
       const job = this.newJob(
@@ -1321,6 +1341,7 @@ export class Studio extends DurableObject<Env> {
         {
           id: row.id,
           texture: row.texture,
+          image: row.image,
           name: row.name,
           description: row.description,
           due: row.due,
@@ -1380,8 +1401,7 @@ export class Studio extends DurableObject<Env> {
       'La destination du profil a changé. Vérifie le groupe et la place.',
       409,
     )
-    if (b.action !== 'draft' && !previous)
-      check(p.secrets.place && p.secrets.assets, 'Vérifie les clés de place et d’images.')
+    if (b.action !== 'draft' && !previous) check(p.secrets.place, 'Vérifie la clé de la place.')
     let order = 0
     const revised = b.items.map((row) => {
       check(row && typeof row.id === 'string' && fileId.test(row.id))
@@ -1401,8 +1421,7 @@ export class Studio extends DurableObject<Env> {
           !j.task &&
           !j.op &&
           !j.verifiedVersion &&
-          j.texture &&
-          !j.image &&
+          (j.texture || (j.image && isId(j.image))) &&
           !j.geometry &&
           !j.mesh,
         'Un masque a changé ou sa préparation a démarré. Recharge la file pour vérifier les dates.',
@@ -1412,6 +1431,7 @@ export class Studio extends DurableObject<Env> {
         b.action === 'later' ? row.next !== undefined : row.next === undefined,
         'Heure de préparation invalide.',
       )
+      if (b.action !== 'draft' && !j.image) check(p.secrets.assets, 'Vérifie la clé de création des images.')
       const next = dueTime(row.next, now)
       j.step = b.action === 'draft' ? 'draft' : 'scheduled'
       j.due = j.next = next

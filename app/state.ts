@@ -41,7 +41,10 @@ export function editDesign(job: Job) {
   navigate('video')
 }
 export function editBatch(jobs: Job[]) {
-  if (!jobs.length || jobs.some((j) => j.profile !== current.value || j.step === 'cancelled' || !j.texture))
+  if (
+    !jobs.length ||
+    jobs.some((j) => j.profile !== current.value || j.step === 'cancelled' || !jobThumbnail(j))
+  )
     return
   pendingDesign.value = undefined
   pendingItem.value = ''
@@ -92,6 +95,13 @@ export function fileUrl(id: string) {
   return '/api/file/' + id
 }
 export const textureUrl = (tex: string) => fileUrl('texture-' + tex)
+export function jobThumbnail(job?: Job) {
+  if (!job) return ''
+  if (job.texture) return fileUrl(job.texture)
+  return job.image && (job.image === template.value || masks.value.some((m) => m.texture === job.image))
+    ? textureUrl(job.image)
+    : ''
+}
 export async function loadCatalog(force = false) {
   const pid = current.value
   catalogLoading.value = true
