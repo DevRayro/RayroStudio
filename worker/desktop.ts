@@ -69,8 +69,7 @@ export type RemoteResult = (
   | { phase: 'closed' | 'failed' | 'stopped' }
   | { phase: 'waiting' | 'windows' | 'install' | 'launch'; expires: number }
 ) & { allocatedAt?: number; unassigned?: boolean }
-type MaskFile = { file: string; mesh: string; image: string; name: string; description: string }
-type Start = MaskFile & { prepared?: true; additional?: MaskFile[] }
+type Start = { access: string }
 const unavailable = 'Studio distant est indisponible. Les préparations programmées restent actives.'
 const encode = (s: string) => new TextEncoder().encode(s)
 
@@ -88,8 +87,8 @@ function validLink(value: Link) {
   )
 }
 
-// Only server-generated identifiers and previously verified model data may be forwarded.
-// No client URL, script, browser token, Open Cloud key or user session is sent to Modal.
+// The control service only needs a session ID and short-lived transfer capability.
+// Model files, names and descriptions stay out of queued function parameters.
 export async function control(
   config: string | undefined,
   id: string,

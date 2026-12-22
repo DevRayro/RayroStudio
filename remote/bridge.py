@@ -19,7 +19,7 @@ app = modal.App(APP)
 data = modal.Dict.from_name("rayro-studio-once", create_if_missing=True)
 # Only source files are mounted. The Windows guests never get the control secret.
 image = modal.Image.debian_slim(python_version="3.11")
-for file in ("guest.py", "windows_lifecycle.py", "install.ps1", "start.ps1", "StudioView.cs", "select.luau", "plugin.luau", "atelier.rbxlx"):
+for file in ("guest.py", "windows_transfer.py", "windows_lifecycle.py", "install.ps1", "start.ps1", "StudioView.cs", "select.luau", "plugin.luau", "panel.luau", "atelier.rbxlx"):
     image = image.add_local_file(root / file, "/opt/studio/" + file)
 
 
@@ -44,11 +44,12 @@ def closed(sid):
     return bool(data.get("closed:" + sid, False))
 
 
-@app.function(image=image, min_containers=0, max_containers=1, timeout=615,
+@app.function(image=image, min_containers=0, max_containers=1, timeout=615, env={"RAYRO_ORIGIN": os.environ.get("RAYRO_ORIGIN","")},
               scaledown_window=8, memory=384, cpu=0.25)
 def provision(command, requested):
     sys.path.insert(0, "/opt/studio")
-    from guest import files, run, LIMIT
+    from guest import run, LIMIT
+    from windows_transfer import receive
     from windows_lifecycle import allocated, window_times, INSTALL_SECONDS, QUEUE_SECONDS
 
     sid = command["session"]
@@ -65,7 +66,6 @@ def provision(command, requested):
     try:
         if cancelled():
             return
-        payload = files(command)
         report(sid, "waiting", deadline)
         # No persistent volume, public port or identity token. The control
         # service's signing secret is not present in this function either.
@@ -91,6 +91,9 @@ def provision(command, requested):
         if cancelled():
             return
         report(sid, "windows", deadline, started)
+        payload = receive(command, os.environ["RAYRO_ORIGIN"], cancelled)
+        if cancelled():
+            return
         prepare = box.exec("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                            "New-Item -ItemType Directory -Force -Path C:/Rayro | Out-Null", timeout=35)
         if prepare.wait() != 0 or cancelled():
@@ -121,7 +124,8 @@ def provision(command, requested):
 
 
 def execute(command):
-    from guest import files, session_id, LIMIT
+    from guest import session_id
+    from windows_transfer import allowed
     from windows_lifecycle import QUEUE_SECONDS
     sid = command.get("session")
     if not session_id(sid):
@@ -154,11 +158,7 @@ def execute(command):
         if url.scheme != "https" or not re.fullmatch(r"[a-z0-9-]+\.w\.modal\.host", url.netloc):
             return 502, {}
         return 200, dict(**state, url=connection.url.rstrip("/"), token=connection.token)
-    if action != "start":
-        return 400, {}
-    try:
-        files(command)
-    except (ValueError, KeyError, TypeError):
+    if not allowed(command):
         return 400, {}
     requested = int(time.time())
     initial = {"phase": "waiting", "expires": requested + QUEUE_SECONDS}
@@ -193,9 +193,7 @@ async def http(scope, receive, send):
         if event["type"] != "http.request":
             return
         body.extend(event.get("body", b""))
-        # Six engine-verified files (each at most 128 KiB after base64)
-        # plus bounded Unicode metadata.
-        if len(body) > 880000:
+        if len(body) > 1024:
             return await reply(413, {})
         if not event.get("more_body"):
             break

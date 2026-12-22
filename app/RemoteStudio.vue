@@ -80,6 +80,7 @@ const item = computed(() => info.value?.item || props.item)
 const job = computed(() => props.jobs.find((j) => j.id === item.value))
 const additional = ref<string[]>([])
 const number = ref(0)
+const detected = ref(0)
 const batch = computed(() => info.value?.items || [item.value, ...additional.value])
 const isSeries = computed(() => batch.value.length > 1)
 const selectedJob = computed(() =>
@@ -114,7 +115,13 @@ watch(otherMasks, (eligible) => {
     additional.value = additional.value.filter((id) => eligible.some((j) => j.id === id))
 })
 function paste(field: 'name' | 'description') {
-  if (!connected.value || state.value !== 'ready' || !selectedJob.value) return
+  if (
+    !connected.value ||
+    state.value !== 'ready' ||
+    !selectedJob.value ||
+    (isSeries.value && detected.value && detected.value !== number.value)
+  )
+    return
   send(field + (isSeries.value ? ' ' + number.value : ''))
 }
 const label = computed(() =>
@@ -193,6 +200,7 @@ function disconnect() {
   generation.value = undefined
   staleUntil.value = 0
   number.value = 0
+  detected.value = 0
   touches.clear()
   cancelAnimationFrame(scrolling)
   pendingContext = ''
@@ -323,6 +331,19 @@ function connect() {
     if (typeof e.data === 'string') {
       const status = JSON.parse(e.data)
       if (status.stale) staleUntil.value = now.value + 3200
+      const observed =
+        isSeries.value &&
+        status.state === 'ready' &&
+        Number.isSafeInteger(status.mask) &&
+        status.mask > 0 &&
+        status.mask <= batch.value.length
+          ? status.mask
+          : 0
+      if (observed !== detected.value) {
+        detected.value = observed
+        number.value = observed
+        awaiting = ''
+      }
       if (status.context !== generation.value) {
         touches.clear()
         menu.value = false
@@ -729,15 +750,16 @@ onBeforeUnmount(() => {
           </li>
           <li>
             Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
-            masque ». Dans l’onglet Plugins, « Rayro » sélectionne le masque et « Envoi » ouvre la fenêtre
-            Roblox. Tu peux aussi faire un clic droit dans Explorer et choisir « Save to Roblox ». Si la
-            sélection ne se charge pas, utilise « Insert from File » dans Workspace et choisis
-            <b>Documents → Masque.rbxm</b>.
+            masque ». Dans le panneau Rayro, vérifie le nom et l’aperçu puis touche « Ouvrir l’envoi ». Tu
+            peux aussi utiliser <b>Plugins → Envoi</b> ou faire un clic droit dans Explorer et choisir « Save
+            to Roblox ». Si la sélection ne se charge pas, utilise « Insert from File » dans Workspace et
+            choisis <b>Documents → Masque.rbxm</b>.
           </li>
           <li v-if="isSeries">
-            Pour plusieurs masques, choisis <b>Plugins → Masque 1</b>, puis <b>Envoi</b>. Pour coller une
-            description, choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette
-            et le nom avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se
+            Pour plusieurs masques, touche le numéro dans le panneau ou utilise <b>Plugins → Masque 1</b>,
+            puis <b>Envoi</b>. Le téléphone suit le numéro du panneau flottant quand Windows le reconnaît.
+            Sinon, choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette et le
+            nom avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se
             nomment Masque-02.rbxm, Masque-03.rbxm, etc.
           </li>
           <li>
@@ -769,11 +791,12 @@ onBeforeUnmount(() => {
             >Essai du modèle original · Ne le soumets pas. Connexion rapide depuis l’appli Roblox.</span
           >
           <span v-else-if="state === 'ready' && isSeries"
-            >Plugins → Masque 1 à {{ batch.length }} → Envoi · Face Accessory · {{ profile.groupName }}.
-            Vérifie que le numéro et le texte correspondent.</span
+            >Panneau Rayro → Masque 1 à {{ batch.length }} → Ouvrir l’envoi · Face Accessory ·
+            {{ profile.groupName }}. Vérifie le numéro et le nom.</span
           >
           <span v-else-if="state === 'ready'"
-            >Masque chargé · Plugins → Envoi · Avatar Asset → Face Accessory · {{ profile.groupName }}</span
+            >Masque chargé · Panneau Rayro → Ouvrir l’envoi · Avatar Asset → Face Accessory ·
+            {{ profile.groupName }}</span
           >
           <span v-else
             >Dans l’appli Roblox, ouvre Plus → Connexion rapide. Pour un code par e-mail, touche « Sign in
@@ -781,7 +804,12 @@ onBeforeUnmount(() => {
           >
         </div>
         <div v-if="state === 'ready' && isSeries" class="paste row">
-          <label class="grow row"
+          <img v-if="selectedJob?.texture" :src="fileUrl(selectedJob.texture)" class="choice" alt="" />
+          <span v-if="detected" class="row grow" role="status"
+            ><b>N° {{ detected }}</b>
+            <span class="grow truncate">{{ selectedJob?.name || 'Masque sélectionné' }}</span>
+          </span>
+          <label v-else class="grow row"
             >Texte à coller
             <select v-model.number="number" class="grow">
               <option :value="0" disabled>N° du masque dans Studio</option>
@@ -958,6 +986,20 @@ onBeforeUnmount(() => {
 }
 .paste label {
   font-size: 12px;
+}
+.paste .choice {
+  width: 32px;
+  height: 32px;
+  background: white;
+  border-radius: 7px;
+  object-fit: contain;
+}
+.paste b {
+  white-space: nowrap;
+  padding: 4px 8px;
+  background: #423767;
+  border-radius: 6px;
+  color: #e4ddff;
 }
 .hero img,
 .deskbadge {

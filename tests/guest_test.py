@@ -66,8 +66,10 @@ class PackageTest(unittest.TestCase):
                 package = files(start(n, prepared))
                 text = wrapper.replace("%%COUNT%%", str(n)).replace("%%SEND%%", str(prepared).lower())
                 text = text.replace("%%CLI%%", package["select.luau"].decode())
-                path.write_text(text.replace("%%TOOLBAR%%", package["Rayro.lua"].decode()))
-                subprocess.run([LUAU, path], check=True, stdout=subprocess.DEVNULL, timeout=10)
+                for dock in ("true", "false"):
+                    source = text.replace("%%TOOLBAR%%", package["Rayro.lua"].decode())
+                    path.write_text(source.replace("%%DOCK%%",dock))
+                    subprocess.run([LUAU, path], check=True, stdout=subprocess.DEVNULL, timeout=10)
 
 
 if __name__ == "__main__":

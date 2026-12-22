@@ -23,13 +23,25 @@ local function valid(item, row)
         and target and target:IsA("ObjectValue") and target.Value == part and camera and camera:IsA("CFrameValue")
 end
 
-local function resolve(row)
+local function existing(row)
     for _, item in workspace:GetChildren() do
         if valid(item, row) then return item end
     end
+end
+
+local function resolve(row)
+    local loaded = existing(row)
+    if loaded then return loaded end
     local raw = game:GetService("EncodingService"):Base64Decode(buffer.fromstring(row.file))
     local list = game:GetService("SerializationService"):DeserializeInstancesAsync(raw)
     assert(#list == 1 and valid(list[1],row), "Invalid Face Accessory")
+    -- The command bar and the plugin can restore an item at the same time.
+    -- Recheck after the yielding call before inserting anything.
+    local found = existing(row)
+    if found and found ~= list[1] then
+        list[1]:Destroy()
+        return found
+    end
     return list[1]
 end
 
@@ -47,8 +59,11 @@ end
 
 local function openMasks()
     local items = {}
-    for _, row in rows do table.insert(items, resolve(row)) end
-    for _, mask in items do mask.Parent = workspace end
+    for _, row in rows do
+        local mask = resolve(row)
+        mask.Parent = workspace
+        table.insert(items, mask)
+    end
     focus(items[1])
     print("RAYRO_FACE_SELECTED")
 end

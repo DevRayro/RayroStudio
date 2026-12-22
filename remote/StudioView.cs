@@ -39,6 +39,7 @@ public sealed class StudioView {
     Rectangle lastDialog;
     IntPtr lastWindow;
     int generation;
+    int displayedMask;
     bool stale;
     byte[] prior;
 
@@ -53,6 +54,8 @@ public sealed class StudioView {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int process);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
@@ -83,6 +86,25 @@ public sealed class StudioView {
     static bool Belongs(IntPtr hwnd, HashSet<int> ids) {
         int pid;
         return hwnd != IntPtr.Zero && GetWindowThreadProcessId(hwnd, out pid) != 0 && ids.Contains(pid);
+    }
+    // Test only the six known, static Rayro captions. Do not query or log
+    // arbitrary window titles, Studio text boxes, browser contents or URLs.
+    internal static int PanelMask(HashSet<int> studios, int count) {
+        int foreground;
+        var top = GetForegroundWindow();
+        if (count < 1 || count > 6 || top == IntPtr.Zero ||
+            GetWindowThreadProcessId(top, out foreground) == 0 || !studios.Contains(foreground)) return 0;
+        int found = 0;
+        for (int i = 1; i <= count; i++) {
+            string caption = "Rayro · Masque " + i + " / " + count;
+            var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, caption);
+            int pid;
+            if (window == IntPtr.Zero || !IsWindowVisible(window) || IsIconic(window) ||
+                GetWindowThreadProcessId(window, out pid) == 0 || pid != foreground) continue;
+            if (found != 0) return 0;
+            found = i;
+        }
+        return found;
     }
     void Open() {
         if ((DateTime.UtcNow - lastOpen).TotalSeconds < 22) return;
@@ -243,7 +265,13 @@ public sealed class StudioView {
             case "clear": SendKeys.SendWait("^a{BACKSPACE}"); return;
             case "name":
             case "description":
-                if (!IsSelected() || !Belongs(GetForegroundWindow(), Processes(executable)) ||
+                var studios = Processes(executable);
+                var observed = PanelMask(studios, titles.Length);
+                if (observed != displayedMask || (observed > 0 && observed != index+1)) {
+                    stale = true;
+                    return;
+                }
+                if ((observed == 0 && !IsSelected()) || !Belongs(GetForegroundWindow(), studios) ||
                     (DateTime.UtcNow - lastText).TotalMilliseconds < 450) return;
                 lastText = DateTime.UtcNow;
                 var text = msg == "name" ? titles[index] : descriptions[index];
@@ -301,7 +329,8 @@ public sealed class StudioView {
             }
             if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage) break;
             var cmd = System.Text.Encoding.ASCII.GetString(storage.Array, 0, result.Count);
-            var ids = Processes(executable);
+            var studios = Processes(executable);
+            var ids = new HashSet<int>(studios);
             var edge = Processes(browser);
             bool inBrowser = browserUntil > DateTime.UtcNow;
             if (inBrowser) {
@@ -316,15 +345,20 @@ public sealed class StudioView {
             int before = generation;
             var frame = Frame(ids);
             if (frame == null) Forget();
+            int mask = frame == null ? 0 : PanelMask(studios, titles.Length);
+            if (mask != displayedMask) {
+                displayedMask = mask;
+                generation++;
+            }
             bool updated = frame != null && (before != generation || stale || prior == null || prior.Length != frame.Length || !prior.SequenceEqual(frame));
             bool edgeActive = Belongs(GetForegroundWindow(), edge);
             string state = edgeActive ? (inBrowser ? "browser" : "signin") :
-                frame == null ? (ids.Count == 0 ? "starting" : "waiting") : IsSelected() ? "ready" : "visible";
+                frame == null ? (ids.Count == 0 ? "starting" : "waiting") : (mask > 0 || IsSelected()) ? "ready" : "visible";
             var dialog = Rectangle.Intersect(last, lastDialog);
             int[] panel = dialog.Width < 64 || dialog.Height < 48 ? null :
                 new int[] { dialog.Left - last.Left, dialog.Top - last.Top, dialog.Width, dialog.Height };
             var control = json.Serialize(new { state = state, image = updated, context = frame == null ? 0 : generation,
-                panel = panel, stale = stale });
+                panel = panel, stale = stale, mask = mask });
             Send(socket, System.Text.Encoding.ASCII.GetBytes(control), WebSocketMessageType.Text);
             if (updated) Send(socket, frame, WebSocketMessageType.Binary);
             prior = frame;

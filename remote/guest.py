@@ -60,6 +60,7 @@ def files(data):
     source = (ROOT / "select.luau").read_text(encoding="utf-8").replace("%%MODELS%%", "\n".join(rows))
     run_script = source + "\nopenMasks()\n"
     toolbar = (ROOT / "plugin.luau").read_text(encoding="utf-8")
+    toolbar = toolbar.replace("%%PANEL%%", (ROOT / "panel.luau").read_text(encoding="utf-8"))
     toolbar = toolbar.replace("%%SELECT%%", source).replace("%%PREPARED%%", "true" if prepared else "false")
     return {
         **payload,

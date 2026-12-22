@@ -303,6 +303,9 @@ test('one device can be signed out without disclosing session credentials or clo
   expect((await send('login', { code: orphan.code })).status).toBe(401)
   expect((await send('session')).status).toBe(200)
 })
+function transfer(command, body, access = command.access) {
+  return send('desktop/files?id=' + command.session, body, { Authorization: 'Bearer ' + access }, '')
+}
 test('disposable Studio is bound to the initiating browser, validates the file and signs only fixed commands', async () => {
   const start = { action: 'start', item: 'template', confirm: true }
   expect((await send('desktop', start, {}, '')).status).toBe(401)
@@ -337,6 +340,23 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   await new Promise((resolve) => setTimeout(resolve, 2200))
   expect((await json('desktop', undefined, {}, second)).phase).toBe('occupied')
   expect(remoteCalls).toHaveLength(1)
+  const first = remoteCalls[0]
+  expect(Object.keys(first).sort()).toEqual(['access', 'action', 'session'])
+  expect(first.access).toMatch(/^[a-zA-Z0-9_-]{43}$/)
+  expect(JSON.stringify(pendingDesk)).not.toContain(first.access)
+  expect((await transfer(first, undefined, 'h'.repeat(43))).status).toBe(401)
+  expect((await send('desktop/files?id=' + first.session)).status).toBe(401)
+  expect((await transfer(first, {})).status).toBe(409)
+  expect(await (await transfer(first)).json()).toEqual({
+    session: first.session,
+    file: simulatedFile.toString('base64'),
+    mesh: MESH,
+    image: TEMPLATE,
+    name: 'template',
+    description: '',
+  })
+  expect((await transfer(first, {})).status).toBe(200)
+  expect((await transfer(first)).status).toBe(401)
   const status = await json('desktop')
   expect(status.phase).toBe('open')
   expect(status.queueUntil).toBeUndefined()
@@ -357,11 +377,7 @@ test('disposable Studio is bound to the initiating browser, validates the file a
     {
       action: 'start',
       session: status.ticket,
-      file: simulatedFile.toString('base64'),
-      mesh: MESH,
-      image: TEMPLATE,
-      name: 'template',
-      description: '',
+      access: first.access,
     },
     { action: 'status', session: status.ticket },
   ])
@@ -374,6 +390,7 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   expect((await send('desktop', stop, {}, second)).status).toBe(409)
   await json('logout', {}, {}, second)
   expect(remoteCalls.at(-1)).toEqual({ action: 'stop', session: resumed.ticket })
+  expect((await transfer(remoteCalls.at(-2))).status).toBe(401)
   expect((await json('desktop')).phase).toBe('off')
 })
 test('profile secrets, scoping and dry inspection', async () => {
@@ -844,14 +861,21 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   const desk = await json('desktop', { ...load, file: 'client-file', description: 'client text' })
   expect(desk.items).toEqual([job.id, job2.id])
   expect(desk.phase).toBe('preparing')
-  expect(remoteCalls.at(-1)).toMatchObject({
-    action: 'start',
+  const command = remoteCalls.at(-1)
+  expect(Object.keys(command).sort()).toEqual(['access', 'action', 'session'])
+  const packet = await (await transfer(command)).json()
+  expect(packet).toMatchObject({
+    session: desk.ticket,
     prepared: true,
     description: 'Go',
     image: '981',
     file: simulatedFile.toString('base64'),
     additional: [{ file: simulatedFile.toString('base64'), mesh: MESH, image: '12', description: 'Go' }],
   })
+  for (let i = 0; i < 2; i++) expect(await (await transfer(command)).json()).toEqual(packet)
+  expect((await transfer(command)).status).toBe(410)
+  expect((await transfer(command, {})).status).toBe(200)
+  expect((await transfer(command)).status).toBe(401)
   const otherDesk = readCookie(await send('login', { code: owner }))
   expect((await json('desktop', undefined, {}, otherDesk)).items).toBeUndefined()
   await json('logout', {}, {}, otherDesk)

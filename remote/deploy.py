@@ -12,9 +12,18 @@ import modal
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--init", action="store_true", help="create the secret and configure Cloudflare once")
+parser.add_argument("--origin", help="HTTPS workers.dev URL for the private transfer")
 args = parser.parse_args()
 os.umask(0o077)
 config = ROOT.parent / "private" / "bridge.json"
+origin = args.origin or os.environ.get("RAYRO_ORIGIN", "")
+if config.exists():
+    previous = json.loads(config.read_text(encoding="utf-8")).get("origin", "")
+    if origin and previous and previous != origin:
+        sys.exit("The origin no longer matches the private transfer host.")
+    origin = origin or previous
+if not re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev", origin):
+    sys.exit("Set --origin to your https://<app>.<account>.workers.dev URL.")
 if args.init:
     if config.exists():
         sys.exit("Configuration exists. Use deploy.py without --init.")
@@ -31,13 +40,16 @@ else:
 if not re.fullmatch("rayro-[a-f0-9]{28}", state["label"]):
     sys.exit("Set RAYRO_LABEL to the label of the existing deployment.")
 subprocess.run(["modal", "deploy", "bridge.py"], cwd=ROOT, check=True,
-               env={**os.environ, "RAYRO_LABEL": state["label"]})
+               env={**os.environ, "RAYRO_LABEL": state["label"], "RAYRO_ORIGIN": origin})
 base = modal.Function.from_name("rayro-studio-control", "control").get_web_url().rstrip("/")
 if not re.fullmatch(r"https://[a-z0-9-]+\.(?:[a-z0-9-]+\.)?modal\.run", base):
     sys.exit("Unexpected deployment host.")
-if args.init or (config.exists() and state.get("url") != base + "/"):
+if state.get("url") and state["url"] != base + "/":
+    sys.exit("Unexpected change in the control URL.")
+if state.get("secret") and (args.init or not state.get("url")):
     state["url"] = base + "/"
     value = json.dumps({k: state[k] for k in ("secret", "url")})
     subprocess.run(["node", "node_modules/wrangler/bin/wrangler.js", "secret", "put", "STUDIO_REMOTE"],
                    cwd=ROOT.parent, input=value.encode(), check=True)
-    config.write_text(json.dumps(state), encoding="utf-8")
+if config.exists():
+    config.write_text(json.dumps({"label": state["label"], "origin": origin, "url": base + "/"}), encoding="utf-8")

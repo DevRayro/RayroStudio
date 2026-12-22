@@ -80,6 +80,7 @@ type Env = {
 } & Record<`SALES_${string}`, string>
 type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
 type StoreRow = { v: string }
+type Transfer = { id: string; proof: string; until: number; reads: number }
 const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers })
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
@@ -359,6 +360,7 @@ export class Studio extends DurableObject<Env> {
       )
       return reply(state(), 200, { 'Set-Cookie': cookieFor(secret, ttl / 1000) })
     }
+    if (path === 'desktop/files') return this.desktopFiles(req, q.get('id') || '')
     if (path === 'render-task') {
       const response = await this.videos.callback(req, q)
       if (post && ['finish', 'error'].includes(q.get('send') || '')) await this.schedule()
@@ -1554,8 +1556,54 @@ export class Studio extends DurableObject<Env> {
       failed: !active && this.get<string>('desktop-error') === session,
     }
   }
+  private dropTransfer(id: string) {
+    if (this.get<Transfer>('desktop-transfer')?.id !== id) return
+    this.sql.exec("DELETE FROM meta WHERE k IN ('desktop-transfer','desktop-package')")
+  }
+  private async desktopFiles(req: Request, id: string) {
+    const invalid = 'Accès aux fichiers fermé.'
+    const bearer = req.headers.get('Authorization') || ''
+    const state = this.get<Transfer>('desktop-transfer')
+    check(
+      state &&
+        state.id === id &&
+        /^Bearer [\w-]{43}$/.test(bearer) &&
+        (await verifyCode(bearer.slice(7), state.proof)),
+      invalid,
+      401,
+    )
+    const row = this.get<Desk>('desktop'),
+      current = this.get<Transfer>('desktop-transfer')
+    const now = Date.now()
+    check(
+      current &&
+        current.id === id &&
+        current.until > now &&
+        row?.id === id &&
+        row.phase === 'preparing' &&
+        row.until > now &&
+        this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', row.session, now).toArray().length,
+      invalid,
+      410,
+    )
+    if (req.method === 'POST') {
+      check(current.reads > 0, invalid, 409)
+      this.dropTransfer(id)
+      return reply({ received: true })
+    }
+    check(current.reads < 3, invalid, 410)
+    const packet = this.get<{ session: string }>('desktop-package')
+    check(packet && packet.session === id, invalid, 410)
+    this.put('desktop-transfer', {
+      ...current,
+      reads: current.reads + 1,
+      until: Math.min(current.until, now + 35_000),
+    })
+    return reply(packet)
+  }
   async closeDesktop(remote: Desk) {
     if (this.get<Desk>('desktop')?.id !== remote.id) return
+    this.dropTransfer(remote.id)
     if (remote.until <= Date.now() && remote.phase === 'closing') {
       this.put('desktop', null)
       return
@@ -1596,6 +1644,7 @@ export class Studio extends DurableObject<Env> {
       return
     }
     if (result.phase === 'ready' && result.expires * 1000 > Date.now()) {
+      this.dropTransfer(row.id)
       const sealed = await this.vault.seal(JSON.stringify(result), sealLabel(row))
       const latest = this.get<Desk>('desktop')
       if (latest?.id === row.id && latest.phase === 'preparing' && latest.until > Date.now())
@@ -1632,6 +1681,9 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
   }
   async startDesktop(p: Account, session: string, item: string, additional: string[]) {
+    const access = token()
+    const proof = await digest(access)
+    p = this.profile(p.id)
     const t = Date.now()
     const status = this.desktopStatus(p, session)
     check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
@@ -1707,19 +1759,24 @@ export class Studio extends DurableObject<Env> {
       queueUntil: t + placement,
     }
     // Nothing may yield between checking the one-session lock and acquiring it.
-    this.put('desktop', row)
-    this.put('desktop-error', null)
-    this.put('desktop-history', [
-      ...allowance(this.get<Usage[]>('desktop-history'), t).entries,
-      { at: t, minutes: status.minutes },
-    ])
-    await this.schedule()
-    try {
-      const link = await control(this.env.STUDIO_REMOTE, row.id, {
+    this.ctx.storage.transactionSync(() => {
+      this.put('desktop', row)
+      this.put('desktop-error', null)
+      this.put('desktop-history', [
+        ...allowance(this.get<Usage[]>('desktop-history'), t).entries,
+        { at: t, minutes: status.minutes },
+      ])
+      this.put('desktop-transfer', { id: row.id, proof, until: t + placement + 75_000, reads: 0 })
+      this.put('desktop-package', {
+        session: row.id,
         ...payload[0],
         prepared: item !== 'template' ? true : undefined,
         additional: additional.length ? payload.slice(1) : undefined,
       })
+    })
+    await this.schedule()
+    try {
+      const link = await control(this.env.STUDIO_REMOTE, row.id, { access })
       await this.receiveDesktop(row, link)
     } catch (e) {
       if (this.get<Desk>('desktop')?.id === row.id) await this.closeDesktop(row)

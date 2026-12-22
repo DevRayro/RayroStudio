@@ -3,5 +3,8 @@
   <External>nil</External>
   <Item class="Workspace" referent="RBX0">
     <Properties><string name="Name">Workspace</string></Properties>
+    <Item class="Folder" referent="RBX1">
+      <Properties><string name="Name">RayroLocalAtelier</string></Properties>
+    </Item>
   </Item>
 </roblox>
