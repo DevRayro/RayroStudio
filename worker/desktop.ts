@@ -31,6 +31,7 @@ export type Desk = {
   session: string
   profile: string
   item: string
+  items?: string[]
   started: number
   until: number
   phase: 'preparing' | 'open' | 'closing'
@@ -44,7 +45,8 @@ export type RemoteResult =
   | (Link & { phase: 'ready' })
   | { phase: 'closed' | 'failed' | 'stopped' }
   | { phase: 'waiting' | 'windows' | 'install' | 'launch'; expires: number }
-type Start = { file: string; mesh: string; image: string; name: string; description: string }
+type MaskFile = { file: string; mesh: string; image: string; name: string; description: string }
+type Start = MaskFile & { prepared?: true; additional?: MaskFile[] }
 const unavailable = 'Studio distant est indisponible. Les préparations programmées restent actives.'
 const encode = (s: string) => new TextEncoder().encode(s)
 

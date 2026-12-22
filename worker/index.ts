@@ -20,6 +20,7 @@ import {
   UNIVERSE,
   MESH,
   TEMPLATE,
+  MAX_STUDIO_MASKS,
   isId,
   storedTexture,
   type Profile,
@@ -574,7 +575,16 @@ export class Studio extends DurableObject<Env> {
             (b.item === 'template' || fileId.test(b.item)),
           'Confirme le lancement de Studio sur cet appareil.',
         )
-        await this.startDesktop(p, session, b.item)
+        const more: unknown = b.additional === undefined ? [] : b.additional
+        check(
+          Array.isArray(more) &&
+            more.length < MAX_STUDIO_MASKS &&
+            more.every((x) => typeof x === 'string' && fileId.test(x)) &&
+            (!more.length || b.item !== 'template') &&
+            new Set([b.item, ...more]).size === more.length + 1,
+          'Vérifie la sélection de masques. Le modèle d’essai reste séparé des envois.',
+        )
+        await this.startDesktop(p, session, b.item, more)
       }
       return reply(this.desktopStatus(p, session))
     }
@@ -1192,6 +1202,12 @@ export class Studio extends DurableObject<Env> {
         j.next = j.due = due
         j.step = 'scheduled'
       } else if (b.action === 'withdraw') {
+        const studio = this.get<Desk>('desktop')
+        check(
+          !studio || studio.until <= now || !(studio.items || [studio.item]).includes(j.id),
+          'Ce masque est ouvert dans Studio. Termine la session avant de retirer sa copie.',
+          409,
+        )
         check(
           j.step === 'ready' &&
             !j.marketId &&
@@ -1297,6 +1313,7 @@ export class Studio extends DurableObject<Env> {
       phase: !active ? 'off' : owned ? active.phase : 'occupied',
       until: active?.until,
       item: owned ? active.item : undefined,
+      items: owned ? active.items || [active.item] : undefined,
       ticket: owned ? active.id : undefined,
       stage: owned ? active.step : undefined,
       started: owned ? active.started : undefined,
@@ -1361,7 +1378,7 @@ export class Studio extends DurableObject<Env> {
     }
     await this.schedule()
   }
-  async startDesktop(p: Account, session: string, item: string) {
+  async startDesktop(p: Account, session: string, item: string, additional: string[]) {
     const t = Date.now()
     const status = this.desktopStatus(p, session)
     check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
@@ -1371,23 +1388,49 @@ export class Studio extends DurableObject<Env> {
       'Crédit de temps insuffisant pour ouvrir une nouvelle session.',
       429,
     )
-    const job =
-      item === 'template'
-        ? undefined
-        : this.jobs().find(
-            (j) =>
-              j.id === item &&
-              j.profile === p.id &&
-              j.group === p.group &&
-              j.place === p.place &&
-              j.universe === p.universe &&
-              j.step === 'ready' &&
-              j.verifiedVersion &&
-              j.image,
-          )
-    check(item === 'template' || job, 'Ce masque n’est pas en attente de soumission.', 409)
-    const file = this.get<string>('rbxm:' + p.id + ':' + item)
-    check(file, 'Relance le diagnostic de la place pour créer le fichier du modèle.', 409)
+    const jobs = this.jobs()
+    const items = [item, ...additional]
+    const payload = items.map((id) => {
+      const job =
+        id === 'template'
+          ? undefined
+          : jobs.find(
+              (j) =>
+                j.id === id &&
+                j.profile === p.id &&
+                j.group === p.group &&
+                j.place === p.place &&
+                j.universe === p.universe &&
+                j.step === 'ready' &&
+                j.verifiedVersion &&
+                !j.marketId &&
+                j.image,
+            )
+      check(
+        id === 'template' || job,
+        'Ce masque n’est plus en attente de soumission. Actualise la file.',
+        409,
+      )
+      const file = this.get<string>('rbxm:' + p.id + ':' + id)
+      check(
+        file,
+        job
+          ? 'La copie de ce masque n’a pas été vérifiée.'
+          : 'Relance le diagnostic de la place pour créer le fichier du modèle.',
+        409,
+      )
+      return {
+        file,
+        mesh: job?.mesh || MESH,
+        image: job?.image || TEMPLATE,
+        name: job?.name || 'template',
+        description: job?.description || '',
+      }
+    })
+    check(
+      new Set(payload.map((row) => row.mesh + ':' + row.image)).size === items.length,
+      'Deux masques ont le même maillage et la même texture. N’en ouvre qu’un des deux.',
+    )
     check(
       this.sql
         .exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, t + duration + 210000)
@@ -1400,6 +1443,7 @@ export class Studio extends DurableObject<Env> {
       profile: p.id,
       session,
       item,
+      items,
       started: t,
       phase: 'preparing',
       until: t + 210000,
@@ -1414,11 +1458,9 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     try {
       const link = await control(this.env.STUDIO_REMOTE, row.id, {
-        file,
-        mesh: job?.mesh || MESH,
-        image: job?.image || TEMPLATE,
-        name: job?.name || 'template',
-        description: job?.description || '',
+        ...payload[0],
+        prepared: item !== 'template' ? true : undefined,
+        additional: additional.length ? payload.slice(1) : undefined,
       })
       await this.receiveDesktop(row, link)
     } catch (e) {

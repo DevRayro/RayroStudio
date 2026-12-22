@@ -282,6 +282,17 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   await json('verify', { inspect: true })
   await json('verify')
   expect(await json('desktop')).toMatchObject({ phase: 'off', template: true, supported: true })
+  expect((await send('desktop', { ...start, additional: [randomUUID()] })).status).toBe(400)
+  expect((await send('desktop', { ...start, item: randomUUID(), additional: [{}] })).status).toBe(400)
+  expect(
+    (
+      await send('desktop', {
+        ...start,
+        item: randomUUID(),
+        additional: Array.from({ length: 6 }, () => randomUUID()),
+      })
+    ).status,
+  ).toBe(400)
   const second = readCookie(await send('login', { code: owner }))
   const both = await Promise.all([
     send('desktop', { ...start, file: 'replaced', mesh: '7', script: 'ignored' }),
@@ -334,6 +345,7 @@ test('profile secrets, scoping and dry inspection', async () => {
   const out = await json('profile', profile)
   expect(out.group).toBe(JAPAN)
   expect(out.place).toBe('32')
+  expect((await json('desktop')).supported).toBe(false)
   expect(out.keys).toMatchObject({ place: true, market: true, assets: true, sales: false })
   for (const secret of [assets, market, place])
     expect(JSON.stringify(await json('session'))).not.toContain(secret)
@@ -596,7 +608,9 @@ const until = async (id, step) => {
   await expect.poll(async () => (await lookup(id)).step, { timeout: 48000, interval: 600 }).toBe(step)
   return lookup(id)
 }
+const ugcProfile = { ...profile, universe: UNIVERSE, place: PLACE }
 test('real Durable Object alarms serialize preparation, only archive after confirmation, stop if the template is absent', async () => {
+  await json('profile', ugcProfile)
   const id = randomUUID()
   await json('file/' + id, tiny)
   const job = { ...newJob(), texture: id, image: undefined, due: Date.now() + 1500 }
@@ -631,6 +645,29 @@ test('real Durable Object alarms serialize preparation, only archive after confi
     ['GET', 'apis.roblox.com', '/assets/v1/operations/image1'],
   ])
   await until(job2.id, 'ready')
+  const load = { action: 'start', item: job.id, additional: [job2.id], confirm: true }
+  const before = remoteCalls.length
+  expect((await send('desktop', { ...load, additional: [job.id] })).status).toBe(400)
+  expect((await send('desktop', { ...load, additional: [randomUUID()] })).status).toBe(409)
+  expect(remoteCalls.length).toBe(before)
+  const desk = await json('desktop', { ...load, file: 'client-file', description: 'client text' })
+  expect(desk.items).toEqual([job.id, job2.id])
+  expect(desk.phase).toBe('preparing')
+  expect(remoteCalls.at(-1)).toMatchObject({
+    action: 'start',
+    prepared: true,
+    description: 'Go',
+    image: '981',
+    file: simulatedFile.toString('base64'),
+    additional: [{ file: simulatedFile.toString('base64'), mesh: MESH, image: '12', description: 'Go' }],
+  })
+  const otherDesk = readCookie(await send('login', { code: owner }))
+  expect((await json('desktop', undefined, {}, otherDesk)).items).toBeUndefined()
+  await json('logout', {}, {}, otherDesk)
+  expect((await send('jobs', { action: 'withdraw', confirm: true, id: job2.id, version: '16' })).status).toBe(
+    409,
+  )
+  await json('desktop', { action: 'stop', ticket: desk.ticket })
   expect(
     requests.filter((r) => r.config && [job.id, job2.id].includes(r.config.id)).map((r) => r.config.id),
   ).toEqual([job.id, job.id, job.id, job2.id, job2.id, job2.id])
@@ -644,6 +681,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect((await send('jobs', { action: 'archive', id: job.id, marketId: '111' })).status).toBe(400)
   await json('jobs', { action: 'archive', id: job.id, marketId: '111', confirm: true })
   expect((await until(job.id, 'archived')).archiveZ).toBe(11)
+  expect((await send('desktop', { ...load, item: job2.id, additional: [job.id] })).status).toBe(409)
   const copy = { ...newJob(), image: ready.image, draft: true }
   expect((await send('jobs', { ...copy, texture: id })).status).toBe(400)
   expect(await json('jobs', copy)).toMatchObject({ step: 'draft', image: '981', texture: id })
@@ -699,10 +737,10 @@ test('new geometry requires its own access before sending a texture, existing ma
   expect((await json('jobs', { ...j, draft: true })).step).toBe('draft')
   expect((await send('jobs', { id: j.id, action: 'launch' })).status).toBe(400)
   expect(requests.length).toBe(current)
-  expect((await send('profile', { ...profile, credentials: { mesh: assets } })).status).toBe(400)
-  const saved = await json('profile', { ...profile, credentials: { mesh: meshKey } })
+  expect((await send('profile', { ...ugcProfile, credentials: { mesh: assets } })).status).toBe(400)
+  const saved = await json('profile', { ...ugcProfile, credentials: { mesh: meshKey } })
   expect(saved.keys).toMatchObject({ mesh: true, place: true, assets: true })
-  expect((await send('profile', { ...profile, credentials: { assets: meshKey } })).status).toBe(400)
+  expect((await send('profile', { ...ugcProfile, credentials: { assets: meshKey } })).status).toBe(400)
   expect(JSON.stringify(await json('session'))).not.toContain(meshKey)
   await json('jobs', { id: j.id, action: 'launch' })
   expect((await until(j.id, 'ready')).mesh).toBe('987')
@@ -711,7 +749,7 @@ test('new geometry requires its own access before sending a texture, existing ma
   expect(stages[1].script).toContain('Enum.AssetType.Mesh')
   expect(stages[1].script).not.toContain('SavePlaceAsync')
   expect(requests.slice(current).some((r) => r.key === assets)).toBe(false)
-  expect((await json('profile', { ...profile, credentials: { mesh: null } })).keys.mesh).toBe(false)
+  expect((await json('profile', { ...ugcProfile, credentials: { mesh: null } })).keys.mesh).toBe(false)
 }, 70000)
 test('paid publishing accepts only a matching, fresh, owner-confirmed quote once', async () => {
   const listing = await json('listings')

@@ -1,0 +1,74 @@
+"""Offline Windows package tests. No account, payment or Roblox connection."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "remote"))
+from guest import files, MAX_MASKS
+
+LUAU = os.environ.get("LUAU_BIN") or shutil.which("luau")
+
+
+def row(number):
+    # A placeholder with the binary header, not a valid or distributable model.
+    data = b"<roblox!\x89\xff\r\n\x1a\n" + bytes([number]) * 42
+    return dict(name=f'Nom "été" {number}', description="Aucun code soumis\nà l’éditeur.",
+                mesh="12345", image=str(300 + number), file=base64.b64encode(data).decode())
+
+
+def start(count, prepared=True):
+    return dict(**row(1), prepared=prepared, session="0" * 32,
+                additional=[row(n) for n in range(2, count + 1)])
+
+
+class PackageTest(unittest.TestCase):
+    def test_isolation_and_filenames(self):
+        data = start(MAX_MASKS)
+        packet = files(data)
+        settings = json.loads(packet["session.json"])
+        self.assertEqual(len(settings["names"]), MAX_MASKS)
+        for i in range(1, MAX_MASKS + 1):
+            filename = "Masque.rbxm" if i == 1 else f"Masque-{i:02d}.rbxm"
+            self.assertEqual(packet[filename], base64.b64decode(row(i)["file"]))
+            self.assertEqual(settings["names"][i - 1], row(i)["name"])
+            self.assertEqual(settings["descriptions"][i - 1], row(i)["description"])
+        for name in ["select.luau", "Rayro.lua", "StudioView.cs"]:
+            self.assertNotIn(b"%%", packet[name])
+            self.assertNotIn("été".encode(), packet[name])
+            self.assertNotIn(b"Aucun code", packet[name])
+        self.assertIn(b"if false then", files(start(1, False))["Rayro.lua"])
+
+    def test_reject_invalid_or_duplicate_files(self):
+        for inval in [
+            start(MAX_MASKS + 1), start(2, False), dict(start(2), additional=[row(1)]),
+            dict(start(1), session="x"), dict(start(1), file="a" * 100),
+            dict(start(1), additional=[dict(row(3), mesh="bad")]),
+            dict(start(1), additional=[dict(row(3), image="12\n")]),
+            dict(start(1), additional=[dict(row(3), description="bad\0")]),
+            dict(start(1), additional=[False]), dict(start(1), additional={}),
+        ]:
+            with self.assertRaises((ValueError, KeyError)):
+                files(inval)
+
+    @unittest.skipUnless(LUAU, "Set LUAU_BIN to run the toolbar checks with Luau")
+    def test_generated_luau(self):
+        wrapper = (ROOT / "tests" / "plugin-mock.luau").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "check.luau"
+            for n, prepared in [(1, False), (1, True), (6, True)]:
+                package = files(start(n, prepared))
+                text = wrapper.replace("%%COUNT%%", str(n)).replace("%%SEND%%", str(prepared).lower())
+                text = text.replace("%%CLI%%", package["select.luau"].decode())
+                path.write_text(text.replace("%%TOOLBAR%%", package["Rayro.lua"].decode()))
+                subprocess.run([LUAU, path], check=True, stdout=subprocess.DEVNULL, timeout=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

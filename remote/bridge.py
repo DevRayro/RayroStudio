@@ -174,7 +174,9 @@ async def http(scope, receive, send):
         if event["type"] != "http.request":
             return
         body.extend(event.get("body", b""))
-        if len(body) > 150000:
+        # Six engine-verified files (each at most 128 KiB after base64)
+        # plus bounded Unicode metadata.
+        if len(body) > 880000:
             return await reply(413, {})
         if not event.get("more_body"):
             break

@@ -3,6 +3,7 @@ export const PLACE = '78403332501124'
 export const UNIVERSE = '9824053529'
 export const MESH = '140564478967458'
 export const TEMPLATE = '129775168860736'
+export const MAX_STUDIO_MASKS = 6
 export const isId = (v: unknown): v is string & { readonly __id: unique symbol } =>
   typeof v === 'string' && /^[1-9]\d{0,15}$/.test(v) && Number.isSafeInteger(+v)
 export function robloxId(

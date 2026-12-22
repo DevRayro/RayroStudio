@@ -1,30 +1,54 @@
--- Executed only by the disposable Studio instance in a new, unsaved baseplate.
--- The three substitutions are server-issued base64 and numeric IDs only.
+-- Used only in the isolated, unsaved Windows workspace. Dynamic values are
+-- bounded base64 and numeric IDs from a verified Roblox engine read-back.
 assert(game.PlaceId == 0, "Rayro needs an empty baseplate")
-local raw = game:GetService("EncodingService"):Base64Decode(buffer.fromstring("%%RBXM%%"))
-local list = game:GetService("SerializationService"):DeserializeInstancesAsync(raw)
-local mask = list[1]
-assert(#list == 1 and mask:IsA("Accessory") and mask.AccessoryType == Enum.AccessoryType.Face, "Face")
-for _, item in mask:GetDescendants() do
-    assert(not item:IsA("LuaSourceContainer"), "Script")
-end
-local part = mask.Handle
-local mesh = part.Mesh
-assert(part:IsA("BasePart") and mesh:IsA("SpecialMesh"), "Handle")
-assert(part.FaceCenterAttachment:IsA("Attachment"), "Attachment")
-assert(mesh.MeshId:match("%d+") == "%%MESH%%" and mesh.TextureId:match("%d+") == "%%IMAGE%%", "IDs")
-local view = mask.ThumbnailConfiguration
-assert(view.ThumbnailCameraTarget.Value == part and view.ThumbnailCameraValue:IsA("CFrameValue"), "Thumbnail")
-mask.Parent = workspace
+local rows = {
+%%MODELS%%
+}
+local selected = game:GetService("Selection")
 
--- Keep the accessory, all its stored offsets and thumbnail settings intact.
-local camera = workspace.CurrentCamera
-if camera then
-    local center = part.Position + part.CFrame:VectorToWorldSpace(mesh.Offset)
-    camera.CFrame = CFrame.lookAt(center + part.CFrame.LookVector * 4.5, center)
-    camera.Focus = CFrame.new(center)
+local function valid(item, row)
+    if not item or not item:IsA("Accessory") or item.AccessoryType ~= Enum.AccessoryType.Face then return false end
+    for _, child in item:GetDescendants() do
+        if child:IsA("LuaSourceContainer") then return false end
+    end
+    local part = item:FindFirstChild("Handle")
+    local mesh = part and part:FindFirstChild("Mesh")
+    local anchor = part and part:FindFirstChild("FaceCenterAttachment")
+    local view = item:FindFirstChild("ThumbnailConfiguration")
+    local target = view and view:FindFirstChild("ThumbnailCameraTarget")
+    local camera = view and view:FindFirstChild("ThumbnailCameraValue")
+    return part and part:IsA("BasePart") and mesh and mesh:IsA("SpecialMesh")
+        and anchor and anchor:IsA("Attachment")
+        and mesh.MeshId:match("%d+") == row.mesh and mesh.TextureId:match("%d+") == row.image
+        and target and target:IsA("ObjectValue") and target.Value == part and camera and camera:IsA("CFrameValue")
 end
-local select = game:GetService("Selection")
-select:Set({mask})
-assert(select:Get()[1] == mask, "Selection")
-print("RAYRO_FACE_SELECTED")
+
+local function resolve(row)
+    for _, item in workspace:GetChildren() do
+        if valid(item, row) then return item end
+    end
+    local raw = game:GetService("EncodingService"):Base64Decode(buffer.fromstring(row.file))
+    local list = game:GetService("SerializationService"):DeserializeInstancesAsync(raw)
+    assert(#list == 1 and valid(list[1],row), "Invalid Face Accessory")
+    return list[1]
+end
+
+local function focus(mask)
+    local part = mask.Handle
+    local camera = workspace.CurrentCamera
+    if camera then
+        local center = part.Position + part.CFrame:VectorToWorldSpace(part.Mesh.Offset)
+        camera.CFrame = CFrame.lookAt(center + part.CFrame.LookVector * 4.5, center)
+        camera.Focus = CFrame.new(center)
+    end
+    selected:Set({mask})
+    assert(selected:Get()[1] == mask, "Selection")
+end
+
+local function openMasks()
+    local items = {}
+    for _, row in rows do table.insert(items, resolve(row)) end
+    for _, mask in items do mask.Parent = workspace end
+    focus(items[1])
+    print("RAYRO_FACE_SELECTED")
+end

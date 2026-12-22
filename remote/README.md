@@ -6,11 +6,15 @@ Dans **Atelier UGC → File d’envoi**, choisir un accessoire dont la préparat
 
 Une machine Windows neuve télécharge Roblox Studio et vérifie la signature de Roblox. L’installation prend en général moins d’une minute sur les machines testées. La durée maximale de 12 minutes comprend l’installation. Si le réseau se coupe, revenir sur le même navigateur et ouvrir Studio distant. Toute session active est attachée à l’appareil qui l’a lancée.
 
+On peut réunir jusqu’à six masques prêts dans la même session en cochant **Autres masques à ouvrir** avant le démarrage. Deux copies avec le même maillage et la même texture ne peuvent pas figurer dans cette sélection. L’essai du modèle de référence reste isolé et son plugin ne propose pas de bouton d’envoi.
+
 1. Essayer la [connexion rapide Roblox](https://en.help.roblox.com/hc/en-us/articles/360056582012-Quick-Login) en utilisant le code dans l’application Roblox déjà connectée. Ne jamais communiquer le code à un tiers. Roblox demande que les deux appareils soient proches.
 2. En voyage, si cette méthode échoue, toucher **Sign in** dans Studio puis **Afficher Edge**. Vérifier le domaine Roblox dans la barre d’adresse. Utiliser **Email Me a One-Time Code** si le compte y est éligible. Le bouton **Clavier Windows** ouvre le clavier visuel de Microsoft. Entrer le code directement dans la fenêtre officielle. Ne pas l’envoyer dans le chat. La vue Edge se referme au bout de quatre minutes et peut être réactivée.
 3. Revenir à Studio. Si nécessaire, toucher **Rouvrir le masque**. Studio charge une copie locale du fichier Roblox vérifié dans un espace de travail vide. Le modèle garde le nom, l’attache du visage et les propriétés de miniature. Les copies sauvegardées dans la place d’origine restent dans Roblox. En secours, **Insert from File** dans Workspace permet de sélectionner **Documents → Masque.rbxm**.
 4. Le bouton **Rayro** de l’onglet Plugins permet de refaire la sélection. **Envoi** ouvre la fenêtre Roblox. L’autre chemin est un clic droit sur l’accessoire dans Explorer puis **Save to Roblox**. Sur un écran tactile, sélectionner Clic droit puis toucher l’accessoire. Utiliser **Avatar Asset → Face Accessory**. Vérifier le groupe, la miniature, les éventuels frais et le contenu avant de confirmer l’[envoi officiel](https://create.roblox.com/docs/marketplace/publish-to-marketplace).
 5. Relever l’ID si disponible. **Terminer** détruit la machine. La croix réduit la vue sans arrêter le décompte. L’identification automatique dans la file est indépendante de Windows. Si elle ne trouve pas la fiche, l’association manuelle reste disponible.
+
+Pour une série, choisir **Plugins → Masque 1 → Envoi** puis répéter avec les numéros suivants. Dans Rayro, **Texte à coller** indique uniquement le numéro dont il faut recopier les informations. Sélectionner le même numéro que dans Studio, toucher le champ de destination dans la fenêtre Roblox puis le bouton Nom ou Description. Vérifier la concordance avec la vignette et le groupe à chaque envoi. Les fichiers de secours sont `Masque.rbxm`, `Masque-02.rbxm`, etc. La durée de 12 minutes est partagée entre tous les masques de la session.
 
 ## Confidentialité et durée
 
@@ -37,3 +41,5 @@ Le script configure uniquement le secret Modal `rayro-studio-access` et le secre
 Pour arrêter la fonctionnalité, terminer d’abord toute session dans l’atelier, retirer le secret Worker `STUDIO_REMOTE`, puis arrêter l’application Modal. Les préparations dans la place, les ventes et les montages fonctionnent indépendamment de ce service.
 
 La procédure de contrôle vérifie les signatures des requêtes, l’unicité des démarrages, la révocation des appareils et l’absence de clés côté client. Les tests de la file sont simulés avec Miniflare. L’essai réel du modèle vérifie l’installation de Studio sans envoyer l’accessoire au Marketplace.
+
+Pour contrôler les fichiers générés hors connexion, lancer `python3 tests/guest_test.py` depuis la racine du dépôt. Si l’interpréteur Luau est présent dans le PATH ou fourni dans `LUAU_BIN`, ce test vérifie aussi la sélection et la barre d’outils sur une simulation du moteur.

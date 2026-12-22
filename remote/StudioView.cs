@@ -24,8 +24,8 @@ public sealed class StudioView {
     readonly string keyboard;
     DateTime browserUntil = DateTime.MinValue;
     readonly string owner;
-    readonly string title;
-    readonly string description;
+    readonly string[] titles;
+    readonly string[] descriptions;
     readonly DateTime ends;
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 4096, RecursionLimit = 3 };
     readonly ImageCodecInfo jpeg = ImageCodecInfo.GetImageEncoders().First(x => x.MimeType == "image/jpeg");
@@ -51,13 +51,15 @@ public sealed class StudioView {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, int data, UIntPtr extra);
 
-    public StudioView(string studio, string edge, string osk, string session, string name, string desc, int seconds) {
+    public StudioView(string studio, string edge, string osk, string session, string[] names, string[] desc, int seconds) {
         executable = studio;
         browser = edge;
         keyboard = osk;
         owner = session;
-        title = name;
-        description = desc;
+        if (names == null || desc == null || names.Length == 0 || names.Length > 6 || names.Length != desc.Length)
+            throw new ArgumentException("selection");
+        titles = names;
+        descriptions = desc;
         ends = DateTime.UtcNow.AddSeconds(Math.Min(seconds, 900));
     }
     HashSet<int> Processes(string path) {
@@ -183,6 +185,16 @@ public sealed class StudioView {
             return;
         }
         if (last.IsEmpty || !Belongs(GetForegroundWindow(), ids)) return;
+        // A button can paste one of the prepared values. Only accept an
+        // explicit number for a multi-mask workspace. Never accept text.
+        int index = 0;
+        if (msg.StartsWith("name ") || msg.StartsWith("description ")) {
+            string[] parts = msg.Split(' ');
+            if (parts.Length != 2 || parts[1].Length != 1 || parts[1][0] < '1' || parts[1][0] > '6') return;
+            index = parts[1][0] - '1';
+            if (index >= titles.Length) return;
+            msg = parts[0];
+        } else if (titles.Length > 1 && (msg == "name" || msg == "description")) return;
         // Never accept arbitrary text or system shortcuts over the socket.
         switch(msg) {
             case "next": SendKeys.SendWait("{TAB}"); return;
@@ -197,7 +209,7 @@ public sealed class StudioView {
                 if (!IsSelected() || !Belongs(GetForegroundWindow(), Processes(executable)) ||
                     (DateTime.UtcNow - lastText).TotalMilliseconds < 450) return;
                 lastText = DateTime.UtcNow;
-                var text = msg == "name" ? title : description;
+                var text = msg == "name" ? titles[index] : descriptions[index];
                 if (String.IsNullOrEmpty(text)) return;
                 Clipboard.SetText(text);
                 try {

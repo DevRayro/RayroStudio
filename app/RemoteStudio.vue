@@ -27,7 +27,7 @@ import {
   Play,
 } from '@lucide/vue'
 import { api, fileUrl, stamp, template, textureUrl } from './state'
-import type { Job, Profile } from '../shared/model'
+import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 type Status = {
   supported: boolean
@@ -36,6 +36,7 @@ type Status = {
   until?: number
   ticket?: string
   item?: string
+  items?: string[]
   remaining: number
   limit: number
   minutes: number
@@ -71,6 +72,45 @@ const zoom = ref(1),
   expanded = ref(false)
 const item = computed(() => info.value?.item || props.item)
 const job = computed(() => props.jobs.find((j) => j.id === item.value))
+const additional = ref<string[]>([])
+const number = ref(0)
+const batch = computed(() => info.value?.items || [item.value, ...additional.value])
+const isSeries = computed(() => batch.value.length > 1)
+const selectedJob = computed(() =>
+  props.jobs.find((j) => j.id === batch.value[isSeries.value ? number.value - 1 : 0]),
+)
+const otherMasks = computed(() =>
+  props.jobs.filter(
+    (j) =>
+      j.id !== item.value &&
+      j.profile === props.profile.id &&
+      j.group === props.profile.group &&
+      j.place === props.profile.place &&
+      j.universe === props.profile.universe &&
+      j.step === 'ready' &&
+      !j.marketId &&
+      j.verifiedVersion &&
+      j.inspection?.bytes &&
+      j.image,
+  ),
+)
+function duplicate(j: Job) {
+  return props.jobs.some(
+    (x) =>
+      x.id !== j.id &&
+      batch.value.includes(x.id) &&
+      (x.mesh || MESH) === (j.mesh || MESH) &&
+      x.image === j.image,
+  )
+}
+watch(otherMasks, (eligible) => {
+  if (info.value?.phase === 'off')
+    additional.value = additional.value.filter((id) => eligible.some((j) => j.id === id))
+})
+function paste(field: 'name' | 'description') {
+  if (!connected.value || state.value !== 'ready' || !selectedJob.value) return
+  send(field + (isSeries.value ? ' ' + number.value : ''))
+}
 const label = computed(() =>
   item.value === 'template' ? 'Modèle de la place UGC' : job.value?.name || 'Masque prêt',
 )
@@ -120,6 +160,9 @@ function disconnect() {
   clearTimeout(timeout)
   clearTimeout(heartbeat)
   clearFrame()
+  number.value = 0
+  down = undefined
+  menu.value = false
   busy = false
   awaiting = ''
 }
@@ -284,7 +327,7 @@ async function start() {
   try {
     const status = await api<Status>(
       'desktop',
-      { action: 'start', item: item.value, confirm: true },
+      { action: 'start', item: item.value, additional: additional.value, confirm: true },
       props.profile.id,
     )
     launching.value = false
@@ -415,6 +458,38 @@ onBeforeUnmount(() => {
             la file.
             <button class="plain" @click="emit('jobs')">Voir les préparations <ArrowRight /></button>
           </div>
+          <div class="more" v-else-if="otherMasks.length">
+            <div class="row between">
+              <b>Autres masques à ouvrir</b>
+              <span class="tag">{{ batch.length }} / {{ MAX_STUDIO_MASKS }}</span>
+            </div>
+            <small
+              >Une seule connexion. Le premier masque est « {{ label }} ». Chaque envoi se confirme séparément
+              dans Studio.</small
+            >
+            <div class="choose">
+              <label v-for="other in otherMasks" :key="other.id" class="row">
+                <input
+                  type="checkbox"
+                  v-model="additional"
+                  :value="other.id"
+                  :disabled="
+                    duplicate(other) || (!additional.includes(other.id) && batch.length >= MAX_STUDIO_MASKS)
+                  "
+                />
+                <img v-if="other.texture" :src="fileUrl(other.texture)" class="thumb" alt="" loading="lazy" />
+                <span class="grow truncate"
+                  >{{ other.name
+                  }}<small>{{
+                    duplicate(other) ? 'Même modèle et même texture' : 'Image ' + other.image
+                  }}</small></span
+                >
+                <span v-if="additional.includes(other.id)" class="tag">{{
+                  additional.indexOf(other.id) + 2
+                }}</span>
+              </label>
+            </div>
+          </div>
           <div class="features">
             <Monitor />
             <div>
@@ -441,7 +516,9 @@ onBeforeUnmount(() => {
               </p>
             </div>
           </div>
-          <button class="primary launch" @click="start"><Play /> Démarrer Studio</button>
+          <button class="primary launch" @click="start">
+            <Play /> Démarrer Studio{{ isSeries ? ' · ' + batch.length + ' masques' : '' }}
+          </button>
           <small class="muted"
             >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
             du crédit Modal. Termine la session pour récupérer les minutes inutilisées.</small
@@ -453,7 +530,7 @@ onBeforeUnmount(() => {
     <div v-else class="desk">
       <header class="row between">
         <div class="row desk-title">
-          <Monitor /><b>{{ label }}</b>
+          <Monitor /><b>{{ isSeries ? batch.length + ' masques' : label }}</b>
         </div>
         <div class="row">
           <span class="time" :class="{ urgent: left <= 100 }"><Clock />{{ countdown }}</span>
@@ -481,6 +558,12 @@ onBeforeUnmount(() => {
             sélection ne se charge pas, utilise « Insert from File » dans Workspace et choisis
             <b>Documents → Masque.rbxm</b>.
           </li>
+          <li v-if="isSeries">
+            Pour plusieurs masques, choisis <b>Plugins → Masque 1</b>, puis <b>Envoi</b>. Pour coller une
+            description, choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette
+            et le nom avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se
+            nomment Masque-02.rbxm, Masque-03.rbxm, etc.
+          </li>
           <li>
             Choisis <b>Avatar Asset → Face Accessory</b> puis <b>{{ profile.groupName }}</b>. Vérifie le nom,
             la description et les frais affichés avant de confirmer toi-même. Le traitement par Roblox peut
@@ -503,17 +586,31 @@ onBeforeUnmount(() => {
           <span v-else-if="state === 'browser'"
             >Vérifie roblox.com dans la barre d’adresse. Utilise « Email Me a One-Time Code ».</span
           >
-          <span v-else-if="state === 'ready'"
-            >Masque sélectionné · Plugins → Envoi · Avatar Asset → Face Accessory ·
-            {{ profile.groupName }}</span
-          >
           <span v-else-if="item === 'template'"
             >Essai du modèle original · Ne le soumets pas. Connexion rapide depuis l’appli Roblox.</span
+          >
+          <span v-else-if="state === 'ready' && isSeries"
+            >Plugins → Masque 1 à {{ batch.length }} → Envoi · Face Accessory · {{ profile.groupName }}.
+            Vérifie que le numéro et le texte correspondent.</span
+          >
+          <span v-else-if="state === 'ready'"
+            >Masque chargé · Plugins → Envoi · Avatar Asset → Face Accessory · {{ profile.groupName }}</span
           >
           <span v-else
             >Dans l’appli Roblox, ouvre Plus → Connexion rapide. Pour un code par e-mail, touche « Sign in
             ».</span
           >
+        </div>
+        <div v-if="state === 'ready' && isSeries" class="paste row">
+          <label class="grow row"
+            >Texte à coller
+            <select v-model.number="number" class="grow">
+              <option :value="0" disabled>N° du masque dans Studio</option>
+              <option v-for="(id, i) in batch" :key="id" :value="i + 1">
+                {{ i + 1 }} · {{ jobs.find((j) => j.id === id)?.name || 'Masque' }}
+              </option>
+            </select>
+          </label>
         </div>
         <div ref="view" class="screen" @contextmenu.prevent>
           <div v-if="link" class="align">
@@ -568,8 +665,8 @@ onBeforeUnmount(() => {
           <button v-if="!browser" :class="{ armed: menu }" @click="menu = !menu">
             <MousePointerClick />Clic droit
           </button>
-          <button v-if="state === 'ready'" @click="send('name')"><Copy />Nom</button>
-          <button v-if="state === 'ready' && job?.description" @click="send('description')">
+          <button v-if="state === 'ready' && selectedJob" @click="paste('name')"><Copy />Nom</button>
+          <button v-if="state === 'ready' && selectedJob?.description" @click="paste('description')">
             <Copy />Description
           </button>
           <button @click="send('next')">Tab</button><button @click="send('enter')">Entrée</button
@@ -628,6 +725,47 @@ onBeforeUnmount(() => {
 }
 .hero h3 {
   overflow-wrap: anywhere;
+}
+.more small {
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.choose {
+  max-height: 180px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.choose label {
+  padding: 7px 0;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+.choose small {
+  margin: 0;
+}
+.choose label:has(input:checked) {
+  color: var(--purple);
+}
+.choose label:has(input:disabled) {
+  opacity: 0.6;
+}
+.choose img {
+  object-fit: contain;
+}
+.paste {
+  padding: 5px 9px;
+  background: #282938;
+}
+.paste select {
+  background: #363842;
+  border: 1px solid #52546c;
+  color: #fff;
+  min-height: 34px;
+  padding: 5px 9px;
+}
+.paste label {
+  font-size: 12px;
 }
 .hero img,
 .deskbadge {
