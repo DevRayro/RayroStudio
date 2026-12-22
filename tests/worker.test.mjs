@@ -424,6 +424,10 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   expect(status.until - status.serverTime).toBeLessThanOrEqual(720000)
   expect(JSON.stringify(status)).not.toContain(remoteAccess)
   expect(JSON.stringify(status)).not.toContain(remoteSigning)
+  const again = await json('session')
+  expect(again.returnToStudio).toBe(JAPAN)
+  expect(JSON.stringify(again)).not.toContain(status.ticket)
+  expect((await json('session', undefined, {}, second)).returnToStudio).toBeUndefined()
   expect(await json('desktop', undefined, {}, second)).toMatchObject({ phase: 'occupied' })
   expect((await json('desktop', undefined, {}, second)).ticket).toBeUndefined()
   expect((await json('desktop', undefined, {}, second)).allocatedAt).toBeUndefined()
@@ -445,6 +449,7 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   const stop = { action: 'stop', ticket: status.ticket }
   expect((await send('desktop', stop, {}, second)).status).toBe(409)
   expect((await json('desktop', stop)).phase).toBe('off')
+  expect((await json('session')).returnToStudio).toBeUndefined()
   expect(remoteCalls.at(-1)).toEqual({ action: 'stop', session: status.ticket })
   const resumed = await json('desktop', start, {}, second)
   expect(resumed.phase).toBe('preparing')

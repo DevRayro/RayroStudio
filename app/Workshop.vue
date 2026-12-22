@@ -71,6 +71,7 @@ import {
   jobThumbnail as thumb,
   showProfile,
   configureKey,
+  returnToStudio,
   notify,
   stamp,
   catalog,
@@ -447,7 +448,8 @@ function goToAlert() {
     return
   pendingAlert.value = undefined
   if (alert.kind === 'desktop' || alert.kind === 'desktopError') {
-    if (group.id === JAPAN && group.keys.place) desktopItem.value = 'template'
+    if (group.id === JAPAN && (group.keys.place || returnToStudio.value === group.id))
+      desktopItem.value = 'template'
     return
   }
   filters.value = { ...initialQueue(), state: alert.kind, past: alert.kind === 'archived', order: 'recent' }
@@ -1414,7 +1416,7 @@ watch(itemId, () => {
           <div class="grow">
             <small>Groupe Roblox</small><b>{{ group.groupName }}</b>
           </div>
-          <span class="tag gray">FaceAccessory</span><ChevronRight />
+          <span class="tag gray">Face Accessory</span><ChevronRight />
         </button>
         <div class="stack tight">
           <h3>Préparer dans la place</h3>
@@ -1560,7 +1562,7 @@ watch(itemId, () => {
                     ? 'Créé le ' + stamp(j.created)
                     : zoneStamp(j.due, groupZone, j.step === 'scheduled')
                 }}
-                · {{ group.groupName }} · FaceAccessory</small
+                · {{ group.groupName }} · Face Accessory</small
               >
             </div>
           </div>
@@ -1596,7 +1598,16 @@ watch(itemId, () => {
           :report="j.inspection"
         />
         <div v-if="j.step === 'ready'" class="note">
-          <div v-if="j.inspection?.bytes && group.id === JAPAN" class="openStudio">
+          <div v-if="returnToStudio === group.id && group.id === JAPAN" class="openStudio">
+            <button type="button" class="primary" @click="desktopItem = 'template'">
+              <Monitor />Reprendre la session
+            </button>
+            <small
+              >Studio garde les masques déjà ouverts. Termine cette session avant d’en choisir
+              d’autres.</small
+            >
+          </div>
+          <div v-else-if="j.inspection?.bytes && group.id === JAPAN" class="openStudio">
             <div class="row wraprow">
               <button class="primary" @click="startSingle(j.id)"><Play /> Démarrer Studio</button>
               <button @click="desktopItem = j.id"><Monitor /> Options et autres masques</button>
@@ -1607,11 +1618,11 @@ watch(itemId, () => {
             >
           </div>
           <span v-if="j.inspection?.bytes && group.id === JAPAN"
-            >Dans Studio distant, ouvre Plugins → Envoi, puis choisis</span
+            >Dans le panneau Rayro, touche « Ouvrir l’envoi ». Tu peux aussi passer par Plugins → Envoi.</span
           >
-          <span v-else>Dans la place UGC, sélectionne « {{ j.name }} » puis</span>
-          <b>Save to Roblox → Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais
-          et la miniature, <span v-if="!j.nextCheck">puis associe l’ID obtenu pour ranger cette copie.</span
+          <span v-else>Dans la place UGC, sélectionne « {{ j.name }} » et ouvre « Save to Roblox ».</span>
+          Choisis <b>Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais et la
+          miniature, <span v-if="!j.nextCheck">puis associe l’ID obtenu pour ranger cette copie.</span
           ><span v-else>puis laisse la recherche automatique vérifier la fiche.</span>
         </div>
         <p v-if="j.reason && ['error', 'ready'].includes(j.step)" class="warn">{{ j.reason }}</p>

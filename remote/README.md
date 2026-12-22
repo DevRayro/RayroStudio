@@ -12,6 +12,10 @@ Au retour d’une absence, Rayro peut retrouver l’installation vierge même ap
 
 La session dure au maximum 24 minutes, dans la limite du solde disponible. En cas de coupure, revenir sur le même navigateur et rouvrir **Studio distant**. Après trois minutes sans connexion à la vue, le service ferme Studio. **Terminer** permet de libérer la session immédiatement.
 
+Après une réduction ou un rechargement, **Reprendre Studio** apparaît dans le navigateur qui a ouvert la session, y compris dans Analytics et Montage. Le compteur indique la durée maximale restante. Le bandeau ne maintient aucune connexion à l’écran et ne prolonge donc pas le délai de trois minutes. Son bouton d’arrêt demande confirmation. Au retour, le navigateur ne récupère que la session déjà ouverte. Un autre navigateur ou un nouvel appareil ne peut pas la prendre.
+
+Si la réponse de démarrage ou d’arrêt se perd, Rayro vérifie d’abord l’état sur le serveur. Il ne rejoue ni la demande, ni les clics, ni les touches après une coupure. Après une déconnexion, vérifier le contenu des champs dans Studio avant de poursuivre.
+
 On peut réunir jusqu’à six masques prêts dans la même session en cochant **Autres masques à ouvrir** avant le démarrage. Deux copies avec le même maillage et la même texture ne peuvent pas figurer dans cette sélection. L’essai du modèle de référence reste isolé et son plugin ne propose pas de bouton d’envoi.
 
 Écarter deux doigts sur la fenêtre pour l’agrandir jusqu’à cinq fois. Glisser pour déplacer la vue et toucher le pourcentage pour revenir à la vue complète. Ces gestes restent sur le téléphone. Un appui bref transmet un clic, un appui long affiche le menu contextuel. Les flèches de la barre d’outils font défiler la zone de Studio située au centre de la vue. La barre d’outils défile horizontalement sur les petits écrans.

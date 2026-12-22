@@ -163,6 +163,7 @@ Le serveur local répond sur `http://127.0.0.1:8787`. Le code est dans `../rayro
 
 - `npm run check` lance TypeScript, les tests unitaires et d’intégration, la compilation et une simulation Wrangler. Les requêtes Roblox des tests de file et de paiement sont simulées dans Miniflare.
 - `npm run format` formate le code TypeScript, Vue et JavaScript.
+- Après `npm run build` et l’installation de Chromium et WebKit avec Playwright, `node scripts/studio-resume.mjs` simule une coupure réseau, une fermeture sans réponse, une réduction pendant le lancement et une reprise après rechargement. Ce test local intercepte toutes les requêtes. Il fonctionne sans identifiant et sans service distant.
 - Pour tester les trois R6 avec la bibliothèque installée, lancer `npx playwright install chromium webkit` puis `npm run smoke -- http://127.0.0.1:8787 < ../rayro-local/owner.code`. Ce test utilise une session temporaire et intercepte les écritures de projets. Il vérifie aussi la lecture sur une connexion ralentie.
 
 ### Bibliothèque privée

@@ -397,7 +397,14 @@ export class Studio extends DurableObject<Env> {
       'Connexion requise.',
       401,
     )
-    if (path === 'session' && !post) return reply(state())
+    if (path === 'session' && !post) {
+      const desk = this.get<Desk>('desktop')
+      return reply({
+        ...state(),
+        // A hint after a reload, never a ticket or a second device's session.
+        returnToStudio: desk && desk.session === session && desk.until > now ? desk.profile : undefined,
+      })
+    }
     if (path === 'devices') {
       if (post) {
         const body = await jsonBody(req, 500)

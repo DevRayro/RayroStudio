@@ -30,7 +30,7 @@ import {
   RefreshCw,
   Play,
 } from '@lucide/vue'
-import { api, jobThumbnail, stamp, template, textureUrl } from './state'
+import { api, auth, jobThumbnail, stamp, template, textureUrl, returnToStudio, studioVisible } from './state'
 import {
   Gesture,
   limitZoom,
@@ -47,25 +47,7 @@ import {
 import StudioAim from './StudioAim.vue'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
-type Status = {
-  supported: boolean
-  template: boolean
-  phase: 'off' | 'open' | 'occupied' | 'closing' | 'preparing'
-  until?: number
-  ticket?: string
-  item?: string
-  items?: string[]
-  remaining: number
-  limit: number
-  minutes: number
-  next?: number
-  started?: number
-  serverTime?: number
-  allocatedAt?: number
-  updating?: boolean
-  failed?: boolean
-  stage?: 'waiting' | 'launch'
-}
+import { desktop, type Status } from './studioStatus'
 const props = defineProps<{ profile: Profile; item: string; jobs: Job[]; direct?: boolean }>()
 const stages = {
   files: 'Transfert sécurisé du masque',
@@ -82,6 +64,10 @@ const info = ref<Status>(),
   launching = ref(false),
   closing = ref(false),
   trouble = ref('')
+const resolving = ref<'' | 'start' | 'stop'>('')
+let fallback = '',
+  stopTicket = '',
+  revision = 0
 let clockDelta = 0
 const now = ref(Date.now()),
   help = ref(false),
@@ -158,6 +144,8 @@ const thumb = computed(
 const active = computed(() => info.value?.phase === 'open' && !!info.value.ticket)
 const canStart = computed(
   () =>
+    !resolving.value &&
+    !closing.value &&
     info.value?.phase === 'off' &&
     info.value.supported &&
     info.value.remaining > 0 &&
@@ -236,6 +224,7 @@ function disconnect() {
   pending.clear()
 }
 function close() {
+  ++revision
   disconnect()
   emit('close')
 }
@@ -326,8 +315,17 @@ function send(cmd = 'view') {
   }
   clearTimeout(heartbeat)
   busy = true
-  socket.send(wire)
-  timeout = window.setTimeout(() => socket?.close(), 11000)
+  const ws = socket
+  ws.send(wire)
+  timeout = window.setTimeout(() => lost(ws), 11000)
+}
+function lost(ws: WebSocket) {
+  if (socket !== ws) return
+  disconnect()
+  if (!alive || document.hidden || closing.value || !active.value) return
+  failures++
+  connection.value = 'Reconnexion à Studio…'
+  later = window.setTimeout(() => refresh(), Math.min(6000, 1000 * failures))
 }
 function next(changed = false) {
   clearTimeout(timeout)
@@ -346,8 +344,11 @@ function connect() {
   url.searchParams.set('p', props.profile.id)
   const ws = (socket = new WebSocket(url))
   ws.binaryType = 'blob'
+  timeout = window.setTimeout(() => lost(ws), 12000)
   ws.onopen = () => {
-    if (ws === socket) send()
+    if (ws !== socket) return
+    clearTimeout(timeout)
+    send()
   }
   ws.onmessage = (e) => {
     if (ws !== socket) return
@@ -401,20 +402,21 @@ function connect() {
     if (last) URL.revokeObjectURL(last)
     next(true)
   }
-  ws.onerror = () => ws.close()
-  ws.onclose = () => {
-    if (socket !== ws) return
-    disconnect()
-    clearTimeout(timeout)
-    if (!alive || document.hidden || closing.value || !active.value) return
-    failures++
-    connection.value = 'Reconnexion à Studio…'
-    later = window.setTimeout(() => refresh(), Math.min(6000, 1000 * failures))
-  }
+  ws.onerror = () => lost(ws)
+  ws.onclose = () => lost(ws)
 }
 function visibility() {
-  if (document.hidden) disconnect()
-  else if (active.value) void refresh()
+  if (document.hidden || !navigator.onLine) {
+    disconnect()
+    if (active.value) connection.value = 'Réseau interrompu. Reconnexion à Studio…'
+    return
+  }
+  if (
+    !launching.value &&
+    !closing.value &&
+    (active.value || resolving.value || trouble.value || info.value?.phase === 'preparing')
+  )
+    void refresh()
 }
 const coords = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY })
 function switchAim() {
@@ -521,6 +523,9 @@ function accept(status: Status) {
     now.value = status.serverTime
   }
   info.value = status
+  if (status.ticket && status.phase !== 'off' && status.phase !== 'occupied')
+    returnToStudio.value = props.profile.id
+  else if (returnToStudio.value === props.profile.id) returnToStudio.value = ''
   if (status.failed) trouble.value = 'Studio n’a pas pu s’ouvrir. Le masque reste disponible dans la file.'
   clearTimeout(progressTimer)
   if (status.phase === 'open') {
@@ -542,16 +547,32 @@ async function checkStudio() {
   if (alive && info.value?.phase === 'off') await refresh()
 }
 async function refresh() {
+  if (!alive || launching.value || closing.value) return
+  const seq = ++revision
+  clearTimeout(progressTimer)
   try {
-    const status = await api<Status>('desktop', undefined, props.profile.id)
-    if (launching.value || closing.value) return
+    const status = await desktop(props.profile.id)
+    if (seq !== revision || !alive || launching.value || closing.value) return
     const expired = active.value && status.phase === 'off'
+    const ended = resolving.value === 'stop' && status.phase === 'off'
     trouble.value = expired ? 'La session privée est fermée. Ton masque reste disponible dans la file.' : ''
+    if (resolving.value === 'start' && status.phase === 'off' && !status.updating) trouble.value = fallback
+    if (
+      resolving.value === 'stop' &&
+      status.ticket === stopTicket &&
+      (status.phase === 'open' || status.phase === 'preparing')
+    )
+      trouble.value = 'La session est encore ouverte. Réessaie de la terminer.'
+    resolving.value = ''
     accept(status)
+    if (ended) close()
   } catch (e) {
-    trouble.value = (e as Error).message
+    if (seq !== revision || !alive) return
+    trouble.value = resolving.value
+      ? 'Connexion interrompue. Vérification de la session sur le serveur…'
+      : (e as Error).message
     clearTimeout(progressTimer)
-    if (alive && info.value && info.value.phase !== 'off')
+    if (resolving.value || (info.value && info.value.phase !== 'off'))
       progressTimer = window.setTimeout(() => refresh(), 5500)
   } finally {
     loading.value = false
@@ -559,44 +580,66 @@ async function refresh() {
 }
 async function start() {
   if (launching.value || !canStart.value) return
+  ++revision
+  clearTimeout(progressTimer)
   trouble.value = ''
   launching.value = true
   try {
-    const status = await api<Status>(
-      'desktop',
-      { action: 'start', item: item.value, additional: additional.value, confirm: true },
-      props.profile.id,
-    )
+    const status = await desktop(props.profile.id, {
+      action: 'start',
+      item: item.value,
+      additional: additional.value,
+      confirm: true,
+    })
     launching.value = false
+    if (!alive) {
+      if (auth.value && status.ticket) returnToStudio.value = props.profile.id
+      return
+    }
     accept(status)
   } catch (e) {
     launching.value = false
+    if (!alive) {
+      if (auth.value) returnToStudio.value = props.profile.id
+      return
+    }
+    resolving.value = 'start'
+    fallback = (e as { status?: number }).status
+      ? (e as Error).message
+      : 'Aucun démarrage confirmé sur le serveur. Le masque reste disponible.'
     await refresh()
-    trouble.value = (e as Error).message
   }
 }
 async function stop() {
-  if (!info.value?.ticket || closing.value) return
+  if (!info.value?.ticket || closing.value || resolving.value) return
+  ++revision
+  clearTimeout(progressTimer)
   closing.value = true
+  stopTicket = info.value.ticket
   disconnect()
+  connection.value = 'Fermeture de Studio…'
   try {
-    const status = await api<Status>(
-      'desktop',
-      { action: 'stop', ticket: info.value.ticket },
-      props.profile.id,
-    )
+    const status = await desktop(props.profile.id, { action: 'stop', ticket: stopTicket })
+    if (!alive) return
     accept(status)
     if (status.phase === 'off') close()
   } catch (e) {
-    trouble.value = (e as Error).message
+    if (!alive) return
+    closing.value = false
+    resolving.value = 'stop'
+    connection.value = 'Vérification de la fermeture…'
+    await refresh()
   } finally {
     closing.value = false
   }
 }
 onMounted(() => {
+  studioVisible.value = true
   dlg.value?.showModal()
   observer = new ResizeObserver(measure)
   document.addEventListener('visibilitychange', visibility)
+  window.addEventListener('online', visibility)
+  window.addEventListener('offline', visibility)
   // Only an explicit tap on a prepared mask's own launch button starts it.
   // A notification, refresh, re-entry or opening the options never does.
   const requested = props.direct && props.item !== 'template' ? props.item : ''
@@ -614,11 +657,12 @@ onMounted(() => {
   })
   timer = window.setInterval(() => {
     now.value = Date.now() + clockDelta
-    if (active.value && !left.value) {
+    if (active.value && !left.value && !closing.value && !resolving.value) {
       disconnect()
       info.value = undefined
       void refresh().then(() => {
-        trouble.value = 'Session terminée. La copie de la place UGC reste disponible.'
+        if (alive && info.value?.phase === 'off')
+          trouble.value = 'Session terminée. La copie de la place UGC reste disponible.'
       })
     }
   }, 1000)
@@ -631,12 +675,16 @@ watch(view, (node, old) => {
 onDeactivated(close)
 onBeforeUnmount(() => {
   alive = false
+  if (auth.value && (launching.value || resolving.value)) returnToStudio.value = props.profile.id
+  studioVisible.value = false
   disconnect()
   clearTimeout(timeout)
   clearTimeout(progressTimer)
   clearInterval(timer)
   observer?.disconnect()
   document.removeEventListener('visibilitychange', visibility)
+  window.removeEventListener('online', visibility)
+  window.removeEventListener('offline', visibility)
   dlg.value?.close()
 })
 </script>
@@ -654,8 +702,11 @@ onBeforeUnmount(() => {
         <button class="icon" title="Fermer" @click="close"><X /></button>
       </header>
       <div v-if="trouble" class="warn" role="alert">{{ trouble }}</div>
-      <div v-if="loading || closing || info?.phase === 'closing'" class="row">
-        <LoaderCircle class="spin" />{{ loading ? 'Lecture de la session…' : 'Fermeture de Studio…' }}
+      <div v-if="loading || resolving || closing || info?.phase === 'closing'" class="row">
+        <LoaderCircle class="spin" />{{
+          loading || resolving ? 'Lecture de la session…' : 'Fermeture de Studio…'
+        }}
+        <button v-if="resolving && trouble" @click="refresh">Actualiser</button>
       </div>
       <div v-else-if="progress" class="stack start">
         <span class="deskbadge"><LoaderCircle class="spin" /></span>
@@ -806,7 +857,7 @@ onBeforeUnmount(() => {
         <div class="row">
           <span class="time" :class="{ urgent: left <= 100 }"><Clock />{{ countdown }}</span>
           <button class="icon" title="Guide" @click="help = !help"><CircleHelp /></button>
-          <button class="stop" :disabled="closing" @click="stop"><Power /> Terminer</button>
+          <button class="stop" :disabled="closing || !!resolving" @click="stop"><Power /> Terminer</button>
           <button class="icon" title="Réduire la session" @click="close"><X /></button>
         </div>
       </header>

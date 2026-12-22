@@ -2,7 +2,9 @@ import { ref, computed, shallowRef } from 'vue'
 import type { Shared } from './receive'
 import type { AlertDestination } from '../shared/alerts'
 import { JAPAN, type Profile, type Product, type Mask, type Job } from '../shared/model'
-type Session = { profiles: Profile[]; masks: Mask[]; template: string }
+type Session = { profiles: Profile[]; masks: Mask[]; template: string; returnToStudio?: string }
+export const returnToStudio = ref('')
+export const studioVisible = ref(false)
 export const profiles = ref<Profile[]>([])
 export const current = ref(localStorage.getItem('rayro:profile') || JAPAN)
 export const profile = computed(() => profiles.value.find((x) => x.id === current.value)!)
@@ -154,6 +156,7 @@ export async function enter(code?: string) {
     profiles.value = s.profiles
     masks.value = s.masks
     template.value = s.template
+    returnToStudio.value = s.profiles.some((p) => p.id === s.returnToStudio) ? s.returnToStudio! : ''
     auth.value = true
     activate(current.value)
   } catch (e) {

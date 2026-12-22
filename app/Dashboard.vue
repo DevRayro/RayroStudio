@@ -546,11 +546,11 @@ onBeforeUnmount(() => {
       <div>
         <h1>Analyse des ventes</h1>
         <p class="row">
-          <i class="live" :class="{ stale: older }" />{{
+          <i class="live" :class="{ stale: older }" /><span>{{
             sales.length
               ? 'Dernière vente connue le ' + date(last, true) + ' à ' + clock(last) + ' UTC'
               : 'Données du groupe ' + group.groupName
-          }}
+          }}</span>
           <button v-if="sales.length" class="plain" @click="opening = true" title="Périodes disponibles">
             <Info />
           </button>
@@ -1316,7 +1316,18 @@ onBeforeUnmount(() => {
     font-size: 18px;
   }
 }
+.heading p.row {
+  flex-wrap: nowrap;
+  gap: 7px;
+  line-height: 1.45;
+}
+.heading p.row .plain {
+  flex: none;
+  padding: 4px;
+  min-height: 30px;
+}
 .live {
+  flex: none;
   width: 7px;
   height: 7px;
   background: #1fbc8a;

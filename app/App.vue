@@ -23,6 +23,8 @@ import {
   pendingAlert,
   openAlerts,
   openCredential,
+  returnToStudio,
+  studioVisible,
   showProfile,
   loading,
   screen,
@@ -34,6 +36,7 @@ import { receive, registerSharing } from './receive'
 import { alertLink, videoNotice } from '../shared/alerts'
 import Profile from './Profile.vue'
 import Opening from './Opening.vue'
+import StudioResume from './StudioResume.vue'
 function page(loader: () => Promise<{ default: Component }>) {
   return defineAsyncComponent({
     loader,
@@ -99,6 +102,7 @@ watch(auth, (ok) => {
     if (alertLink(location.hash)) route()
     void registerSharing().catch(() => {})
   } else {
+    returnToStudio.value = ''
     sharedMedia.value = undefined
     pendingAlert.value = undefined
     openAlerts.value = false
@@ -139,6 +143,11 @@ watch(showProfile, (visible) => {
         </div>
       </div>
     </header>
+    <StudioResume
+      v-if="returnToStudio && !studioVisible && !sharing"
+      :key="returnToStudio"
+      :pid="returnToStudio"
+    />
     <main class="wrap">
       <Opening v-if="sharing" sharing />
       <KeepAlive v-else :max="3"
