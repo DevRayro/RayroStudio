@@ -12,6 +12,9 @@ import {
   CircleHelp,
   X,
   MousePointerClick,
+  Crosshair,
+  ArrowUp,
+  ArrowDown,
   LoaderCircle,
   ArrowRight,
   LockKeyhole,
@@ -38,7 +41,10 @@ import {
   magnify,
   pointerCommand,
   PendingCommands,
+  aimCommand,
+  type AimTarget,
 } from './studioGesture'
+import StudioAim from './StudioAim.vue'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 type Status = {
@@ -163,6 +169,13 @@ const clockText = (seconds: number) => Math.floor(seconds / 60) + ':' + String(s
 const countdown = computed(() => clockText(left.value))
 const browser = computed(() => state.value === 'browser' || state.value === 'signin')
 const connected = computed(() => active.value && !!link.value && !connection.value)
+const generation = ref<number>()
+const precision = ref(false)
+const aim = ref<AimTarget>()
+const canAim = computed(() => connected.value && !browser.value && !!generation.value && !help.value)
+watch(canAim, (allowed) => {
+  if (!allowed) precision.value = false
+})
 const progress = computed(() => launching.value || info.value?.phase === 'preparing')
 let socket: WebSocket | undefined, observer: ResizeObserver | undefined
 let alive = true,
@@ -175,7 +188,6 @@ let alive = true,
 const touches = new Gesture()
 const panel = ref<number[]>()
 const staleUntil = ref(0)
-const generation = ref<number>()
 const painted = ref<number>()
 let imageGeneration: number | undefined
 let autoFramed = false
@@ -187,6 +199,8 @@ const pending = new PendingCommands()
 let keypad: unknown
 const overflowUntil = ref(0)
 function clearFrame() {
+  precision.value = false
+  aim.value = undefined
   if (link.value) URL.revokeObjectURL(link.value)
   link.value = ''
   imageGeneration = undefined
@@ -342,6 +356,7 @@ function connect() {
     if (typeof e.data === 'string') {
       const status = JSON.parse(e.data)
       if (status.stale) {
+        aim.value = undefined
         pending.clear()
         staleUntil.value = now.value + 3200
       }
@@ -359,6 +374,7 @@ function connect() {
         pending.clear()
       }
       if (status.context !== generation.value) {
+        aim.value = undefined
         touches.clear()
         menu.value = false
         if (pending.count) staleUntil.value = now.value + 3200
@@ -401,6 +417,21 @@ function visibility() {
   else if (active.value) void refresh()
 }
 const coords = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY })
+function switchAim() {
+  touches.clear()
+  pending.clear()
+  menu.value = false
+  aim.value = undefined
+  precision.value = canAim.value && !precision.value
+}
+function confirmAim(right = false) {
+  const current = aim.value
+  aim.value = undefined
+  if (!current || !canAim.value || !precision.value || painted.value !== generation.value) return
+  const cmd = aimCommand(current, frameContext(), right)
+  if (cmd) send(cmd)
+  else staleUntil.value = now.value + 3200
+}
 function gesture(e: PointerEvent) {
   const scene = view.value,
     img = frame.value
@@ -788,6 +819,11 @@ onBeforeUnmount(() => {
           lorsqu’elle est plus petite que la fenêtre. Si la fenêtre change, un geste commencé sur l’ancienne
           est ignoré.
         </p>
+        <p>
+          Pour un petit bouton, touche <b>Viser</b> et place la cible sur l’image. Touche un autre point dans
+          la loupe pour affiner la position. Seuls <b>Cliquer</b> et <b>Clic droit</b> envoient le geste à
+          Studio. Pour les listes, utilise les touches Haut et Bas puis Entrée.
+        </p>
         <ol>
           <li>
             Sur ton téléphone connecté, ouvre Roblox, puis <b>Plus → Connexion rapide</b>. Saisis le code
@@ -839,6 +875,9 @@ onBeforeUnmount(() => {
           <span v-else-if="staleUntil > now"
             >La fenêtre a changé. Le geste a été ignoré. Vérifie la nouvelle fenêtre avant de réessayer.</span
           >
+          <span v-else-if="precision"
+            >Place la cible puis ajuste-la dans la loupe. Touche « Cliquer » pour envoyer le clic.</span
+          >
           <span v-else-if="state === 'browser'"
             >Vérifie roblox.com. Après la connexion, touche « Open Link » si Firefox propose Roblox
             Studio.</span
@@ -878,47 +917,62 @@ onBeforeUnmount(() => {
             </select>
           </label>
         </div>
-        <div ref="view" class="screen" @contextmenu.prevent>
-          <div v-if="link" class="align">
-            <img
-              ref="frame"
-              :src="link"
-              alt="Fenêtre privée de Roblox Studio"
-              draggable="false"
-              :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
-              @load="displayed"
-              @pointerdown="gesture"
-              @pointermove="drag"
-              @pointerup="pointer"
-              @pointercancel="touches.clear()"
-              @contextmenu.prevent="
-                (e) => {
-                  if (e.button === 2 && !('pointerType' in e && e.pointerType === 'touch'))
-                    commandAt('menu', e)
-                }
-              "
-              @wheel.passive="wheel"
-            />
+        <div class="frame-space">
+          <div ref="view" class="screen" @contextmenu.prevent>
+            <div v-if="link" class="align">
+              <img
+                ref="frame"
+                :src="link"
+                alt="Fenêtre privée de Roblox Studio"
+                draggable="false"
+                :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
+                @load="displayed"
+                @pointerdown="gesture"
+                @pointermove="drag"
+                @pointerup="pointer"
+                @pointercancel="touches.clear()"
+                @contextmenu.prevent="
+                  (e) => {
+                    if (e.button === 2 && !('pointerType' in e && e.pointerType === 'touch'))
+                      commandAt('menu', e)
+                  }
+                "
+                @wheel.passive="wheel"
+              />
+            </div>
+            <div v-else class="centered stack">
+              <template v-if="closing"><LoaderCircle class="spin" />Fermeture…</template>
+              <template v-else-if="connection"
+                ><LoaderCircle class="spin" />{{ connection
+                }}<button v-if="failures > 1" @click="connect">Réessayer</button></template
+              >
+              <template v-else-if="state === 'signin'">
+                <Globe />
+                <b>Roblox a ouvert la connexion dans Firefox.</b>
+                <p>La fenêtre privée reste masquée tant que tu ne l’affiches pas.</p>
+                <button @click="send('browser')"><Eye /> Afficher Firefox pendant 4 min</button>
+              </template>
+              <template v-else-if="state === 'waiting'"
+                ><button @click="send('focus')"><Monitor /> Afficher Studio</button></template
+              >
+              <template v-else><LoaderCircle class="spin" />Démarrage de Studio…</template>
+            </div>
           </div>
-          <div v-else class="centered stack">
-            <template v-if="closing"><LoaderCircle class="spin" />Fermeture…</template>
-            <template v-else-if="connection"
-              ><LoaderCircle class="spin" />{{ connection
-              }}<button v-if="failures > 1" @click="connect">Réessayer</button></template
-            >
-            <template v-else-if="state === 'signin'">
-              <Globe />
-              <b>Roblox a ouvert la connexion dans Firefox.</b>
-              <p>La fenêtre privée reste masquée tant que tu ne l’affiches pas.</p>
-              <button @click="send('browser')"><Eye /> Afficher Firefox pendant 4 min</button>
-            </template>
-            <template v-else-if="state === 'waiting'"
-              ><button @click="send('focus')"><Monitor /> Afficher Studio</button></template
-            >
-            <template v-else><LoaderCircle class="spin" />Démarrage de Studio…</template>
-          </div>
+          <StudioAim
+            v-if="precision && canAim && frame && view"
+            v-model="aim"
+            :image="frame"
+            :screen="view"
+            :source="link"
+            :context="frameContext()"
+          />
         </div>
-        <footer class="toolbar">
+        <footer v-if="precision && canAim" class="toolbar precise-tools">
+          <button title="Quitter la loupe" @click="switchAim"><X />Retour</button>
+          <button :disabled="!aim" @click="confirmAim(true)">Clic droit</button>
+          <button class="armed" :disabled="!aim" @click="confirmAim()"><MousePointerClick />Cliquer</button>
+        </footer>
+        <footer v-else class="toolbar">
           <button class="icon" title="Zoom arrière" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
             <ZoomOut />
           </button>
@@ -933,6 +987,7 @@ onBeforeUnmount(() => {
           <button class="center" title="Recentrer la fenêtre" @click="resize(1)">
             {{ Math.round(100 * zoom) }} %
           </button>
+          <button v-if="canAim" @click="switchAim"><Crosshair /> Viser</button>
           <button v-if="framing" title="Cadrer la boîte de dialogue" @click="centerPanel">
             <Scan />Cadrer
           </button>
@@ -955,8 +1010,11 @@ onBeforeUnmount(() => {
           <button v-if="state === 'ready' && selectedJob?.description" @click="paste('description')">
             <Copy />Description
           </button>
-          <button @click="send('next')">Tab</button><button @click="send('enter')">Entrée</button
-          ><button @click="send('escape')">Échap</button>
+          <button v-if="!browser" @click="send('back')">Champ précédent</button>
+          <button @click="send('next')">Tab</button>
+          <button v-if="!browser" @click="send('up')"><ArrowUp />Haut</button>
+          <button v-if="!browser" @click="send('down')"><ArrowDown />Bas</button>
+          <button @click="send('enter')">Entrée</button><button @click="send('escape')">Échap</button>
           <button class="icon" title="Défiler vers le haut" @click="wheelAtCenter('wheelUp')">
             <ChevronUp />
           </button>
@@ -1222,11 +1280,15 @@ onBeforeUnmount(() => {
   background: #282938;
   flex: none;
 }
-.screen {
+.frame-space {
   flex: 1;
-  overflow: auto;
   min-height: 0;
   position: relative;
+}
+.screen {
+  overflow: auto;
+  position: absolute;
+  inset: 0;
   overscroll-behavior: contain;
 }
 .align {
@@ -1269,6 +1331,17 @@ onBeforeUnmount(() => {
 }
 .toolbar button {
   white-space: nowrap;
+}
+.precise-tools {
+  justify-content: center;
+}
+.desk .precise-tools button {
+  flex: 1;
+  min-width: 0;
+  max-width: 180px;
+  padding-inline: 5px;
+  min-height: 44px;
+  justify-content: center;
 }
 .toolbar .center {
   font-variant-numeric: tabular-nums;

@@ -177,3 +177,39 @@ export class PendingCommands {
     return next.cmd
   }
 }
+
+// The loupe is a second view of the same, already decoded frame, on this device.
+// Keep it on the opposite side of the finger even in landscape or a small dialog.
+export function pointerLens(scene: Rect, image: Rect, width: number, height: number, point: Point) {
+  const { x, y } = point
+  if (
+    ![x, y, width, height].every(Number.isSafeInteger) ||
+    x < 0 ||
+    y < 0 ||
+    x >= width ||
+    y >= height ||
+    !(image.width > 0 && image.height > 0 && scene.width >= 120 && scene.height >= 80)
+  )
+    return
+  const px = image.x - scene.x + ((x + 0.5) * image.width) / width
+  const py = image.y - scene.y + ((y + 0.5) * image.height) / height
+  if (!(px >= 0 && py >= 0 && px < scene.width && py < scene.height)) return
+  const wide = scene.width >= scene.height * 1.35
+  const w = Math.min(264, Math.floor(wide ? scene.width * 0.42 : scene.width - 20))
+  const h = Math.min(148, Math.floor(wide ? scene.height - 20 : scene.height * 0.41))
+  const scale = Math.min(5, Math.max(2, (2 * image.width) / width))
+  const left = wide ? (px < scene.width / 2 ? scene.width - w - 7 : 7) : (scene.width - w) / 2
+  const top = wide ? (scene.height - h) / 2 : py < scene.height / 2 ? scene.height - h - 7 : 7
+  return { px, py, w, h, top, left, scale, cx: scene.x + left + w / 2, cy: scene.y + top + h / 2 }
+}
+export function moveAim(p: Point, lens: { cx: number; cy: number; scale: number }, finger: Point) {
+  return {
+    x: p.x + Math.round((finger.x - lens.cx) / lens.scale),
+    y: p.y + Math.round((finger.y - lens.cy) / lens.scale),
+  }
+}
+export type AimTarget = { x: number; y: number; context: string }
+export function aimCommand(target: AimTarget | undefined, context: string, menu: boolean) {
+  if (!target || target.context !== context) return ''
+  return pointerCommand(menu ? 'menu' : 'tap', target, undefined)
+}

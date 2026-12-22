@@ -9,6 +9,9 @@ import {
   limitZoom,
   imagePoint,
   localScroll,
+  pointerLens,
+  moveAim,
+  aimCommand,
 } from '../app/studioGesture'
 const scene = { x: 0, y: 100, width: 390, height: 600 }
 const image = { x: 0, y: 205, width: 390, height: 390 }
@@ -118,4 +121,43 @@ it('discards all taps when a keyboard closes, the display changes or a delivery 
   q.offer('enter', 'c', 4100)
   q.clear()
   expect(q.take('c', 4101)).toBeUndefined()
+})
+it('the loupe follows image coordinates at full size or after zoom, away from the finger', () => {
+  const phone = { x: 22, y: 130, width: 390, height: 610 }
+  const frame = { x: 22, y: 318, width: 390, height: 234 }
+  for (const point of [
+    { x: 0, y: 0 },
+    { x: 1279, y: 767 },
+    { x: 539, y: 242 },
+  ]) {
+    const glass = pointerLens(phone, frame, 1280, 768, point)!
+    expect(glass).toBeTruthy()
+    expect(glass.left).toBeGreaterThan(0)
+    expect(glass.left + glass.w).toBeLessThan(390)
+    expect(glass.py < glass.top || glass.py > glass.top + glass.h).toBe(true)
+    const source = remotePoint(frame, 1280, 768, { x: phone.x + glass.px, y: phone.y + glass.py })
+    expect(source).toEqual(point)
+    expect(moveAim(point, glass, { x: glass.cx + 8, y: glass.cy - 4 })).toEqual({
+      x: point.x + 4,
+      y: point.y - 2,
+    })
+  }
+  const wide = { x: 0, y: 30, width: 734, height: 202 }
+  const scrolled = { x: -410, y: -360, width: 1920, height: 1152 }
+  const point = { x: 388, y: 337 }
+  const side = pointerLens(wide, scrolled, 1280, 768, point)!
+  expect(side.left).toBeGreaterThan(side.px)
+  expect(side.top + side.h).toBeLessThan(wide.height)
+  expect(side.scale).toBe(3)
+  expect(pointerLens(wide, scrolled, 1280, 768, { x: 40, y: 20 })).toBeUndefined()
+  expect(pointerLens(phone, frame, 1280, 768, { x: 1280, y: 600 })).toBeUndefined()
+  expect(pointerLens(phone, frame, 1280, 768, { x: NaN, y: 600 })).toBeUndefined()
+})
+it('only the confirmed precise point may click the original Studio view', () => {
+  const point = { x: 90, y: 102, context: 'ready/8/8/1280/768/101' }
+  expect(aimCommand(undefined, point.context, true)).toBe('')
+  expect(aimCommand(point, 'ready/9/9/1280/768/101', false)).toBe('')
+  expect(aimCommand(point, 'browser/8/8/1280/768/101', true)).toBe('')
+  expect(aimCommand(point, point.context, false)).toBe('tap 90 102')
+  expect(aimCommand(point, point.context, true)).toBe('menu 90 102')
 })
