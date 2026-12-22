@@ -258,6 +258,32 @@ test('delayed accounting rows match once and cannot swallow a second purchase', 
     ]),
   ).toMatchObject({ added: 2 })
 })
+test('manual duplicate decisions are scoped, reversible and preserve the more complete statement', async () => {
+  const at = Date.parse('2026-03-08T11:11:00Z')
+  const row = { item: '69001', name: 'A', buyer: '12345', net: 12, at, source: 'Autre', status: 'held' }
+  const items = async () => (await json('sales')).filter((t) => t.item === row.item)
+  await json('sales', [
+    row,
+    { ...row, at: at + 25000 },
+    { ...row, source: 'Jeu', location: '6520', price: 40, at: at + 100000 },
+  ])
+  const [statement, other, feed] = await items()
+  expect(await items()).toHaveLength(3)
+  const pair = { action: 'link', statement: statement.id, feed: feed.id, confirm: true }
+  expect((await send('sales/links', { ...pair, confirm: false })).status).toBe(400)
+  expect((await send('sales/links', { ...pair, statement: other.id })).status).toBe(409)
+  await json('profile', { group: '9' })
+  expect((await send('sales/links?p=9', pair)).status).toBe(404)
+  expect(await json('sales/links', pair)).toEqual({ ok: true })
+  expect((await send('sales/links', { ...pair, feed: other.id })).status).toBe(409)
+  expect(await items()).toHaveLength(2)
+  expect((await items())[0]).toMatchObject({ linked: true, location: '6520', price: 40 })
+  expect(await json('sales', [row])).toMatchObject({ added: 0, updated: 0 })
+  expect(await json('sales/links')).toHaveLength(1)
+  await json('sales/links', { ...pair, action: 'unlink' })
+  expect(await items()).toHaveLength(3)
+  expect(await json('sales/links')).toEqual([])
+})
 test('file chunking across a row boundary, suffix ranges and immutability', async () => {
   const id = randomUUID(),
     raw = new Uint8Array(2_050_000)

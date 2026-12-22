@@ -47,6 +47,7 @@ import {
 import Modal from './Modal.vue'
 import Curve from './Curve.vue'
 import ItemDetails from './ItemDetails.vue'
+import ReviewSales from './ReviewSales.vue'
 
 const group = profile.value,
   pid = group.id
@@ -775,6 +776,7 @@ onMounted(load)
           <b>{{ date(d.from) }} – {{ date(d.to, true) }}</b
           ><span>{{ fmt(d.count) }} ventes</span>
         </div>
+        <ReviewSales :pid="pid" :rows="sales" @reload="load" />
         <p class="note">
           « Site Roblox » reprend la valeur Website. Le Marketplace est compté séparément quand Roblox le
           précise. Les montants en attente correspondent à l’état du dernier relevé reçu.

@@ -17,6 +17,7 @@ import {
   type Credential,
 } from '../shared/model'
 import { normalize } from '../shared/sales'
+import { compatible, accountingWindow } from '../shared/reconcile'
 import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale } from './vault'
 import {
   check,
@@ -40,6 +41,7 @@ import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeli
 type Env = {
   STUDIO: DurableObjectNamespace<Studio>
   ASSETS: Fetcher
+  CF_VERSION_METADATA?: WorkerVersionMetadata
   ACCESS_HASH: string
   VAULT_KEY: string
 } & Record<`SALES_${string}`, string>
@@ -157,19 +159,21 @@ export class Studio extends DurableObject<Env> {
     return v
   }
   async fetch(req: Request) {
+    let res: Response
     try {
-      const res = await this.route(req)
-      res.headers.set('Cache-Control', 'private, no-store')
-      res.headers.set('X-Content-Type-Options', 'nosniff')
-      res.headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
-      res.headers.set('Cross-Origin-Resource-Policy', 'same-origin')
-      return res
+      res = await this.route(req)
     } catch (e) {
-      if (e instanceof Fault) return reply({ error: e.message }, e.status, { 'Cache-Control': 'no-store' })
-      return reply({ error: 'L’opération a échoué. Vérifie les données et réessaie.' }, 500, {
-        'Cache-Control': 'no-store',
-      })
+      res =
+        e instanceof Fault
+          ? reply({ error: e.message }, e.status)
+          : reply({ error: 'L’opération a échoué. Vérifie les données et réessaie.' }, 500)
     }
+    res.headers.set('Cache-Control', 'private, no-store')
+    res.headers.set('X-Content-Type-Options', 'nosniff')
+    res.headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+    res.headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+    if (this.env.CF_VERSION_METADATA?.id) res.headers.set('X-Rayro-Version', this.env.CF_VERSION_METADATA.id)
+    return res
   }
   async requireOwner(req: Request) {
     check(
@@ -433,6 +437,77 @@ export class Studio extends DurableObject<Env> {
       }
       return reply(ids.map((x) => known[x]).filter(Boolean))
     }
+    if (path === 'sales/links') {
+      if (!post) {
+        // Both records remain stored for manually confirmed links, making each link reversible.
+        const paired = this.sql
+          .exec<{ feed: string; statement: string }>(
+            `
+        SELECT a.v AS feed,b.v AS statement FROM sale_alias sa
+        JOIN sales a ON a.g=sa.g AND a.id=sa.alias
+        JOIN sales b ON b.g=sa.g AND b.id=sa.id
+        WHERE sa.g=? ORDER BY b.t DESC LIMIT 200`,
+            p.group,
+          )
+          .toArray()
+        return reply(
+          paired.map((row) => ({ feed: JSON.parse(row.feed), statement: JSON.parse(row.statement) })),
+        )
+      }
+      const input = await jsonBody(req, 1800)
+      check(
+        input.confirm === true &&
+          typeof input.feed === 'string' &&
+          typeof input.statement === 'string' &&
+          input.feed !== input.statement,
+      )
+      return reply(
+        this.ctx.storage.transactionSync(() => {
+          const load = (id: string) => {
+            const x = this.sql
+              .exec<StoreRow>('SELECT v FROM sales WHERE g=? AND id=?', p.group, id)
+              .toArray()[0]
+            check(x, 'Vente inconnue.', 404)
+            return JSON.parse(x.v) as Sale
+          }
+          const feed = load(input.feed),
+            statement = load(input.statement)
+          if (input.action === 'unlink') {
+            this.sql.exec(
+              'DELETE FROM sale_alias WHERE g=? AND alias=? AND id=?',
+              p.group,
+              feed.id,
+              statement.id,
+            )
+          } else {
+            check(
+              input.action === 'link' && compatible(statement, feed),
+              'Les deux ventes ne correspondent pas.',
+              409,
+            )
+            const links = this.sql
+              .exec(
+                'SELECT alias FROM sale_alias WHERE g=? AND (alias IN (?,?) OR id IN (?,?)) LIMIT 1',
+                p.group,
+                feed.id,
+                statement.id,
+                feed.id,
+                statement.id,
+              )
+              .toArray()
+            check(!links.length, 'Cette vente est déjà rapprochée.', 409)
+            this.sql.exec('INSERT INTO sale_alias(g,alias,id) VALUES(?,?,?)', p.group, feed.id, statement.id)
+            this.sql.exec(
+              'UPDATE sales SET v=? WHERE g=? AND id=?',
+              JSON.stringify(mergeSale(feed, statement)),
+              p.group,
+              statement.id,
+            )
+          }
+          return { ok: true }
+        }),
+      )
+    }
     if (path === 'sales') {
       if (post) {
         const body = await jsonBody(req)
@@ -448,13 +523,15 @@ export class Studio extends DurableObject<Env> {
       const offset = Number(q.get('offset') || 0)
       check(Number.isSafeInteger(offset) && offset >= 0)
       const rows = this.sql
-        .exec<StoreRow>(
-          'SELECT v FROM sales WHERE g=? ORDER BY t DESC,id LIMIT 2000 OFFSET ?',
+        .exec<{ v: string; linked: number }>(
+          `SELECT v,EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.id=s.id) AS linked FROM sales s
+            WHERE g=? AND NOT EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.alias=s.id)
+            ORDER BY t DESC,id LIMIT 2000 OFFSET ?`,
           p.group,
           offset,
         )
         .toArray()
-      return reply(rows.map((x) => JSON.parse(x.v)))
+      return reply(rows.map((x) => (x.linked ? { ...JSON.parse(x.v), linked: true } : JSON.parse(x.v))))
     }
     if (path === 'sync' && post) {
       const b = await jsonBody(req, 4096)
@@ -642,11 +719,12 @@ export class Studio extends DurableObject<Env> {
         if (!prev && row.buyer) {
           // On group exports the sale and the later accounting record can be minutes apart.
           // Join across formats only once. An ambiguous time window must not hide a second sale.
-          const skew = 10 * 60_000
+          const skew = accountingWindow
           const near = this.sql
             .exec<StoreRow>(
               `SELECT v FROM sales WHERE g=? AND t BETWEEN ? AND ?
-                AND NOT EXISTS (SELECT 1 FROM sale_alias WHERE sale_alias.g = sales.g AND sale_alias.id = sales.id)`,
+                AND NOT EXISTS (SELECT 1 FROM sale_alias WHERE sale_alias.g = sales.g AND sale_alias.id = sales.id)
+                AND NOT EXISTS (SELECT 1 FROM sale_alias WHERE sale_alias.g = sales.g AND sale_alias.alias = sales.id)`,
               p.group,
               row.at - skew,
               row.at + skew,

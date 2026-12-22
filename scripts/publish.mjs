@@ -27,6 +27,8 @@ process.stdout.write(cmd.stdout || '')
 if (cmd.status !== 0) process.exit(cmd.status ?? 1)
 const url = (cmd.stdout || '').match(/https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev/i)?.[0]
 if (!url) throw Error('Aucun domaine workers.dev trouvé. Vérifie le déploiement.')
+const version = cmd.stdout?.match(/Current Version ID:\s*([0-9a-f-]{36})/i)?.[1]
+if (!version) throw Error('Version Cloudflare introuvable.')
 const expected = readFileSync('dist/index.html', 'utf8')
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 for (let attempt = 0; attempt < 36; attempt++) {
@@ -48,9 +50,10 @@ for (let attempt = 0; attempt < 36; attempt++) {
     }
     const s = await fetch(url + '/api/session', { redirect: 'error', signal: AbortSignal.timeout(6000) })
     if (s.status !== 401) throw Error('Page privée indisponible')
+    if (s.headers.get('x-rayro-version') !== version) throw Error('Propagation du serveur en cours.')
     rmSync(previous, { recursive: true, force: true })
     renameSync(next, previous)
-    console.log('Version vérifiée en ligne · ' + files.length + ' fichiers et contrôle de session.')
+    console.log('Version vérifiée en ligne · ' + files.length + ' fichiers, serveur et contrôle de session.')
     process.exit(0)
   } catch (e) {
     if (attempt === 35) throw e

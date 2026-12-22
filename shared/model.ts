@@ -56,6 +56,7 @@ export type Product = {
 }
 export type Origin = 'Marketplace' | 'Site Roblox' | 'Jeu' | 'Autre'
 export type Sale = {
+  linked?: boolean
   id: string
   at: number
   buyer: string
