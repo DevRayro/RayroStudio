@@ -1,0 +1,176 @@
+import type { Clip, EditItem, Garment, Mount } from '../app/film'
+import type { ExportPlan } from '../shared/renders'
+import { collect, guardCDN, readAsset } from './library'
+import { fileId } from './project'
+import { blob3d, check, numeric, thumbnail3d } from './roblox'
+import type { Media } from './media'
+
+type Thumb = Awaited<ReturnType<typeof thumbnail3d>>
+export type VideoFiles = {
+  ticket: ExportPlan & { group: string }
+  inputs: string[]
+  models: Record<string, Thumb>
+}
+
+// Only fields that affect the pixels or audio samples can leave the Worker.
+// In particular: no project name, library metadata, original filename, key,
+// sales data or unused thumbnails in the offline renderer.
+function garment(g: Garment): Garment {
+  return { file: g.file, name: '', price: g.price }
+}
+function mount(m: Mount): Mount {
+  return {
+    mesh: m.mesh,
+    texture: m.texture || '',
+    anchor: m.anchor,
+    frame: m.frame,
+    offset: m.offset,
+    scale: m.scale,
+    size: m.size,
+    tint: m.tint,
+  }
+}
+function displayURL(url: string) {
+  if (!url || url.startsWith('/api/file/')) return url
+  const safe = new URL(guardCDN(url))
+  safe.hash = ''
+  return safe.href
+}
+function item(i: EditItem): EditItem {
+  const part = {
+    id: i.id,
+    name: '',
+    image: i.mode === 'poster' ? displayURL(i.image) : '',
+    kind: 0,
+    mode: i.mode,
+    price: i.price,
+    slot: i.slot,
+    scale: i.scale,
+    y: i.y,
+    z: i.z,
+    angle: i.angle,
+  }
+  if (i.mode === 'mask')
+    return {
+      ...part,
+      privateFile: i.privateFile || undefined,
+      modelFile: i.modelFile || undefined,
+      texture: i.texture || undefined,
+    }
+  if (i.mode === 'rigid' && i.mount) return { ...part, mount: mount(i.mount) }
+  return part
+}
+function clip(c: Clip): Clip {
+  return {
+    id: c.id,
+    title: '',
+    card: c.card || undefined,
+    picture: c.card && c.picture ? displayURL(c.picture) : '',
+    subtitle: c.card ? c.subtitle : '',
+    code: c.code,
+    price: c.price,
+    showPrice: !!c.showPrice,
+    duration: c.duration,
+    items: c.items.map(item),
+    pose: c.pose,
+    torso: c.torso,
+    classicArms: !!c.classicArms,
+    top: c.top,
+    pants: c.pants,
+    skin: c.skin,
+    arms: c.arms,
+    clothing: Object.fromEntries(
+      (['shirt', 'pants', 'graphic'] as const).flatMap((key) =>
+        c.clothing?.[key] ? [[key, garment(c.clothing[key])]] : [],
+      ),
+    ),
+    face: c.face && garment(c.face),
+    bg: c.bg,
+    back: c.back,
+    angle: c.angle,
+    turns: c.turns,
+    zoom: c.zoom,
+    tilt: c.tilt,
+    focus: c.focus,
+    text: c.text,
+    ink: c.ink,
+    textPos: c.textPos,
+    transition: c.transition,
+    movement: c.movement,
+  }
+}
+export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string>): Promise<VideoFiles> {
+  const audio = plan.film.audio
+  const film = {
+    format: plan.film.format,
+    clips: plan.film.clips.map(clip),
+    audio: audio
+      ? { file: audio.file, name: '', volume: audio.volume, offset: audio.offset, fade: audio.fade }
+      : undefined,
+  }
+  const sources = new Set<string>()
+  const models: Record<string, Thumb> = {}
+  const file = (id: string) => sources.add('/api/file/' + id)
+  const asset = (id: string) => sources.add('/api/asset?id=' + numeric(id))
+  file('r6-studio')
+  if (audio) file(audio.file)
+  for (const c of film.clips) {
+    for (const g of Object.values(c.clothing || {})) if (g) file(g.file)
+    if (c.face) file(c.face.file)
+    const picture = (c.card && c.picture) || c.items.find((i) => i.mode === 'poster')?.image
+    if (picture) sources.add(picture)
+    const mask = c.items.find((i) => i.mode === 'mask')
+    if (mask) {
+      file(mask.modelFile || 'template-mesh')
+      file(mask.privateFile || 'texture-' + numeric(mask.texture!))
+    }
+    for (const i of c.items) {
+      if (i.mode === 'rigid' && i.mount) {
+        asset(i.mount.mesh)
+        if (i.mount.texture) asset(i.mount.texture)
+      }
+      if (i.mode === 'object' && !models[i.id]) {
+        check(Object.keys(models).length < 10, 'Limite le montage à dix vues 3D du catalogue.')
+        const doc = await thumbnail3d(numeric(i.id), await catalog())
+        models[i.id] = doc
+        sources.add('/api/3d?id=' + i.id)
+        for (const hash of [doc.obj, doc.mtl, ...doc.textures]) sources.add('/api/part?key=' + hash)
+      }
+    }
+  }
+  check(
+    sources.size <= 120,
+    'Le montage utilise plus de 120 fichiers. Raccourcis-le ou exporte sur cet appareil.',
+  )
+  // The profile is only used as a browser cache key by the renderer.
+  return { ticket: { group: '1', film, quality: plan.quality, fps: plan.fps }, inputs: [...sources], models }
+}
+
+export async function videoInput(
+  spec: VideoFiles,
+  index: number,
+  media: Media,
+  catalog?: () => Promise<string>,
+) {
+  const name = spec.inputs[index]
+  check(name, 'Média absent du montage.', 404)
+  if (name.startsWith('/api/file/')) {
+    const id = name.slice(10)
+    check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
+    return media.serve(id, null)
+  }
+  const binary = (data: ArrayBuffer, type = 'application/octet-stream') =>
+    new Response(data, { headers: { 'Content-Type': type } })
+  if (name.startsWith('/api/asset?id='))
+    return binary(await readAsset(numeric(name.slice('/api/asset?id='.length)), catalog))
+  if (name.startsWith('/api/3d?id=')) {
+    const doc = spec.models[numeric(name.slice('/api/3d?id='.length))]
+    check(doc)
+    return Response.json(doc)
+  }
+  if (name.startsWith('/api/part?key=')) return binary(await blob3d(name.slice('/api/part?key='.length)))
+  const image = await fetch(guardCDN(name), { redirect: 'manual', signal: AbortSignal.timeout(14000) })
+  const type = image.headers.get('Content-Type')?.split(';')[0] || ''
+  check(image.ok && /^image\/(png|jpe?g|webp|avif|gif)$/i.test(type), 'Aperçu Roblox indisponible.')
+  return binary(await collect(image, 6_000_000), type)
+}

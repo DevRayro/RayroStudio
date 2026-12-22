@@ -11,5 +11,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["shared", "app", "worker", "tests/*.test.ts"]
+  "include": ["shared", "app", "worker", "remote/player/*.ts", "tests/*.test.ts"]
 }

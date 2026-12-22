@@ -240,7 +240,7 @@ export class Renderer {
   }
 }
 
-async function mixAudio(f: Film) {
+export async function mixAudio(f: Film) {
   if (!f.audio) return
   const buffer = await fetch(fileUrl(f.audio.file)).then((res) => {
     if (!res.ok) throw Error('Piste audio indisponible.')

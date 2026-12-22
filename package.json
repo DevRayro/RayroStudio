@@ -10,11 +10,12 @@
     "dev": "npm run build && wrangler dev --port 8787",
     "typecheck": "vue-tsc --noEmit",
     "build": "vite build",
+    "build:player": "vite build remote/player --outDir ../../.wrangler/offline-player --emptyOutDir --target es2022 --logLevel error",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test && npm run build && wrangler deploy --dry-run",
+    "check": "npm run typecheck && npm test && npm run build:player && npm run build && wrangler deploy --dry-run",
     "deploy": "npm run check && node scripts/publish.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "format": "prettier --write app shared scripts/*.mjs tests worker/*.ts package.json index.html vite.config.ts tsconfig.json wrangler.jsonc public/app.webmanifest"
+    "format": "prettier --write app shared remote/player scripts/*.mjs tests worker/*.ts package.json index.html vite.config.ts tsconfig.json wrangler.jsonc public/app.webmanifest"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

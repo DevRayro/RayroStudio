@@ -20,6 +20,8 @@ const meshKey = 'separate-mesh-test-key'
 const remoteSigning = randomBytes(36).toString('base64url')
 const remoteAccess = randomBytes(36).toString('base64url')
 const remoteCalls = []
+const videoSigning = randomBytes(36).toString('base64url')
+const videoCalls = []
 const simulatedFile = Buffer.concat([Buffer.from('<roblox!\x89\xff\r\n\x1a\n', 'latin1'), Buffer.alloc(64)])
 const requests = [],
   tasks = new Map()
@@ -41,6 +43,17 @@ async function fake(req) {
   const good = (value) => Reply.json(value)
   const trace = { path: u.pathname, method: req.method, key, host: u.host }
   requests.push(trace)
+  if (u.host === 'fake-video.eu.modal.run') {
+    const body = await req.text()
+    const time = req.headers.get('x-rayro-time')
+    const sig = createHmac('sha256', videoSigning)
+      .update(time + '.' + body)
+      .digest('hex')
+    if (sig !== req.headers.get('x-rayro-signature') || Math.abs(Date.now() / 1000 - Number(time)) > 10)
+      return new Reply('', { status: 403 })
+    videoCalls.push(JSON.parse(body))
+    return good({ accepted: true })
+  }
   if (u.host === 'fake.us-east.modal.run') {
     const body = await req.text()
     const time = req.headers.get('x-rayro-time')
@@ -229,6 +242,11 @@ beforeAll(async () => {
         ACCESS_HASH: createHash('sha256').update(owner).digest('base64'),
         VAULT_KEY: randomBytes(32).toString('base64'),
         STUDIO_REMOTE: JSON.stringify({ url: 'https://fake.us-east.modal.run/', secret: remoteSigning }),
+        RENDER_SERVICE: JSON.stringify({
+          url: 'https://fake-video.eu.modal.run/',
+          origin: 'https://rayro-atelier.tests.workers.dev',
+          secret: videoSigning,
+        }),
       },
       outboundService: fake,
     }),
@@ -1011,4 +1029,151 @@ test('paid publishing accepts only a matching, fresh, owner-confirmed quote once
   expect((await json('offer', second)).receipt.state).toBe('unknown')
   expect(charges()).toHaveLength(2)
   expect(charges()[1].body).not.toHaveProperty('onSaleTime')
+})
+
+const createFilmJob = () => ({
+  id: randomUUID(),
+  action: 'start',
+  name: 'Montage confidentiel',
+  quality: 720,
+  fps: 30,
+  film: {
+    format: '9:16',
+    clips: [
+      { ...clip(), torso: 'girl', text: 'Sur la vidéo', title: 'Un titre privé', extra: 'Champ inattendu' },
+    ],
+  },
+})
+async function setupVideo() {
+  const rig = new Uint8Array(18000)
+  rig.set([31, 139, 8])
+  await json('file/r6-studio?type=rig', rig, { 'x-rayro-owner': owner })
+}
+async function submitted(index) {
+  await expect.poll(() => videoCalls.length, { timeout: 3500 }).toBe(index + 1)
+  const { session: job, token: bearer } = videoCalls[index]
+  return (params, body, access = bearer) =>
+    send('render-task?job=' + job + '&' + params, body, { Authorization: 'Bearer ' + access }, '')
+}
+test('background MP4 is private, signed once, bound to the initial clip and verified before download', async () => {
+  await setupVideo()
+  const b = createFilmJob(),
+    audio = randomUUID()
+  const source = new Uint8Array(759)
+  source.set([82, 73, 70, 70])
+  await json('file/' + audio + '?type=audio', source)
+  b.film.audio = { name: 'Audio personnel', file: audio, offset: 0, volume: 0.7 }
+  const index = videoCalls.length
+  expect((await send('renders', b, {}, '')).status).toBe(401)
+  expect((await send('renders', { ...b, fps: 29 })).status).toBe(400)
+  const [a, c] = await Promise.all([json('renders', b), json('renders', b)])
+  expect(a.entries).toHaveLength(1)
+  expect(c.entries[0].id).toBe(b.id)
+  expect(c.remaining).toBe(a.limit - a.minutes)
+  expect((await send('renders', createFilmJob())).status).toBe(409)
+  const call = await submitted(index)
+  const request = videoCalls[index]
+  expect(Object.keys(request).sort()).toEqual(['expires', 'origin', 'session', 'token'])
+  expect(request.origin).toBe('https://rayro-atelier.tests.workers.dev')
+  expect(JSON.stringify(await json('renders'))).not.toContain(request.token)
+  expect((await call('get=manifest', undefined, 'z'.repeat(43))).status).toBe(401)
+  expect((await send('render-task?job=' + request.session + '&get=manifest')).status).toBe(401)
+  const manifest = await (await call('get=manifest')).json()
+  for (const name of [
+    'Montage confidentiel',
+    'Audio personnel',
+    'Un titre privé',
+    'Champ inattendu',
+    owner,
+    JAPAN,
+  ])
+    expect(JSON.stringify(manifest)).not.toContain(name)
+  expect(manifest.ticket.film.clips[0].text).toBe('Sur la vidéo')
+  expect(manifest.inputs).toEqual(['/api/file/r6-studio', '/api/file/' + audio])
+  expect((await call('get=input&index=2')).status).toBe(404)
+  expect((await call('get=input&index=-1')).status).toBe(400)
+  const part = await call('get=input&index=1')
+  expect(part.headers.get('Content-Type')).toBe('audio/wav')
+  expect(new Uint8Array(await part.arrayBuffer())).toEqual(source)
+  expect((await call('send=progress', { value: 46 })).ok).toBe(true)
+  expect((await call('send=progress', { value: 15 })).ok).toBe(true)
+  expect((await json('renders')).entries[0].percent).toBe(46)
+  const raw = randomBytes(1_432_389)
+  raw.write('ftyp', 4)
+  const finish = { size: raw.length, sha: createHash('sha256').update(raw).digest('hex'), frames: 90 }
+  expect((await call('send=part&index=0', new Uint8Array(48))).status).toBe(400)
+  expect((await call('send=part&index=0', raw.subarray(0, 700001))).status).toBe(413)
+  expect((await call('send=finish', finish)).status).toBe(409)
+  expect((await send('renders?id=' + b.id)).status).toBe(404)
+  for (const n of [0, 1, 1, 2])
+    expect((await call('send=part&index=' + n, raw.subarray(n * 700000, (n + 1) * 700000))).ok).toBe(true)
+  expect((await call('send=part&index=1', raw.subarray(2, 700002))).status).toBe(409)
+  expect((await call('send=finish', { ...finish, sha: 'a'.repeat(64) })).status).toBe(409)
+  expect((await call('send=finish', { ...finish, frames: 89 })).status).toBe(400)
+  expect((await call('send=finish', finish)).status).toBe(200)
+  expect((await call('get=manifest')).status).toBe(401)
+  expect((await call('send=finish', finish)).status).toBe(401)
+  const ready = await json('renders')
+  expect(ready.entries[0]).toMatchObject({ phase: 'ready', percent: 100, size: raw.length, sha: finish.sha })
+  expect(ready.remaining).toBe(a.limit - 1)
+  const path = 'renders?id=' + b.id
+  expect((await send(path, undefined, {}, '')).status).toBe(401)
+  const body = await send(path + '&download=1')
+  expect(body.headers.get('Content-Type')).toBe('video/mp4')
+  expect(body.headers.get('Content-Disposition')).toContain('.mp4')
+  expect(body.headers.get('Cache-Control')).toContain('no-store')
+  expect(
+    createHash('sha256')
+      .update(new Uint8Array(await body.arrayBuffer()))
+      .digest('hex'),
+  ).toBe(finish.sha)
+  const segment = await send(path, undefined, { Range: 'bytes=699998-700002' })
+  expect(segment.status).toBe(206)
+  expect(segment.headers.get('Content-Range')).toBe('bytes 699998-700002/' + raw.length)
+  expect([...new Uint8Array(await segment.arrayBuffer())]).toEqual([...raw.subarray(699998, 700003)])
+  expect((await send(path, undefined, { Range: 'bytes=1500000-' })).status).toBe(416)
+  const tail = await send(path, undefined, { Range: 'bytes=-5' })
+  expect([...new Uint8Array(await tail.arrayBuffer())]).toEqual([...raw.subarray(-5)])
+  await json('renders', { action: 'remove', id: b.id })
+  expect((await send(path)).status).toBe(404)
+  expect((await send('renders', b)).status).toBe(409)
+  expect(videoCalls).toHaveLength(index + 1)
+}, 15000)
+
+test('background MP4 cancellation stops media access, clears parts and revokes the job capability', async () => {
+  await setupVideo()
+  const index = videoCalls.length,
+    b = createFilmJob()
+  const active = await json('renders', b)
+  const call = await submitted(index)
+  expect((await call('get=manifest')).ok).toBe(true)
+  expect((await send('renders', { action: 'remove', id: b.id })).status).toBe(409)
+  await json('renders', { action: 'cancel', id: b.id })
+  expect((await call('get=input&index=0')).status).toBe(410)
+  expect(await (await call('send=progress', { value: 23 })).json()).toEqual({ stop: true })
+  expect((await call('send=error', { error: 'stopped' })).ok).toBe(true)
+  expect((await call('get=manifest')).status).toBe(401)
+  expect(await json('renders')).toMatchObject({
+    entries: [],
+    busy: false,
+    remaining: active.remaining + active.minutes - 1,
+  })
+})
+test('background MP4 failures have bounded, actionable messages and cannot overwrite a retry', async () => {
+  await setupVideo()
+  const index = videoCalls.length,
+    b = createFilmJob()
+  await json('renders', b)
+  const call = await submitted(index)
+  expect((await call('send=error', { error: 'url + user data' })).ok).toBe(true)
+  const state = await json('renders')
+  expect(state.entries[0].phase).toBe('error')
+  expect(JSON.stringify(state)).not.toContain('user data')
+  const second = createFilmJob()
+  await json('renders', second)
+  const current = await submitted(index + 1)
+  expect((await call('send=error', { error: 'timeout' })).status).toBe(401)
+  expect((await current('send=error', { error: 'audio' })).ok).toBe(true)
+  expect((await json('renders')).entries[0].error).toContain('WAV')
+  for (const { id } of [b, second]) await json('renders', { action: 'remove', id })
 })

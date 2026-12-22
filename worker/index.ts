@@ -24,6 +24,7 @@ import {
   uncertainWrite,
 } from './recovery'
 import { Media } from './media'
+import { VideoStore } from './renders'
 import { DurableObject } from 'cloudflare:workers'
 import {
   JAPAN,
@@ -75,6 +76,7 @@ type Env = {
   ACCESS_HASH: string
   VAULT_KEY: string
   STUDIO_REMOTE?: string
+  RENDER_SERVICE?: string
 } & Record<`SALES_${string}`, string>
 type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
 type StoreRow = { v: string }
@@ -150,6 +152,16 @@ export class Studio extends DurableObject<Env> {
   sql = this.ctx.storage.sql
   media = new Media(this.ctx.storage)
   vault = new Vault(this.env.VAULT_KEY)
+  private videos = new VideoStore(
+    this.ctx.storage,
+    this.media,
+    this.vault,
+    this.env.RENDER_SERVICE,
+    (group) => {
+      const p = this.profile(group)
+      if (p.secrets.catalog) return this.secret(p, 'catalog')
+    },
+  )
   private salesCache = new SalesCache()
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -346,6 +358,11 @@ export class Studio extends DurableObject<Env> {
         paired ? 'qr' : 'code',
       )
       return reply(state(), 200, { 'Set-Cookie': cookieFor(secret, ttl / 1000) })
+    }
+    if (path === 'render-task') {
+      const response = await this.videos.callback(req, q)
+      if (post && ['finish', 'error'].includes(q.get('send') || '')) await this.schedule()
+      return response
     }
     const session = sid ? await digest(sid + this.env.ACCESS_HASH) : ''
     check(
@@ -551,6 +568,17 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'renders') {
+      this.videos.expire()
+      if (!post && q.has('id'))
+        return this.videos.video(p.group, q.get('id')!, req.headers.get('Range'), q.has('download'))
+      if (post) {
+        await this.videos.change(req, p.group)
+        this.ctx.waitUntil(this.videos.dispatch().finally(() => this.schedule()))
+        await this.schedule()
+      }
+      return reply(this.videos.status(p.group))
+    }
     if (path === 'desktop/socket') return forward(req, this.get<Desk>('desktop'), session, p.id, this.vault)
     if (path === 'desktop') {
       if (!post) {
@@ -1711,6 +1739,8 @@ export class Studio extends DurableObject<Env> {
       .filter((x) => x.syncAuto)
       .map((x) => (x.syncAt || 0) + 900000)
     if (next) work.push(next.next)
+    const video = this.videos.next()
+    if (video) work.push(video)
     const row = this.get<Desk>('desktop')
     if (row) work.push(Math.min(row.until, row.retry || Infinity))
     for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
@@ -1757,6 +1787,8 @@ export class Studio extends DurableObject<Env> {
   async alarm() {
     try {
       const now = Date.now()
+      this.videos.expire()
+      this.ctx.waitUntil(this.videos.dispatch().finally(() => this.schedule()))
       const desk = this.get<Desk>('desktop')
       if (desk && (desk.until <= now || (desk.retry && desk.retry <= now))) {
         if (desk.phase === 'preparing') this.put('desktop-error', desk.session)

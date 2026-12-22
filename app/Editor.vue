@@ -40,6 +40,9 @@ import {
   Expand,
   Shrink,
   CloudCheck,
+  CloudDownload,
+  CloudUpload,
+  MonitorSmartphone,
   Settings2,
   Sparkles,
   Image as ImageIcon,
@@ -97,9 +100,22 @@ import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
+import CloudVideos from './CloudVideos.vue'
+import { useCloudVideo } from './cloudVideo'
+import { videoProblem, exportLimit } from '../shared/renders'
 import type { MaskShot } from './sequence'
 
 const group = profile.value
+const cloud = useCloudVideo(group.id)
+const {
+  list: videos,
+  entries: exportsList,
+  active: activeVideo,
+  changing: submitting,
+  error: cloudError,
+  pending: unconfirmed,
+} = cloud
+const background = ref(false)
 const project = ref<Film>({ format: '9:16', clips: [clip()] })
 const id = ref<string>(crypto.randomUUID()),
   name = ref('Nouveau montage'),
@@ -1119,14 +1135,32 @@ function applyTiming(durations: number[]) {
     nextTick(() => document.querySelector('.monitor')?.scrollIntoView({ block: 'start' }))
   notify('Durées calées sur le rythme. Annuler rétablit le montage précédent.')
 }
+const exportPlan = computed(() => ({ film: project.value, quality: quality.value, fps: fps.value }))
+const cloudProblem = computed(() => videoProblem(exportPlan.value))
+function showVideos() {
+  pause()
+  modal.value = 'videos'
+  void cloud.refresh()
+}
+async function submitVideo() {
+  if (submitting.value || cloudProblem.value || unconfirmed.value) return
+  const ok = await cloud.start(exportPlan.value, normalizedName.value)
+  if ((ok || unconfirmed.value) && editing && modal.value === 'export') showVideos()
+}
 function startExport() {
   pause()
+  background.value = false
+  void cloud.refresh()
   modal.value = 'export'
   exportError.value = ''
   progress.value = 0
   if (outputUrl.value) URL.revokeObjectURL(outputUrl.value)
   outputUrl.value = ''
   outputFile.value = undefined
+}
+function anotherVideo() {
+  startExport()
+  background.value = true
 }
 async function render() {
   rendering.value = true
@@ -1229,6 +1263,15 @@ onUnmounted(() => {
         <div class="row">
           <h1>Montage</h1>
           <span class="tag gray">{{ seconds(length) }} s</span>
+          <button
+            v-if="exportsList.length || unconfirmed"
+            class="tag video-access"
+            @click="showVideos"
+            aria-label="Mes exports"
+          >
+            <LoaderCircle v-if="activeVideo" class="spin" /><CloudDownload v-else />
+            {{ activeVideo ? 'Export ' + activeVideo.percent + ' %' : 'Mes exports' }}
+          </button>
         </div>
         <div class="row projectTitle">
           <input
@@ -2073,22 +2116,49 @@ onUnmounted(() => {
         <p class="warn" v-if="saveIssue">{{ saveIssue }}</p>
       </div>
     </Modal>
+    <CloudVideos
+      v-if="modal === 'videos'"
+      :cloud="cloud"
+      :group="group.id"
+      @close="close"
+      @create="anotherVideo"
+    />
     <Modal title="Exporter la vidéo" v-if="modal === 'export'" @close="close">
       <div class="stack">
         <template v-if="!outputUrl">
+          <div class="tabs export-tabs" v-if="videos?.available || background">
+            <button
+              :disabled="rendering || submitting"
+              :aria-pressed="!background"
+              :class="{ active: !background }"
+              @click="background = false"
+            >
+              <MonitorSmartphone />Cet appareil
+            </button>
+            <button
+              :disabled="rendering || submitting"
+              :aria-pressed="background"
+              :class="{ active: background }"
+              @click="background = true"
+            >
+              <CloudUpload />En arrière-plan
+            </button>
+          </div>
           <div class="row between">
-            <b>{{ name }}</b><span class="tag">{{ project.format }} · {{ seconds(length) }}</span>
+            <b class="truncate">{{ name }}</b><span class="tag"
+              >{{ project.format }} · {{ seconds(length) }} s</span
+            >
           </div>
           <div class="fields">
             <label
-              >Résolution<select v-model.number="quality" :disabled="rendering">
+              >Résolution<select v-model.number="quality" :disabled="rendering || submitting">
                 <option :value="540">540p</option>
                 <option :value="720">720p HD</option>
                 <option :value="1080">1080p Full HD</option>
               </select></label
             >
             <label
-              >Images par seconde<select v-model.number="fps" :disabled="rendering">
+              >Images par seconde<select v-model.number="fps" :disabled="rendering || submitting">
                 <option :value="24">24</option>
                 <option :value="30">30</option>
                 <option :value="60">60</option>
@@ -2099,18 +2169,62 @@ onUnmounted(() => {
             {{ size(project.format, quality).join(' × ') }} pixels ·
             {{ project.audio ? 'Avec piste audio' : 'Sans piste audio' }}
           </p>
-          <p class="note">
-            L’export s’effectue sur cet appareil. Garde cet onglet ouvert. Le format sera MP4 ou WebM selon
-            les codecs disponibles.
-          </p>
-          <template v-if="rendering"
-            ><progress :value="progress" max="1" />
-            <div class="row between">
-              <b>{{ Math.round(progress * 100) }} %</b><button @click="controller?.abort()">Arrêter</button>
-            </div></template
-          >
-          <button v-else class="primary" @click="render"><Download />Générer la vidéo</button>
-          <p class="warn" v-if="exportError">{{ exportError }}</p>
+          <template v-if="background && videos">
+            <p class="note">
+              Une machine privée chez Modal calcule le MP4. Une fois l’export lancé, tu peux fermer l’onglet.
+              La vidéo reste disponible 24 h dans Mes exports.
+            </p>
+            <div class="stack tight">
+              <div class="row between">
+                <b>Temps de calcul</b><span class="tag">{{ videos.remaining }} / {{ videos.limit }} min</span>
+              </div>
+              <small
+                >Sur 30 jours glissants. Chaque export réserve {{ videos.minutes }} min. Après confirmation,
+                seules les minutes entamées sont décomptées.</small
+              >
+            </div>
+            <p v-if="cloudError" class="warn" role="alert">{{ cloudError }}</p>
+            <p v-if="videos.busy" class="muted">
+              Un export est en cours. Tu pourras en lancer un autre dès qu’il sera terminé.
+            </p>
+            <p v-else-if="exportsList.length >= exportLimit" class="muted">
+              Supprime une vidéo pour libérer une place.
+            </p>
+            <p v-else-if="videos.remaining < videos.minutes" class="warn">
+              Temps insuffisant. Prochain créneau prévu le {{ videos.next ? stamp(videos.next) : '—' }}.
+            </p>
+            <p v-else-if="cloudProblem" class="warn">{{ cloudProblem }}</p>
+            <button
+              v-else-if="!unconfirmed"
+              class="primary"
+              :disabled="submitting || adding"
+              @click="submitVideo"
+            >
+              <LoaderCircle class="spin" v-if="submitting" /><CloudUpload v-else />
+              {{ submitting ? 'Envoi en cours…' : 'Lancer le MP4' }}
+            </button>
+            <button v-if="exportsList.length || unconfirmed" @click="showVideos" :disabled="submitting">
+              <CloudDownload />Mes exports · {{ exportsList.length }}
+            </button>
+            <button v-else-if="cloudError" @click="cloud.refresh"><RefreshCw />Actualiser</button>
+          </template>
+          <template v-else>
+            <p class="note">
+              L’export s’effectue sur cet appareil. Garde cet onglet ouvert. Le format sera MP4 ou WebM selon
+              les codecs disponibles.
+            </p>
+            <template v-if="rendering"
+              ><progress :value="progress" max="1" />
+              <div class="row between">
+                <b>{{ Math.round(progress * 100) }} %</b><button @click="controller?.abort()">Arrêter</button>
+              </div></template
+            >
+            <button v-else class="primary" @click="render"><Download />Générer la vidéo</button>
+            <p class="warn" v-if="exportError">{{ exportError }}</p>
+            <button v-if="!videos && cloudError && !rendering" @click="cloud.refresh">
+              <RefreshCw />Vérifier l’export à distance
+            </button>
+          </template>
         </template>
         <template v-else>
           <video :src="outputUrl" controls playsinline />
@@ -2127,6 +2241,29 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.video-access {
+  min-height: 30px;
+  border: 0;
+  max-width: 142px;
+  box-shadow: none;
+}
+.export-tabs {
+  width: 100%;
+}
+.export-tabs button {
+  flex: 1;
+  min-height: 37px;
+  gap: 6px;
+  padding: 4px 8px;
+}
+@media (max-width: 390px) {
+  .export-tabs button svg {
+    display: none;
+  }
+  .video-access {
+    padding: 4px 6px;
+  }
+}
 .editor .heading {
   margin-bottom: 20px;
 }
