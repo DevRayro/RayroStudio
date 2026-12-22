@@ -34,6 +34,7 @@ import {
   Check,
   X,
   ChevronRight,
+  History,
   Link2,
   Scissors,
   RotateCcw,
@@ -103,6 +104,7 @@ import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
 import CameraControls from './CameraControls.vue'
+import ProjectVersions from './ProjectVersions.vue'
 import BackdropControls from './BackdropControls.vue'
 import { copyBackdrop } from '../shared/backdrop'
 import { divideShot, copyCamera } from '../shared/motion'
@@ -179,6 +181,15 @@ const projects = ref<DocumentItem[]>([]),
   synced = ref(''),
   saveIssue = ref(''),
   removeId = ref('')
+const previousProject = ref<DocumentItem>()
+const recovered = ref(0)
+const removeBusy = ref(false)
+watch(modal, (value) => {
+  if (value !== 'projects') {
+    previousProject.value = undefined
+    removeId.value = ''
+  }
+})
 const undoStack = shallowRef<string[]>([]),
   redoStack = shallowRef<string[]>([])
 const moving = ref(-1),
@@ -1092,6 +1103,17 @@ async function refresh() {
     saveIssue.value = (e as Error).message
   }
 }
+async function writeProject(doc: Record<string, unknown>) {
+  const payload = { ...doc, safeRetry: true }
+  try {
+    return await api<DocumentItem>('projects', payload, group.id)
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    if (document.hidden || !navigator.onLine || (status && status < 500)) throw e
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 750))
+    return api<DocumentItem>('projects', payload, group.id)
+  }
+}
 async function save(explicit = true, copy = false) {
   if (saving.value || (!explicit && !dirty.value)) return
   clearTimeout(autosave)
@@ -1101,20 +1123,17 @@ async function save(explicit = true, copy = false) {
     title = normalizedName.value,
     original = id.value
   try {
-    const saved = await api<DocumentItem>(
-      'projects',
-      {
-        id: copy ? crypto.randomUUID() : original,
-        name: title,
-        data: JSON.parse(snapshot),
-        version: copy ? 0 : version.value,
-      },
-      group.id,
-    )
+    const saved = await writeProject({
+      id: copy ? crypto.randomUUID() : original,
+      name: title,
+      data: JSON.parse(snapshot),
+      version: copy ? 0 : version.value,
+    })
     if (original !== id.value) return
     revisionDocs++
     id.value = saved.id
     version.value = saved.version
+    recovered.value = 0
     synced.value = snapshot + title
     projects.value = [saved, ...projects.value.filter((x) => x.id !== saved.id)]
     if (explicit) notify('Montage enregistré dans le cloud.')
@@ -1126,7 +1145,7 @@ async function save(explicit = true, copy = false) {
       autosave = window.setTimeout(() => save(false), 1500)
   }
 }
-async function openDoc(doc?: DocumentItem) {
+async function openDoc(doc?: DocumentItem, source = 0) {
   pause()
   if (saving.value) return
   if (dirty.value) {
@@ -1139,6 +1158,7 @@ async function openDoc(doc?: DocumentItem) {
   removeId.value = ''
   saveIssue.value = ''
   suppress = true
+  recovered.value = source
   project.value = doc ? JSON.parse(JSON.stringify(doc.data)) : { format: '9:16', clips: [clip()] }
   id.value = doc?.id || crypto.randomUUID()
   name.value = doc?.name || 'Nouveau montage'
@@ -1152,15 +1172,29 @@ async function openDoc(doc?: DocumentItem) {
   await nextTick()
   suppress = false
 }
+function recoverFilm(doc: DocumentItem) {
+  const suffix = ' · v' + doc.version
+  return openDoc(
+    { ...doc, version: 0, id: crypto.randomUUID(), name: doc.name.slice(0, 70 - suffix.length) + suffix },
+    doc.version,
+  )
+}
+function recoverClip(c: Clip) {
+  if (project.value.clips.length >= 60 || saving.value) return
+  add(c)
+  modal.value = ''
+  notify('Plan récupéré. Annuler retire uniquement la copie.')
+}
 async function removeDoc(d: DocumentItem) {
-  if (saving.value) return
+  if (saving.value || removeBusy.value) return
   if (removeId.value !== d.id) {
     removeId.value = d.id
     return
   }
   if (d.id === id.value) clearTimeout(autosave)
+  removeBusy.value = true
   try {
-    await api('projects', { id: d.id, version: d.version, remove: true }, group.id)
+    await writeProject({ id: d.id, version: d.version, remove: true })
     if (d.id === id.value) {
       clearTimeout(autosave)
       synced.value = json.value + normalizedName.value
@@ -1169,6 +1203,8 @@ async function removeDoc(d: DocumentItem) {
     await refresh()
   } catch (e) {
     saveIssue.value = (e as Error).message
+  } finally {
+    removeBusy.value = false
   }
 }
 async function music(f?: File) {
@@ -1387,6 +1423,12 @@ onUnmounted(() => {
           <Download />Exporter
         </button>
       </div>
+    </div>
+    <div v-if="recovered && !saveIssue" class="note row wraprow section">
+      <History /><span class="grow"
+        >Copie de la version {{ recovered }}. Le montage d’origine est conservé.</span
+      >
+      <button :disabled="saving" @click="save()">Enregistrer cette copie</button>
     </div>
     <div class="warn row section" v-if="saveIssue">
       {{ saveIssue }}<button @click="save(true, true)">Sauver une copie</button>
@@ -2116,11 +2158,29 @@ onUnmounted(() => {
       @close="close"
       @insert="insertSeries"
     />
-    <Modal title="Mes projets" v-if="modal === 'projects'" @close="close">
-      <div class="stack">
-        <button class="primary" @click="openDoc()" :disabled="saving"><Plus />Nouveau montage</button>
+    <Modal
+      :title="previousProject ? 'Historique du montage' : 'Mes projets'"
+      v-if="modal === 'projects'"
+      @close="close"
+    >
+      <ProjectVersions
+        v-if="previousProject"
+        :project="previousProject"
+        :pid="group.id"
+        :image="displayItem"
+        :busy="saving"
+        :target="normalizedName"
+        :full="project.clips.length >= 60"
+        @back="previousProject = undefined"
+        @copy="recoverFilm"
+        @insert="recoverClip"
+      />
+      <div class="stack" v-else>
+        <button class="primary" @click="openDoc()" :disabled="saving || removeBusy">
+          <Plus />Nouveau montage
+        </button>
         <div class="row doc" v-for="d in projects" :key="d.id">
-          <button class="row grow" @click="openDoc(d)" :disabled="saving">
+          <button class="row grow" @click="openDoc(d)" :disabled="saving || removeBusy">
             <img
               v-if="displayItem(d.data.clips[0])"
               :src="displayItem(d.data.clips[0])"
@@ -2130,26 +2190,44 @@ onUnmounted(() => {
             /><Clapperboard v-else /><span class="grow truncate"
               >{{ d.name
               }}<small
-                >{{ d.data.clips.length }} plans · {{ seconds(total(d.data)) }} ·
-                {{ stamp(d.modified) }}</small
+                >{{ d.data.clips.length }} {{ d.data.clips.length === 1 ? 'plan' : 'plans' }} ·
+                {{ seconds(total(d.data)) }} · {{ stamp(d.modified) }}</small
               ></span
             ><ChevronRight />
           </button>
           <button
+            class="icon"
+            title="Historique du montage"
+            :aria-label="'Historique de ' + d.name"
+            :disabled="removeBusy"
+            @click="
+              () => {
+                removeId = ''
+                previousProject = d
+              }
+            "
+          >
+            <History />
+          </button>
+          <button
             class="ghost danger"
-            :disabled="saving"
+            :disabled="saving || removeBusy"
             :aria-label="'Supprimer ' + d.name"
             @click="removeDoc(d)"
           >
             <Trash2 />{{ removeId === d.id ? 'Confirmer' : '' }}
           </button>
+          <small v-if="removeId === d.id" class="remove-info"
+            >Confirmer efface aussi les versions de ce projet.
+            <button class="plain" :disabled="removeBusy" @click="removeId = ''">Annuler</button></small
+          >
         </div>
         <p v-if="!projects.length" class="note">
           Les modifications sont enregistrées automatiquement pour retrouver tes montages sur tes autres
           appareils.
         </p>
-        <p class="warn" v-if="saveIssue">{{ saveIssue }}</p>
       </div>
+      <p class="warn" v-if="saveIssue">{{ saveIssue }}</p>
     </Modal>
     <CloudVideos
       v-if="modal === 'videos'"
@@ -2472,6 +2550,21 @@ onUnmounted(() => {
 }
 .saved {
   overflow: auto;
+}
+.doc {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.doc button:first-child {
+  min-width: 100px;
+  flex-basis: 0;
+}
+.remove-info {
+  width: 100%;
+  line-height: 1.55;
+}
+.doc:has(.remove-info) button:first-child {
+  flex-basis: 100%;
 }
 .saved button,
 .doc button {

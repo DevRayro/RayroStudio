@@ -3,7 +3,8 @@ import { costLedger } from './costLedger'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
-import { fileId, validateFilm, requireBackdrops } from './project'
+import { fileId } from './project'
+import { projectHistory, saveProject } from './projectHistory'
 import {
   control,
   preparationLimit,
@@ -1060,6 +1061,7 @@ export class Studio extends DurableObject<Env> {
       check(b.confirm === p.group)
       return reply(await saleSchedule(numeric(b.id), p, await this.secret(p, 'market'), Number(b.start)))
     }
+    if (path === 'project-history' && !post) return reply(projectHistory(this.sql, p.group, q))
     if (path === 'projects') {
       if (!post) {
         const docs = this.sql
@@ -1069,31 +1071,7 @@ export class Studio extends DurableObject<Env> {
         return reply(docs.sort((a, b) => b.modified - a.modified))
       }
       const b = await jsonBody(req, 1_400_000)
-      check(fileId.test(b.id))
-      const previous = this.sql
-        .exec<StoreRow>('SELECT v FROM docs WHERE g=? AND id=?', p.group, b.id)
-        .toArray()[0]
-      const version = previous ? JSON.parse(previous.v).version : 0
-      check(
-        (b.version || 0) === version,
-        'Ce montage a changé sur un autre appareil. Recharge ou enregistre une copie.',
-        409,
-      )
-      if (b.remove) {
-        this.sql.exec('DELETE FROM docs WHERE g=? AND id=?', p.group, b.id)
-        return reply({ ok: true })
-      }
-      validateFilm(b.data)
-      requireBackdrops(b.data, this.sql)
-      const doc = {
-        id: b.id,
-        name: limited(b.name, 70, 1),
-        version: version + 1,
-        modified: now,
-        data: b.data,
-      }
-      this.sql.exec('INSERT OR REPLACE INTO docs VALUES(?,?,?)', p.group, b.id, JSON.stringify(doc))
-      return reply(doc)
+      return reply(saveProject(this.ctx.storage, p.group, b, Date.now()))
     }
     if (path === 'accessory' && !post) {
       const id = q.get('id') || ''

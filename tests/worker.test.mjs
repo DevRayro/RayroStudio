@@ -1905,3 +1905,58 @@ test('item costs stay scoped and changes are atomic, versioned and safe to retry
   expect(await json(path)).toEqual(removed)
   expect(await json('item-costs?p=452')).toEqual([])
 })
+
+test('film history survives retries, preserves a removed shot and disappears with its parent', async () => {
+  const left = { ...clip(), title: 'One' },
+    right = { ...clip(), title: 'Retired' }
+  const id = randomUUID(),
+    path = 'project-history?id=' + id
+  const doc = {
+    safeRetry: true,
+    id,
+    name: 'Rayro',
+    version: 0,
+    data: { format: '1:1', clips: [left, right] },
+  }
+  const before = await json('projects', doc)
+  expect(await json('projects', doc)).toEqual(before)
+  expect(await json(path)).toMatchObject({ current: { version: 1 }, versions: [] })
+  doc.data.clips.pop()
+  doc.version = 1
+  const next = await json('projects', doc)
+  expect(next.version).toBe(2)
+  expect(await json('projects', doc)).toEqual(next)
+  expect(await json('projects', { ...doc, version: 2 })).toEqual(next)
+  expect((await send('projects', { ...doc, name: 'Stale' })).status).toBe(409)
+  expect((await send(path, undefined, {}, '')).status).toBe(401)
+  await json('profile', { group: '615' })
+  expect((await send(path + '&p=615')).status).toBe(404)
+  expect((await send(path + '&version=1&p=615')).status).toBe(404)
+  expect((await send(path + '&version=-1')).status).toBe(400)
+  expect((await send(path + '&version=0')).status).toBe(400)
+  expect((await send(path + '&version=2')).status).toBe(404)
+  for (let v = 2; v < 19; v++) {
+    left.text = 'Test ' + v
+    const saved = await json('projects', { ...doc, version: v })
+    expect(saved.version).toBe(v + 1)
+  }
+  const list = await json(path)
+  expect(list.versions).toHaveLength(12)
+  expect(list.current).toMatchObject({ version: 19, count: 1 })
+  expect(list.versions[0].version).toBe(18)
+  expect(list.versions.at(-1)).toMatchObject({ version: 1, count: 2, missing: 1 })
+  const former = await json(path + '&version=1')
+  expect(former).toEqual(before)
+  const copied = await json('projects', { ...former, id: randomUUID(), version: 0, name: 'Copy' })
+  expect(copied.data.clips[1].title).toBe('Retired')
+  const drop = { id, remove: true, version: 19, safeRetry: true }
+  expect((await send('projects', { ...drop, version: 17 })).status).toBe(409)
+  expect(await json('projects', drop)).toEqual({ ok: true })
+  expect(await json('projects', drop)).toEqual({ ok: true })
+  expect((await send(path + '&version=1')).status).toBe(404)
+  expect((await send(path)).status).toBe(404)
+  expect((await send('projects', { ...doc, version: 18 })).status).toBe(409)
+  expect((await send('projects', { ...before, version: 0, safeRetry: true })).status).toBe(409)
+  expect(await json('projects')).toEqual([copied])
+  await json('projects', { id: copied.id, version: 1, remove: true })
+})
