@@ -10,6 +10,22 @@ export type MaskBatch = {
   items: BatchRow[]
 }
 export type StepTime = 'together' | 'hour' | 'day' | 'twoDays' | 'week'
+export type BatchPlan = {
+  id: string
+  batch: string
+  profile: string
+  place: string
+  universe: string
+  action: 'draft' | 'now' | 'later'
+  items: { id: string; current: 'scheduled' | 'draft'; due: number; next?: number }[]
+}
+export const paceOptions: { value: StepTime; label: string }[] = [
+  { value: 'together', label: 'À la suite' },
+  { value: 'hour', label: 'Un par heure' },
+  { value: 'day', label: 'Un par jour' },
+  { value: 'twoDays', label: 'Un tous les deux jours' },
+  { value: 'week', label: 'Un par semaine' },
+]
 const increments = { together: 0, hour: 0, day: 1, twoDays: 2, week: 7 }
 
 // A day is the same local wall time tomorrow, even over daylight-saving changes.
@@ -34,7 +50,10 @@ export function batchTime(value: string, step: StepTime, position: number) {
   if (step === 'hour') return first + position * 3600000
   const date = new Date(first)
   date.setDate(date.getDate() + increments[step] * position)
-  return date.getHours() === new Date(first).getHours() ? date.getTime() : NaN
+  const baseline = new Date(first)
+  return date.getHours() === baseline.getHours() && date.getMinutes() === baseline.getMinutes()
+    ? date.getTime()
+    : NaN
 }
 export function nameFromTexture(file: string) {
   return file

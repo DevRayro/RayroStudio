@@ -16,6 +16,7 @@ export const auth = ref(false),
   loading = ref(true)
 export const pendingItem = ref('')
 export const pendingDesign = ref<Job>()
+export const pendingBatch = ref<Job[]>()
 export const screen = ref('analytics')
 export function navigate(next: string) {
   location.hash = next
@@ -23,13 +24,23 @@ export function navigate(next: string) {
   window.scrollTo({ top: 0, behavior: 'instant' })
 }
 export function editItem(id: string) {
+  pendingBatch.value = undefined
   pendingDesign.value = undefined
   pendingItem.value = id
   navigate('video')
 }
 export function editDesign(job: Job) {
+  pendingBatch.value = undefined
   pendingItem.value = ''
   pendingDesign.value = job
+  navigate('video')
+}
+export function editBatch(jobs: Job[]) {
+  if (!jobs.length || jobs.some((j) => j.profile !== current.value || j.step === 'cancelled' || !j.texture))
+    return
+  pendingDesign.value = undefined
+  pendingItem.value = ''
+  pendingBatch.value = jobs
   navigate('video')
 }
 let notice = 0
@@ -92,6 +103,7 @@ export async function loadCatalog(force = false) {
 export function activate(id: string) {
   const next = profiles.value.find((p) => p.id === id) || profiles.value[0]
   if (current.value !== next.id) {
+    pendingBatch.value = undefined
     pendingItem.value = ''
     pendingDesign.value = undefined
   }

@@ -50,6 +50,8 @@ import { appointment, nameFromTexture } from '../shared/batches'
 import AccessoryFile from './AccessoryFile.vue'
 import RemoteStudio from './RemoteStudio.vue'
 import BatchMasks from './BatchMasks.vue'
+import QueueTools from './QueueTools.vue'
+import { initialQueue, selectJobs, archived } from './queue'
 import { JAPAN } from '../shared/model'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
@@ -65,6 +67,7 @@ function chooseTextures(files?: FileList | null) {
 async function batchReady(added: Job[]) {
   bulk.value = undefined
   jobs.value = [...added, ...jobs.value.filter((x) => !added.some((y) => y.id === x.id))]
+  focusBatch(added[0].batch?.id)
   view.value = 'jobs'
   const many = added.length > 1
   notify(
@@ -107,7 +110,6 @@ const showOptions = ref(false),
   showLibrary = ref(false),
   search = ref('')
 const view = ref('new'),
-  showPast = ref(false),
   action = ref(''),
   target = ref<Job>(),
   err = ref(''),
@@ -234,10 +236,30 @@ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const list = computed(() =>
   masks.value.filter((x) => x.name.toLowerCase().includes(search.value.toLowerCase())),
 )
-const visible = computed(() =>
-  jobs.value.filter((x) => showPast.value || !['cancelled', 'archived'].includes(x.step)),
+const filters = ref(initialQueue())
+const queue = computed(() => selectJobs(jobs.value, filters.value))
+const limit = ref(18)
+const visible = computed(() => queue.value.results.slice(0, limit.value))
+const ongoing = computed(() => jobs.value.filter((x) => !archived(x)).length)
+watch(filters, () => (limit.value = 18), { deep: true })
+watch(
+  () => filters.value.past,
+  (past) => {
+    if (!past && ['cancelled', 'archived'].includes(filters.value.state)) filters.value.state = 'all'
+  },
 )
-const ongoing = computed(() => jobs.value.filter((x) => !['cancelled', 'archived'].includes(x.step)).length)
+function windowTop() {
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+function focusBatch(id = '') {
+  filters.value = { ...initialQueue(), batch: id, past: id ? filters.value.past : false }
+}
+async function planned(revised: Job[]) {
+  const changes = new Map(revised.map((j) => [j.id, j]))
+  jobs.value = jobs.value.map((j) => changes.get(j.id) || j)
+  notify('Calendrier de la série actualisé.')
+  await refresh()
+}
 const states: Record<Step, string> = {
   draft: 'Brouillon',
   scheduled: 'Programmé',
@@ -256,13 +278,23 @@ const states: Record<Step, string> = {
 }
 let timer = 0,
   live = true,
-  readRevision = 0
+  readRevision = 0,
+  refreshedAt = 0
+function resumeQueue() {
+  if (live && !document.hidden && !historyBusy.value && Date.now() - refreshedAt > 3000) void refresh()
+}
+watch(view, (v) => {
+  if (v === 'jobs') resumeQueue()
+})
 async function refresh() {
   const revision = ++readRevision
   historyBusy.value = true
   try {
     const data = await api<Job[]>('jobs', undefined, group.id)
-    if (revision === readRevision) jobs.value = data
+    if (revision === readRevision) {
+      jobs.value = data
+      refreshedAt = Date.now()
+    }
   } catch (e) {
     if (revision === readRevision) notify(e)
   } finally {
@@ -270,17 +302,20 @@ async function refresh() {
   }
 }
 onMounted(() => {
+  document.addEventListener('visibilitychange', resumeQueue)
   void refresh()
   timer = window.setInterval(() => {
     if (
       live &&
       !historyBusy.value &&
       !document.hidden &&
-      jobs.value.some(
-        (x) =>
-          !['ready', 'error', 'draft', 'cancelled', 'archived'].includes(x.step) ||
-          (x.nextCheck && Date.now() >= x.nextCheck),
-      )
+      ((view.value === 'jobs' && Date.now() - refreshedAt >= 60000) ||
+        jobs.value.some(
+          (x) =>
+            !['ready', 'error', 'draft', 'cancelled', 'archived', 'scheduled'].includes(x.step) ||
+            (x.step === 'scheduled' && x.due <= Date.now()) ||
+            (x.nextCheck && Date.now() >= x.nextCheck),
+        ))
     )
       void refresh()
   }, 7000)
@@ -291,6 +326,7 @@ onActivated(() => {
 })
 onDeactivated(() => (live = false))
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', resumeQueue)
   clearInterval(timer)
   if (preview.value) URL.revokeObjectURL(preview.value)
 })
@@ -413,6 +449,7 @@ async function finishSubmission() {
     resetModel()
     name.value = description.value = autoName = ''
     schedule.value = false
+    focusBatch()
     view.value = 'jobs'
     await refresh()
     notify(
@@ -830,23 +867,55 @@ watch(itemId, () => {
           </button>
         </div>
         <label class="row"
-          ><input type="checkbox" v-model="showPast" /> Voir les archives et annulations</label
+          ><input type="checkbox" v-model="filters.past" /> Voir les archives et annulations</label
         >
       </div>
-      <div v-if="!visible.length" class="empty card">
+      <QueueTools
+        :list="queue"
+        :profile="group"
+        :jobs="jobs"
+        v-model="filters"
+        @reload="refresh"
+        @done="planned"
+      />
+      <div
+        v-if="!visible.length && (filters.query || filters.state !== 'all' || filters.batch)"
+        class="empty card"
+      >
+        <CalendarClock />
+        <h2>Aucun résultat</h2>
+        <button @click="focusBatch()">Réinitialiser la file</button>
+      </div>
+      <div v-else-if="!visible.length" class="empty card">
         <CalendarClock />
         <h2>Aucun masque en attente</h2>
         <p>Retrouve ici les brouillons, les préparations planifiées et les copies à soumettre.</p>
         <button @click="view = 'new'"><Plus />Créer un masque</button>
       </div>
-      <div class="card pad stack" v-for="j in visible" :key="j.id">
+      <div class="card pad stack entry" v-for="j in visible" :key="j.id">
         <div class="row between wraprow">
           <div class="row grow">
-            <img v-if="thumb(j)" :src="thumb(j)" class="swatch" />
+            <img v-if="thumb(j)" :src="thumb(j)" class="swatch" loading="lazy" decoding="async" alt="" />
             <div class="grow">
               <h2>{{ j.name }}</h2>
-              <small v-if="j.batch">Série · {{ j.batch.index }} sur {{ j.batch.count }}</small>
-              <small>{{ stamp(j.due) }} · {{ group.groupName }} · FaceAccessory</small>
+              <button
+                type="button"
+                class="plain batchLink"
+                v-if="j.batch && filters.batch !== j.batch.id"
+                @click="
+                  () => {
+                    focusBatch(j.batch?.id)
+                    windowTop()
+                  }
+                "
+              >
+                Voir la série · {{ j.batch.index }} sur {{ j.batch.count }} <ChevronRight />
+              </button>
+              <small v-else-if="j.batch">Série · {{ j.batch.index }} sur {{ j.batch.count }}</small>
+              <small
+                >{{ j.step === 'draft' ? 'Créé le ' + stamp(j.created) : stamp(j.due) }} ·
+                {{ group.groupName }} · FaceAccessory</small
+              >
             </div>
           </div>
           <span
@@ -966,6 +1035,9 @@ watch(itemId, () => {
           </button>
         </div>
       </div>
+      <button v-if="queue.results.length > limit" @click="limit += 18">
+        Afficher la suite · {{ queue.results.length - limit }} restants
+      </button>
     </section>
     <Marketplace
       v-if="marketVisible"
@@ -1087,6 +1159,21 @@ watch(itemId, () => {
   </div>
 </template>
 <style scoped>
+.batchLink {
+  padding: 2px 0;
+  font-size: 12px;
+  min-height: 32px;
+}
+.batchLink svg {
+  width: 13px;
+}
+.entry img.swatch {
+  object-fit: cover;
+}
+.entry .row.wraprow > button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .bulk {
   color: var(--purple);
   font-size: 13px;

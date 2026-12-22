@@ -2,6 +2,7 @@ import { card, clip, type Clip, type EditItem, type Film } from './film'
 
 export type MaskShot = {
   source: 'collection' | 'workshop'
+  jobId?: string
   item: EditItem
 }
 

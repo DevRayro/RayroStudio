@@ -6,7 +6,13 @@ import { seconds, type Clip, type Film } from './film'
 import { blankOutfit, makeSequence, remainingShots, type MaskShot, type SequenceOptions } from './sequence'
 import { profile } from './state'
 
-const props = defineProps<{ film: Film; at: number; choices: MaskShot[]; loading: boolean }>()
+const props = defineProps<{
+  film: Film
+  at: number
+  choices: MaskShot[]
+  loading: boolean
+  initial?: string[]
+}>()
 const emit = defineEmits<{ close: []; insert: [clips: Clip[], start: number] }>()
 const base = computed(() => props.film.clips[props.at])
 const options = ref<SequenceOptions>({
@@ -20,11 +26,11 @@ const options = ref<SequenceOptions>({
   replace: blankOutfit(base.value),
 })
 const max = computed(() => remainingShots(props.film, options.value))
-const setup = ref(false)
-const source = ref<'collection' | 'workshop'>('collection')
+const setup = ref(!!props.initial?.length)
+const source = ref<'collection' | 'workshop'>(props.initial?.length ? 'workshop' : 'collection')
 const query = ref('')
 const error = ref('')
-const chosen = ref<string[]>([])
+const chosen = ref<string[]>((props.initial || []).map((id) => 'workshop-' + id))
 const list = ref<HTMLElement>()
 const stepTitle = ref<HTMLHeadingElement>()
 const pattern = (value: string) =>
@@ -32,7 +38,7 @@ const pattern = (value: string) =>
     .toLocaleLowerCase()
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
-const key = (x: MaskShot) => x.source + '-' + x.item.id
+const key = (x: MaskShot) => x.source + '-' + (x.jobId || x.item.id)
 const catalog = computed(() => new Map(props.choices.map((x) => [key(x), x])))
 const countLocal = computed(() => props.choices.filter((x) => x.source === 'collection').length)
 const filtered = computed(() => {

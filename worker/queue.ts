@@ -5,7 +5,14 @@ export function runnable(all: Job[], lock?: string) {
   // Finish all stages of a job before starting another copy from a newer place version.
   return (
     active.find((j) => j.id === lock) ||
-    active.sort((a, b) => Number(!!b.task) - Number(!!a.task) || a.next - b.next || a.created - b.created)[0]
+    active.sort(
+      (a, b) =>
+        Number(!!b.task) - Number(!!a.task) ||
+        a.next - b.next ||
+        a.created - b.created ||
+        (a.batch?.id || a.id).localeCompare(b.batch?.id || b.id) ||
+        (a.batch?.index || 0) - (b.batch?.index || 0),
+    )[0]
   )
 }
 export const matchingName = (a: string, b: string) =>

@@ -649,7 +649,62 @@ test('multiple PNGs enter the queue atomically and two requests schedule each ac
     batch: { id: batch.id, index: 1, count: 2 },
   })
   expect((await send('jobs/batch', { ...batch, items: [b, a] })).status).toBe(409)
+  const plan = {
+    profile: JAPAN,
+    place: profile.place,
+    universe: profile.universe,
+    batch: batch.id,
+    id: randomUUID(),
+    action: 'later',
+    items: both[0].map((j, i) => ({ id: j.id, current: j.step, due: j.due, next: t + 86400000 * (i + 1) })),
+  }
+  const [aa, bb] = plan.items
+  expect((await send('jobs/plan', plan, {}, '')).status).toBe(401)
+  expect((await send('jobs/plan?p=8', plan)).status).toBe(409)
+  for (const invalid of [
+    { items: [] },
+    { batch: randomUUID() },
+    { place: '888' },
+    { items: [bb, aa] },
+    { items: [aa, aa] },
+    { items: [aa, { ...bb, current: 'draft' }] },
+    { items: [aa, { ...bb, due: bb.due - 1 }] },
+    { items: [aa, { ...bb, next: 1 }] },
+    { items: [aa, { ...bb, next: undefined }] },
+    { action: 'draft' },
+  ]) {
+    expect([400, 409]).toContain((await send('jobs/plan', { ...plan, ...invalid })).status)
+    expect((await json('jobs')).find((j) => j.id === aa.id).due).toBe(t)
+  }
+  const replies = await Promise.all([json('jobs/plan', plan), json('jobs/plan', plan)])
+  expect(replies[0]).toEqual(replies[1])
+  expect(replies[0].map((j) => j.due)).toEqual([aa.next, bb.next])
+  expect((await send('jobs/plan', { ...plan, id: randomUUID() })).status).toBe(409)
+  expect((await send('jobs/plan', { ...plan, items: [aa] })).status).toBe(409)
+  const pause = {
+    ...plan,
+    id: randomUUID(),
+    action: 'draft',
+    items: [{ id: aa.id, current: 'scheduled', due: aa.next }],
+  }
+  const [paused] = await json('jobs/plan', pause)
+  expect(paused.step).toBe('draft')
+  expect((await json('jobs/plan', plan)).map((j) => j.step)).toEqual(['draft', 'scheduled'])
+  const beginAgain = {
+    ...plan,
+    id: randomUUID(),
+    items: [
+      { id: aa.id, current: 'draft', due: paused.due, next: t },
+      { id: bb.id, current: 'scheduled', due: bb.next, next: t + 1000 },
+    ],
+  }
+  const restarted = await json('jobs/plan', beginAgain)
+  expect(restarted.map((j) => j.due)).toEqual([t, t + 1000])
+  expect(restarted.every((j) => j.step === 'scheduled')).toBe(true)
+  expect((await json('jobs')).length).toBe(count + 2)
   for (const row of both[0]) await json('jobs', { id: row.id, action: 'cancel' })
+  expect((await json('jobs/plan', beginAgain)).every((j) => j.step === 'cancelled')).toBe(true)
+  expect((await send('jobs/plan', { ...plan, id: randomUUID() })).status).toBe(409)
   expect((await json('jobs/batch', batch)).every((j) => j.step === 'cancelled')).toBe(true)
   expect(requests.some((r) => r.form)).toBe(false)
 })

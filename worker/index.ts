@@ -1,4 +1,4 @@
-import { batchLimit, type MaskBatch } from '../shared/batches'
+import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { fileId, validateFilm } from './project'
 import {
   control,
@@ -1037,6 +1037,7 @@ export class Studio extends DurableObject<Env> {
       )
     }
     if (path === 'jobs/batch' && post) return reply(await this.createBatch(p.id, await jsonBody(req, 90000)))
+    if (path === 'jobs/plan' && post) return reply(await this.planBatch(p.id, await jsonBody(req, 12000)))
     if (path === 'jobs') {
       if (!post)
         return reply(
@@ -1271,6 +1272,85 @@ export class Studio extends DurableObject<Env> {
     })
     await this.schedule()
     return prepared
+  }
+
+  async planBatch(profileId: string, b: BatchPlan) {
+    check(
+      b &&
+        typeof b.id === 'string' &&
+        fileId.test(b.id) &&
+        typeof b.batch === 'string' &&
+        fileId.test(b.batch) &&
+        ['now', 'later', 'draft'].includes(b.action) &&
+        Array.isArray(b.items) &&
+        b.items.length > 0 &&
+        b.items.length <= batchLimit,
+      'Vérifie la série, les masques et la date.',
+    )
+    const signature = await digest(JSON.stringify(b))
+    // Re-read after the asynchronous digest. Compare the complete selection to
+    // its original times before touching any row or alarm.
+    const p = this.profile(profileId)
+    const now = Date.now()
+    const key = 'plan:' + p.id + ':' + b.id
+    const previous = this.get<string>(key)
+    const all = this.jobs().filter(
+      (j) => j.profile === p.id && j.group === p.group && j.batch?.id === b.batch,
+    )
+    check(
+      !previous || previous === signature,
+      'Cette programmation a déjà été reçue avec des paramètres différents.',
+      409,
+    )
+    check(
+      b.profile === p.id && p.group === p.id && p.place === b.place && p.universe === b.universe,
+      'La destination du profil a changé. Vérifie le groupe et la place.',
+      409,
+    )
+    if (b.action !== 'draft' && !previous)
+      check(p.secrets.place && p.secrets.assets, 'Vérifie les clés de place et d’images.')
+    let order = 0
+    const revised = b.items.map((row) => {
+      check(row && typeof row.id === 'string' && fileId.test(row.id))
+      const j = all.find((x) => x.id === row.id)
+      check(
+        j && j.place === p.place && j.universe === p.universe && j.batch && j.batch.index > order,
+        'Sélection invalide. Recharge la série depuis la file.',
+        409,
+      )
+      order = j.batch.index
+      if (previous) return j
+      check(
+        (row.current === 'draft' || row.current === 'scheduled') &&
+          j.step === row.current &&
+          j.due === row.due &&
+          !j.started &&
+          !j.task &&
+          !j.op &&
+          !j.verifiedVersion &&
+          j.texture &&
+          !j.image &&
+          !j.geometry &&
+          !j.mesh,
+        'Un masque a changé ou sa préparation a démarré. Recharge la file pour vérifier les dates.',
+        409,
+      )
+      check(
+        b.action === 'later' ? row.next !== undefined : row.next === undefined,
+        'Heure de préparation invalide.',
+      )
+      const next = dueTime(row.next, now)
+      j.step = b.action === 'draft' ? 'draft' : 'scheduled'
+      j.due = j.next = next
+      return j
+    })
+    if (!previous)
+      this.ctx.storage.transactionSync(() => {
+        for (const j of revised) this.saveJob(j)
+        this.put(key, signature)
+      })
+    await this.schedule()
+    return revised
   }
 
   async changeJob(p: Account, b: any) {

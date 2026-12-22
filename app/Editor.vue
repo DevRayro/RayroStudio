@@ -59,6 +59,7 @@ import {
   masks,
   template,
   pendingDesign,
+  pendingBatch,
   pendingItem,
   showProfile,
   textureUrl,
@@ -821,6 +822,7 @@ const maskChoices = computed(() => {
     const product = catalog.value.find((p) => p.id === j.marketId)
     choices.push({
       source: 'workshop',
+      jobId: j.id,
       item: baseItem(
         {
           id: j.marketId || j.id,
@@ -838,7 +840,9 @@ const maskChoices = computed(() => {
   }
   return choices
 })
+const initialSeries = ref<string[]>([])
 function openSeries() {
+  initialSeries.value = []
   pause()
   void loadDesigns()
   modal.value = 'series'
@@ -915,6 +919,15 @@ async function useDesign(j: Job) {
 }
 async function fromAnalytics() {
   if (!editing || profile.value.id !== group.id || !renderer) return
+  const batch = pendingBatch.value
+  if (batch?.length && batch.every((j) => j.profile === group.id)) {
+    pendingBatch.value = undefined
+    pause()
+    initialSeries.value = batch.map((j) => j.id)
+    designs.value = [...batch, ...designs.value.filter((j) => !initialSeries.value.includes(j.id))]
+    modal.value = 'series'
+    return
+  }
   const job = pendingDesign.value
   if (job && job.profile === group.id) {
     pendingDesign.value = undefined
@@ -933,7 +946,7 @@ async function fromAnalytics() {
   if (current.value.card) add()
   await importItem()
 }
-watch([pendingItem, pendingDesign], () => void fromAnalytics())
+watch([pendingItem, pendingDesign, pendingBatch], () => void fromAnalytics())
 let revisionDocs = 0
 async function refresh() {
   const rev = ++revisionDocs
@@ -1911,6 +1924,7 @@ onUnmounted(() => {
     </div>
     <MaskSeries
       v-if="modal === 'series'"
+      :initial="initialSeries"
       :at="index"
       :film="project"
       :loading="catalogLoading || designLoading"

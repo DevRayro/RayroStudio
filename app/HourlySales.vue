@@ -206,16 +206,6 @@ onBeforeUnmount(() => observer?.disconnect())
   margin-bottom: 10px;
 }
 .controls select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image:
-    linear-gradient(45deg, transparent 50%, #55596b 50%),
-    linear-gradient(135deg, #55596b 50%, transparent 50%);
-  background-position:
-    calc(100% - 14px) 52%,
-    calc(100% - 10px) 52%;
-  background-size: 4px 4px;
-  background-repeat: no-repeat;
   padding-right: 24px;
   padding-block: 6px;
   min-height: 37px;

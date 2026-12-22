@@ -11,7 +11,14 @@ import {
   Plus,
   Trash2,
 } from '@lucide/vue'
-import { batchLimit, batchTime, nameFromTexture, type MaskBatch, type StepTime } from '../shared/batches'
+import {
+  batchLimit,
+  batchTime,
+  nameFromTexture,
+  paceOptions,
+  type MaskBatch,
+  type StepTime,
+} from '../shared/batches'
 import type { Job, Profile } from '../shared/model'
 import { api, dtLocal, file, stamp } from './state'
 import { png } from './mesh'
@@ -385,11 +392,9 @@ onBeforeUnmount(() => {
             <label
               >Rythme
               <select v-model="step" :disabled="blocked">
-                <option value="together">À la suite</option>
-                <option value="hour">Un par heure</option>
-                <option value="day">Un par jour</option>
-                <option value="twoDays">Un tous les deux jours</option>
-                <option value="week">Un par semaine</option>
+                <option v-for="pace in paceOptions" :key="pace.value" :value="pace.value">
+                  {{ pace.label }}
+                </option>
               </select>
             </label>
           </template>
@@ -398,7 +403,8 @@ onBeforeUnmount(() => {
             vérification de la fiche</label
           >
           <div class="note" v-if="mode === 'draft'">
-            Les textures restent dans Rayro. Tu pourras lancer chaque brouillon séparément.
+            Les textures restent dans Rayro. Tu pourras programmer toute la série ou chaque brouillon
+            séparément.
           </div>
           <div class="note" v-else>
             Rayro enverra chaque PNG à Roblox et créera les copies dans UGC, une par une. Ton Mac peut rester

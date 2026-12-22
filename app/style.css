@@ -255,7 +255,13 @@ select {
   padding: 9px 10px;
 }
 .period select,
-.periodPicker select {
+.periodPicker select,
+.hours select,
+.market select,
+.searchLine select,
+.plan select,
+.lotGrid select,
+.builder select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 30px;
