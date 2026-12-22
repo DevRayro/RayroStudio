@@ -17,9 +17,12 @@ NAME = "rayro-studio-access"
 root = Path(__file__).resolve().parent
 app = modal.App(APP)
 data = modal.Dict.from_name("rayro-studio-once", create_if_missing=True)
-# Only source files are mounted. The Windows guests never get the control secret.
+builds = modal.Dict.from_name("rayro-studio-releases", create_if_missing=True)
+runtime = {"RAYRO_ORIGIN": os.environ.get("RAYRO_ORIGIN", ""),
+           "RAYRO_LINUX_BASE": os.environ.get("RAYRO_LINUX_BASE", "")}
 image = modal.Image.debian_slim(python_version="3.11")
-for file in ("guest.py", "windows_transfer.py", "windows_lifecycle.py", "install.ps1", "start.ps1", "StudioView.cs", "select.luau", "plugin.luau", "panel.luau", "atelier.rbxlx"):
+for file in ("guest.py", "runtime.py", "transfer.py", "surface.py", "studio_view.py",
+             "bootstrap.py", "release.py", "select.luau", "plugin.luau", "panel.luau", "atelier.rbxlx"):
     image = image.add_local_file(root / file, "/opt/studio/" + file)
 
 
@@ -32,118 +35,158 @@ def authorized(headers, body):
 
 
 def report(sid, phase, expires, allocated_at=None):
-    """No connection secret, profile data or accessory in the progress table."""
     status = {"phase": phase, "expires": expires}
     if allocated_at is not None:
         status["allocatedAt"] = allocated_at
     data.put("stage:" + sid, status)
-    print("Windows:", phase, flush=True)
+    print("Studio:", phase, flush=True)
+    return status
 
 
 def closed(sid):
     return bool(data.get("closed:" + sid, False))
 
 
-@app.function(image=image, min_containers=0, max_containers=1, timeout=615, env={"RAYRO_ORIGIN": os.environ.get("RAYRO_ORIGIN","")},
-              scaledown_window=8, memory=384, cpu=0.25)
-def provision(command, requested):
+def installed():
+    from release import acceptable
+    from bootstrap import current
+    base_id = os.environ["RAYRO_LINUX_BASE"]
+    now = int(time.time())
+    cache = builds.get("public-release", {})
+    if cache.get("at", 0) + 60 > now:
+        version = cache["version"]
+    else:
+        version = current()
+        builds.put("public-release", {"at": now, "version": version})
+    record = builds.get("installed:" + base_id, {})
+    if not acceptable(record, base_id, version, now, extend=True):
+        # The clean builder receives NO file, transfer token or user account.
+        # Avoid starting multiple builds for the same release.
+        key = "refresh:" + base_id + ":" + version
+        last = builds.get(key, 0)
+        if last and last + 610 < now:
+            builds.pop(key, None)
+        if builds.put(key, now, skip_if_exists=True):
+            rebuild.spawn(version)
+    if acceptable(record, base_id, version, now):
+        return record["image"]
+    return None
+
+
+@app.function(image=image, min_containers=0, max_containers=1, timeout=590,
+              env=runtime, scaledown_window=8, memory=384, cpu=0.25)
+def rebuild(version):
     sys.path.insert(0, "/opt/studio")
-    from guest import run, LIMIT
-    from windows_transfer import receive
-    from windows_lifecycle import allocated, window_times, INSTALL_SECONDS, QUEUE_SECONDS
+    from bootstrap import current
+    from release import prepare
+    if current() == version:
+        prepare(app, os.environ["RAYRO_LINUX_BASE"], version, builds)
+
+
+def shutdown(box):
+    try:
+        box.filesystem.write_bytes(b"", "/home/studio/drop/closed")
+        for _ in range(10):
+            if box.poll() is not None:
+                break
+            time.sleep(.15)
+    except Exception:
+        pass
+    try:
+        box.terminate(wait=True)
+    except modal.exception.NotFoundError:
+        pass
+
+
+def private_link(box, state, sid):
+    connection = box.create_connect_token(user_metadata={"rayro": sid}, port=8080)
+    url = urlparse(connection.url)
+    if url.scheme != "https" or not re.fullmatch(r"[a-z0-9-]+\.w\.modal\.host", url.netloc):
+        raise ValueError("Invalid host")
+    return dict(**state, url=connection.url.rstrip("/"), token=connection.token)
+
+
+@app.function(image=image, min_containers=0, max_containers=1, timeout=75, env=runtime,
+              scaledown_window=8, memory=384, cpu=.25)
+def provision(command, requested, image_id):
+    sys.path.insert(0, "/opt/studio")
+    from guest import packet, duration, DROP, LAUNCH
+    from transfer import receive
+    from runtime import window_times, START_LIMIT
+    from concurrent.futures import ThreadPoolExecutor
 
     sid = command["session"]
-    name = "studio-" + sid
-    deadline = requested + QUEUE_SECONDS
-    started = None
-    cutoff = deadline
-    box = None
-    ready = False
+    lifetime = duration(command)
+    cutoff = requested + START_LIMIT
+    deadline = cutoff
+    started, box, ready = None, None, False
 
     def cancelled():
-        return closed(sid) or time.time() >= cutoff
+        return time.time() >= cutoff or closed(sid)
+
+    def transfer():
+        return packet(receive(command, os.environ["RAYRO_ORIGIN"], cancelled))
+
+    def listening():
+        return any(line.strip() == "Studio view ready" for line in box.stdout)
 
     try:
         if cancelled():
             return
-        report(sid, "waiting", deadline)
-        # No persistent volume, public port or identity token. The control
-        # service's signing secret is not present in this function either.
-        box = modal.Sandbox.create(
-            app=app,
-            name=name,
-            image=modal.Image.from_name("modal/base/windows-server:2026-12-17"),
-            cpu=2,
-            memory=6144,
-            region="eu",
-            timeout=LIMIT,
-            include_oidc_identity_token=False,
-        )
-        # A newly created Sandbox may have an ID while still waiting for EU
-        # capacity. Do not send files, start the installer or spend the user's
-        # twelve minutes before the VM is assigned and running.
-        state = allocated(box, requested, lambda: closed(sid),
-                          lambda: report(sid, "windows", deadline))
-        if state is None:
-            return
-        started, deadline = window_times(state, LIMIT, requested)
-        cutoff = min(started + INSTALL_SECONDS, deadline)
-        if cancelled():
-            return
-        report(sid, "windows", deadline, started)
-        payload = receive(command, os.environ["RAYRO_ORIGIN"], cancelled)
-        if cancelled():
-            return
-        prepare = box.exec("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                           "New-Item -ItemType Directory -Force -Path C:/Rayro | Out-Null", timeout=35)
-        if prepare.wait() != 0 or cancelled():
-            return
-        report(sid, "install", deadline, started)
-        process = run(box, payload)
-        for line in process.stdout:
-            if "Studio signature confirmed" in line:
-                if cancelled():
-                    return
-                report(sid, "launch", deadline, started)
-            if "Studio view ready" in line:
-                if cancelled():
-                    return
-                report(sid, "ready", deadline, started)
-                ready = not closed(sid)
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            # Fetching the verified accessories and booting the preinstalled,
+            # unprivileged Studio environment run concurrently.
+            package = pool.submit(transfer)
+            box = modal.Sandbox.create(
+                *LAUNCH, app=app, name="studio-" + sid, image=modal.Image.from_id(image_id),
+                region="eu", runtime="vm", cpu=(3,3), memory=(4096,4096),
+                timeout=lifetime, include_oidc_identity_token=False)
+            blob = package.result(timeout=max(0, cutoff - time.time()))
+            if cancelled():
                 return
+            box.filesystem.write_bytes(blob, DROP)
+            started, deadline = window_times(box.status(), lifetime, requested)
+            if cancelled():
+                return
+            report(sid, "launch", deadline, started)
+            probe = pool.submit(listening)
+            if not probe.result(timeout=max(0, cutoff - time.time())) or cancelled():
+                return
+            report(sid, "ready", deadline, started)
+            ready = not closed(sid)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     except Exception as exc:
-        print("Provision:", type(exc).__name__, flush=True)
+        print("Studio startup:", type(exc).__name__, flush=True)
     finally:
         if not ready:
             if box:
-                try:
-                    box.terminate(wait=True)
-                except modal.exception.NotFoundError:
-                    pass
+                shutdown(box)
             report(sid, "closed" if closed(sid) else "failed", deadline, started)
 
 
 def execute(command):
     from guest import session_id
-    from windows_transfer import allowed
-    from windows_lifecycle import QUEUE_SECONDS
+    from transfer import allowed
+    from runtime import START_LIMIT
     sid = command.get("session")
     if not session_id(sid):
         return 400, {}
     action = command.get("action")
     name = "studio-" + sid
     if action == "stop":
-        # Set the tombstone first, including if the background request hasn't
-        # received its VM yet. Provision checks again immediately after creation.
         data.put("closed:" + sid, True)
         status = data.get("stage:" + sid, {}) or {}
         try:
-            modal.Sandbox.from_name(APP, name).terminate(wait=True)
+            shutdown(modal.Sandbox.from_name(APP, name))
         except modal.exception.NotFoundError:
             pass
         return 200, {"stopped": True, "allocatedAt": status.get("allocatedAt"),
-                     "unassigned": status.get("phase") == "waiting"}
-    if action == "status":
+                     "unassigned": not status.get("allocatedAt")}
+    if action == "check":
+        return 200, {"phase": "available" if installed() else "updating"}
+    if action == "status" or action == "alive":
         state = data.get("stage:" + sid, None)
         if closed(sid) or not state or state["expires"] < time.time():
             return 200, {"phase": "closed"}
@@ -151,21 +194,25 @@ def execute(command):
             return 200, state
         try:
             box = modal.Sandbox.from_name(APP, name)
-            connection = box.create_connect_token(user_metadata={"rayro": sid}, port=8080)
+            if box.poll() is not None:
+                return 200, {"phase": "closed"}
+            if action == "alive":
+                return 200, {"phase": "active"}
+            return 200, private_link(box, state, sid)
         except modal.exception.NotFoundError:
             return 200, {"phase": "closed"}
-        url = urlparse(connection.url)
-        if url.scheme != "https" or not re.fullmatch(r"[a-z0-9-]+\.w\.modal\.host", url.netloc):
-            return 502, {}
-        return 200, dict(**state, url=connection.url.rstrip("/"), token=connection.token)
     if not allowed(command):
         return 400, {}
+    image_id = installed()
+    if not image_id:
+        return 200, {"phase": "updating"}
     requested = int(time.time())
-    initial = {"phase": "waiting", "expires": requested + QUEUE_SECONDS}
+    initial = {"phase": "waiting", "expires": requested + START_LIMIT}
     if closed(sid) or not data.put("stage:" + sid, initial, skip_if_exists=True):
         return 409, {}
-    provision.spawn(command, requested)
+    provision.spawn(command, requested, image_id)
     return 200, initial
+
 
 
 async def http(scope, receive, send):
@@ -211,7 +258,7 @@ async def http(scope, receive, send):
     await reply(status, response)
 
 
-@app.function(image=image, secrets=[modal.Secret.from_name(NAME)], max_containers=2,
+@app.function(image=image, secrets=[modal.Secret.from_name(NAME)], max_containers=2, env=runtime,
               min_containers=0, scaledown_window=8, timeout=55, memory=384, cpu=0.25)
 @modal.asgi_app(label=os.environ.get("RAYRO_LABEL"))
 def control():

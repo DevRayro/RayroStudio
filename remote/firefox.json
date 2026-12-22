@@ -1,0 +1,33 @@
+{
+  "policies": {
+    "DisableFirefoxAccounts": true,
+    "DisableDeveloperTools": true,
+    "DisableProfileImport": true,
+    "DisableProfileRefresh": true,
+    "DontCheckDefaultBrowser": true,
+    "NoDefaultBookmarks": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "PrivateBrowsingModeAvailability": 2,
+    "PasswordManagerEnabled": false,
+    "OfferToSaveLogins": false,
+    "DisableFormHistory": true,
+    "ExtensionSettings": {
+      "*": {
+        "installation_mode": "blocked"
+      }
+    },
+    "WebsiteFilter": {
+      "Block": [
+        "<all_urls>"
+      ],
+      "Exceptions": [
+        "https://*.roblox.com/*",
+        "https://*.rbxcdn.com/*",
+        "https://*.arkoselabs.com/*",
+        "https://*.hcaptcha.com/*",
+        "https://challenges.cloudflare.com/*"
+      ]
+    }
+  }
+}

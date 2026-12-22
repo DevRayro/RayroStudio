@@ -46,17 +46,17 @@ type Status = {
   started?: number
   serverTime?: number
   allocatedAt?: number
-  queueUntil?: number
+  updating?: boolean
   failed?: boolean
-  stage?: 'waiting' | 'windows' | 'install' | 'launch'
+  stage?: 'waiting' | 'launch'
 }
 const props = defineProps<{ profile: Profile; item: string; jobs: Job[] }>()
 const stages = {
-  waiting: 'Réservation de Windows',
-  windows: 'Ouverture de la machine',
-  install: 'Installation de Roblox Studio',
-  launch: 'Ouverture de Roblox Studio',
+  files: 'Transfert sécurisé du masque',
+  waiting: 'Ouverture de la session privée',
+  launch: 'Démarrage de Roblox Studio',
 }
+const keyboard = ref(false)
 const emit = defineEmits<{ close: []; jobs: [] }>()
 const dlg = ref<HTMLDialogElement>(),
   frame = ref<HTMLImageElement>(),
@@ -139,7 +139,8 @@ const canStart = computed(
   () =>
     info.value?.phase === 'off' &&
     info.value.supported &&
-    info.value.remaining >= info.value.minutes &&
+    info.value.remaining > 0 &&
+    !info.value.updating &&
     (item.value === 'template'
       ? info.value.template
       : job.value?.step === 'ready' && job.value.inspection?.bytes),
@@ -147,9 +148,6 @@ const canStart = computed(
 const left = computed(() => Math.max(0, Math.ceil(((info.value?.until || 0) - now.value) / 1000)))
 const clockText = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 const countdown = computed(() => clockText(left.value))
-const queueWait = computed(() =>
-  clockText(Math.max(0, Math.ceil(((info.value?.queueUntil || 0) - now.value) / 1000))),
-)
 const browser = computed(() => state.value === 'browser' || state.value === 'signin')
 const connected = computed(() => active.value && !!link.value && !connection.value)
 const progress = computed(() => launching.value || info.value?.phase === 'preparing')
@@ -359,6 +357,7 @@ function connect() {
       }
       panel.value = status.panel
       state.value = status.state
+      keyboard.value = status.state === 'browser' && Boolean(status.keyboard)
       if (status.context === 0 || ['signin', 'starting', 'waiting'].includes(status.state)) clearFrame()
       if (!status.image) next()
       return
@@ -468,22 +467,32 @@ function accept(status: Status) {
     now.value = status.serverTime
   }
   info.value = status
-  if (status.failed)
-    trouble.value =
-      'Studio n’a pas pu démarrer. Aucune soumission n’a eu lieu. Réessaie dans quelques minutes.'
+  if (status.failed) trouble.value = 'Studio n’a pas pu s’ouvrir. Le masque reste disponible dans la file.'
   clearTimeout(progressTimer)
   if (status.phase === 'open') {
     if (!socket) connect()
   } else {
     disconnect()
-    if (status.phase !== 'off') progressTimer = window.setTimeout(() => refresh(), 3500)
+    if (status.phase !== 'off')
+      progressTimer = window.setTimeout(() => refresh(), status.phase === 'preparing' ? 830 : 1750)
+    else if (status.updating) progressTimer = window.setTimeout(() => void checkStudio(), 19000)
   }
+}
+async function checkStudio() {
+  if (!alive || launching.value || closing.value) return
+  try {
+    await api('desktop/check', undefined, props.profile.id)
+  } catch {
+    /* The next explicit launch will verify the release again. */
+  }
+  if (alive && info.value?.phase === 'off') await refresh()
 }
 async function refresh() {
   try {
     const status = await api<Status>('desktop', undefined, props.profile.id)
     if (launching.value || closing.value) return
-    trouble.value = ''
+    const expired = active.value && status.phase === 'off'
+    trouble.value = expired ? 'La session privée est fermée. Ton masque reste disponible dans la file.' : ''
     accept(status)
   } catch (e) {
     trouble.value = (e as Error).message
@@ -578,47 +587,27 @@ onBeforeUnmount(() => {
       </header>
       <div v-if="trouble" class="warn" role="alert">{{ trouble }}</div>
       <div v-if="loading || closing || info?.phase === 'closing'" class="row">
-        <LoaderCircle class="spin" />{{
-          loading ? 'Vérification de la disponibilité…' : 'Fermeture de la machine…'
-        }}
+        <LoaderCircle class="spin" />{{ loading ? 'Lecture de la session…' : 'Fermeture de Studio…' }}
       </div>
       <div v-else-if="progress" class="stack start">
         <span class="deskbadge"><LoaderCircle class="spin" /></span>
-        <h3 aria-live="polite">{{ stages[info?.stage || 'waiting'] }}</h3>
+        <h3 aria-live="polite">{{ stages[info?.stage || 'files'] }}</h3>
         <div class="steps" aria-hidden="true">
           <span
             v-for="(label, index) in Object.values(stages)"
             :key="label"
-            :class="{ reached: index <= Object.keys(stages).indexOf(info?.stage || 'waiting') }"
+            :class="{ reached: index <= Object.keys(stages).indexOf(info?.stage || 'files') }"
           ></span>
         </div>
-        <p>
-          <template v-if="info?.queueUntil && !info.allocatedAt">
-            {{
-              queueWait === '0:00'
-                ? 'Vérification de la disponibilité de Windows…'
-                : 'Attente maximale restante · ' + queueWait
-            }}
-            Les {{ info.minutes }} minutes de la machine commencent à l’ouverture de Windows, installation
-            comprise.
-          </template>
-          <template v-else-if="info?.allocatedAt"
-            >Windows est prêt. L’installation de Studio a commencé. Tu peux reprendre ici sur ce même
-            appareil.</template
-          >
-          <template v-else-if="info?.started && now - info.started > 60000"
-            >Le démarrage est plus long que prévu. La demande s’arrêtera dans {{ countdown }} si la machine
-            reste indisponible.</template
-          >
-          <template v-else
-            >Le délai dépend des machines disponibles. Tu peux reprendre ici depuis le même
-            appareil.</template
-          >
+        <p v-if="info?.started && now - info.started > 15000">
+          Le chargement prend plus de temps que prévu. La demande s’arrêtera dans {{ countdown }} si Studio ne
+          répond pas.
         </p>
+        <p v-else>Studio est déjà installé. Tu peux reprendre cette session sur le même appareil.</p>
         <button v-if="info?.ticket" @click="stop">Arrêter la session</button>
       </div>
       <div v-else-if="info?.phase === 'occupied'" class="note">
-        Une session est déjà réservée sur un autre appareil. Reprends-la sur l’appareil qui l’a ouverte.
+        Studio est ouvert sur un autre appareil. Reprends la session sur cet appareil.
       </div>
       <template v-else-if="info">
         <div class="row hero">
@@ -632,9 +621,14 @@ onBeforeUnmount(() => {
         <div v-if="!info.supported" class="note">
           La session privée est disponible pour la place UGC du profil japannn.
         </div>
-        <div v-else-if="info.remaining < info.minutes" class="note">
-          Il reste {{ info.remaining }} min. Une nouvelle session demande {{ info.minutes }} min de réserve.
+        <div v-else-if="info.remaining <= 0" class="note">
+          Le crédit Studio est épuisé. Les préparations programmées restent actives.
           <span v-if="info.next">Nouvelle disponibilité le {{ stamp(info.next) }}.</span>
+        </div>
+        <div v-else-if="info.updating" class="note">
+          <LoaderCircle class="spin" /> Roblox a changé de version. Rayro vérifie la mise à jour en
+          arrière-plan. Aucune minute de session ne sera décomptée. Tu peux fermer cette fenêtre.
+          <button @click="checkStudio">Vérifier maintenant</button>
         </div>
         <div v-else-if="!canStart" class="note">
           Le fichier du masque n’est pas encore vérifié. Relance le diagnostic de la place dans Profils ou
@@ -681,20 +675,16 @@ onBeforeUnmount(() => {
           <div class="features">
             <Monitor />
             <div>
-              <b>Windows privé pendant {{ info.minutes }} min</b>
+              <b>Studio préinstallé · {{ info.minutes }} min maximum</b>
               <p>
-                L’attente d’une machine peut durer jusqu’à six minutes. L’installation est comprise dans les
-                {{ info.minutes }} minutes de Windows. La machine est détruite à la fermeture ou à la fin du
-                temps.
+                La session s’ouvre ici sur un serveur Linux privé. Elle s’efface si la vue reste fermée trois
+                minutes.
               </p>
             </div>
             <LockKeyhole />
             <div>
               <b>Connexion dans Roblox</b>
-              <p>
-                Utilise la connexion rapide depuis l’appli Roblox ou le code par e-mail sur le site officiel.
-                Garde tes codes pour toi.
-              </p>
+              <p>Choisis la connexion rapide ou le code par e-mail sur roblox.com.</p>
             </div>
             <ShieldCheck />
             <div>
@@ -710,8 +700,7 @@ onBeforeUnmount(() => {
           </button>
           <small class="muted"
             >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
-            du crédit Modal. Termine la session pour récupérer les minutes inutilisées. Une minute minimum par
-            lancement.</small
+            du crédit Modal. « Terminer » restitue le temps inutilisé. Chaque minute entamée compte.</small
           >
         </template>
       </template>
@@ -741,12 +730,12 @@ onBeforeUnmount(() => {
         <ol>
           <li>
             Sur ton téléphone connecté, ouvre Roblox, puis <b>Plus → Connexion rapide</b>. Saisis le code
-            affiché par Studio dans Roblox et vérifie la session Windows.
+            affiché par Studio et vérifie la demande dans l’appli.
           </li>
           <li>
-            Si la distance bloque la connexion, touche <b>Sign in</b> dans Studio, puis « Afficher Edge ». Sur
-            <b>roblox.com</b>, choisis « Email Me a One-Time Code » et utilise le clavier Windows. Aucun code
-            ne doit être envoyé dans un message.
+            Pour passer par le site Roblox, touche <b>Sign in</b> ou <b>Login via Browser</b> dans Studio,
+            puis « Afficher Firefox ». Sur <b>roblox.com</b>, choisis « Email Me a One-Time Code » et utilise
+            le bouton « Clavier ». Aucun code ne doit être envoyé dans un message.
           </li>
           <li>
             Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
@@ -757,10 +746,10 @@ onBeforeUnmount(() => {
           </li>
           <li v-if="isSeries">
             Pour plusieurs masques, touche le numéro dans le panneau ou utilise <b>Plugins → Masque 1</b>,
-            puis <b>Envoi</b>. Le téléphone suit le numéro du panneau flottant quand Windows le reconnaît.
-            Sinon, choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette et le
-            nom avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se
-            nomment Masque-02.rbxm, Masque-03.rbxm, etc.
+            puis <b>Envoi</b>. Le téléphone suit le numéro du panneau flottant quand Studio l’affiche. Sinon,
+            choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette et le nom
+            avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se nomment
+            Masque-02.rbxm, Masque-03.rbxm, etc.
           </li>
           <li>
             Choisis <b>Avatar Asset → Face Accessory</b> puis <b>{{ profile.groupName }}</b>. Vérifie le nom,
@@ -773,8 +762,8 @@ onBeforeUnmount(() => {
           </li>
         </ol>
         <p>
-          Le bouton × réduit la fenêtre. « Terminer » détruit la machine. Les modifications locales ne sont
-          pas sauvegardées.
+          Le bouton × réduit la fenêtre. Reviens dans les trois minutes pour continuer. « Terminer » efface la
+          session et ses changements locaux.
         </p>
         <button @click="help = false">Revenir à Studio</button>
       </div>
@@ -786,6 +775,9 @@ onBeforeUnmount(() => {
           >
           <span v-else-if="state === 'browser'"
             >Vérifie roblox.com dans la barre d’adresse. Utilise « Email Me a One-Time Code ».</span
+          >
+          <span v-else-if="state === 'visible' && panel?.[2] === 480 && panel?.[3] === 198"
+            >Touche « Login via Browser » puis « Afficher Firefox » pour continuer sur roblox.com.</span
           >
           <span v-else-if="item === 'template'"
             >Essai du modèle original · Ne le soumets pas. Connexion rapide depuis l’appli Roblox.</span
@@ -849,9 +841,9 @@ onBeforeUnmount(() => {
             >
             <template v-else-if="state === 'signin'">
               <Globe />
-              <b>Microsoft Edge a ouvert la connexion Roblox.</b>
-              <p>Pour te connecter par code e-mail, affiche le navigateur de cette machine temporaire.</p>
-              <button @click="send('browser')"><Eye /> Afficher Edge pendant 4 min</button>
+              <b>Roblox a ouvert la connexion dans Firefox.</b>
+              <p>La fenêtre privée reste masquée tant que tu ne l’affiches pas.</p>
+              <button @click="send('browser')"><Eye /> Afficher Firefox pendant 4 min</button>
             </template>
             <template v-else-if="state === 'waiting'"
               ><button @click="send('focus')"><Monitor /> Afficher Studio</button></template
@@ -880,7 +872,14 @@ onBeforeUnmount(() => {
           <button class="icon" title="Plein écran" @click="expanded = !expanded">
             <Minimize v-if="expanded" /><Maximize v-else />
           </button>
-          <button v-if="browser" @click="send('keyboard')"><Keyboard /> Clavier Windows</button>
+          <button
+            v-if="state === 'browser'"
+            :class="{ armed: keyboard }"
+            :aria-pressed="keyboard"
+            @click="send('keyboard')"
+          >
+            <Keyboard />{{ keyboard ? 'Masquer le clavier' : 'Clavier' }}
+          </button>
           <button v-if="browser" @click="send('focus')"><Monitor /> Studio</button>
           <button v-if="!browser" :class="{ armed: menu }" @click="menu = !menu">
             <MousePointerClick />Clic droit

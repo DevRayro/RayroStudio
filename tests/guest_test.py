@@ -1,5 +1,7 @@
-"""Offline Windows package tests. No account, payment or Roblox connection."""
+"""Offline Studio package tests. No account, payment or Roblox connection."""
 import base64
+import io
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "remote"))
-from guest import files, MAX_MASKS
+from guest import files, MAX_MASKS, packet
 
 LUAU = os.environ.get("LUAU_BIN") or shutil.which("luau")
 
@@ -29,6 +31,20 @@ def start(count, prepared=True):
 
 
 class PackageTest(unittest.TestCase):
+    def test_archive_has_only_predefined_files(self):
+        data = files(start(MAX_MASKS), 24 * 60)
+        with zipfile.ZipFile(io.BytesIO(packet(data))) as archive:
+            self.assertEqual(sorted(archive.namelist()), sorted([*data, "surface.py", "studio_view.py"]))
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(json.loads(archive.read("session.json"))["seconds"], 24 * 60)
+            for name in data:
+                self.assertEqual(archive.read(name), data[name])
+            for script in ("surface.py", "studio_view.py"):
+                self.assertEqual(archive.read(script), (ROOT / "remote" / script).read_bytes())
+        for unsafe in ("other", "../session.json", "Masque-07.rbxm", "Masque.rbxm\n", "studio_view.py"):
+            with self.assertRaises(ValueError):
+                packet({unsafe: b"bad"})
+
     def test_isolation_and_filenames(self):
         data = start(MAX_MASKS)
         packet = files(data)
@@ -39,7 +55,7 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(packet[filename], base64.b64decode(row(i)["file"]))
             self.assertEqual(settings["names"][i - 1], row(i)["name"])
             self.assertEqual(settings["descriptions"][i - 1], row(i)["description"])
-        for name in ["select.luau", "Rayro.lua", "StudioView.cs"]:
+        for name in ["select.luau", "Rayro.lua"]:
             self.assertNotIn(b"%%", packet[name])
             self.assertNotIn("été".encode(), packet[name])
             self.assertNotIn(b"Aucun code", packet[name])

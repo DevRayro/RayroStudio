@@ -3,8 +3,6 @@ import { AlertStore } from './alerts'
 import { fileId, validateFilm } from './project'
 import {
   control,
-  duration,
-  placement,
   preparationLimit,
   forward,
   sealLabel,
@@ -600,6 +598,10 @@ export class Studio extends DurableObject<Env> {
       return reply(this.videos.status(p.group))
     }
     if (path === 'desktop/socket') return forward(req, this.get<Desk>('desktop'), session, p.id, this.vault)
+    if (path === 'desktop/check' && !post) {
+      check(this.desktopStatus(p, session).supported, 'Studio distant indisponible.', 403)
+      return reply({ updating: await this.checkRelease() })
+    }
     if (path === 'desktop') {
       if (!post) {
         const row = this.get<Desk>('desktop')
@@ -613,6 +615,13 @@ export class Studio extends DurableObject<Env> {
         ) {
           await this.pollDesktop(row)
         }
+        if (
+          row?.phase === 'open' &&
+          row.profile === p.id &&
+          row.session === session &&
+          (row.heartbeat ?? 0) <= Date.now()
+        )
+          await this.checkStudio(row)
         return reply(this.desktopStatus(p, session))
       }
       const b = await jsonBody(req, 500)
@@ -1536,6 +1545,32 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     return j
   }
+  private async checkRelease() {
+    const now = Date.now()
+    const old = this.get<{ at: number; updating: boolean }>('studio-version')
+    if (old && old.at + (old.updating ? 18_000 : 60_000) > now) return old.updating
+    const key = crypto.randomUUID().replaceAll('-', '')
+    this.put('studio-version', { at: now, updating: !!old?.updating })
+    const result = await control(this.env.STUDIO_REMOTE, key, 'check')
+    const updating = result.phase === 'updating'
+    if (this.get<{ at: number }>('studio-version')?.at === now)
+      this.put('studio-version', { at: now, updating })
+    return updating
+  }
+  private async checkStudio(row: Desk) {
+    // The guest exits automatically after three minutes without its viewer.
+    // No new connection or deadline extension is requested by this check.
+    this.put('desktop', { ...row, heartbeat: Date.now() + 55_000 })
+    try {
+      const state = await control(this.env.STUDIO_REMOTE, row.id, 'alive')
+      const latest = this.get<Desk>('desktop')
+      if (state.phase === 'closed' && latest?.id === row.id && latest.phase === 'open')
+        await this.closeDesktop(latest)
+    } catch {
+      /* Let the next probe or the absolute deadline take over. */
+    }
+    await this.schedule()
+  }
   desktopStatus(p: Account, session: string) {
     const now = Date.now()
     const row = this.get<Desk>('desktop')
@@ -1554,7 +1589,7 @@ export class Studio extends DurableObject<Env> {
       remaining,
       limit,
       next,
-      minutes,
+      minutes: owned ? (active.minutes ?? 12) : minutes,
       phase: !active ? 'off' : owned ? active.phase : 'occupied',
       until: active?.until,
       item: owned ? active.item : undefined,
@@ -1562,8 +1597,7 @@ export class Studio extends DurableObject<Env> {
       ticket: owned ? active.id : undefined,
       stage: owned ? active.step : undefined,
       started: owned ? active.started : undefined,
-      queueUntil:
-        owned && active.phase === 'preparing' && !active.allocatedAt ? active.queueUntil : undefined,
+      updating: !active && !!this.get<{ updating: boolean }>('studio-version')?.updating,
       allocatedAt: owned ? active.allocatedAt : undefined,
       failed: !active && this.get<string>('desktop-error') === session,
     }
@@ -1637,9 +1671,17 @@ export class Studio extends DurableObject<Env> {
         const now = Date.now()
         const allocatedAt =
           remote.allocatedAt ?? stopped.allocatedAt ?? (stopped.unassigned ? now : undefined)
+        const history = allowance(
+          this.get<Usage[]>('desktop-history'),
+          now,
+          remote.started,
+          allocatedAt,
+        ).entries
         this.put(
           'desktop-history',
-          allowance(this.get<Usage[]>('desktop-history'), now, remote.started, allocatedAt).entries,
+          stopped.unassigned && !remote.allocatedAt
+            ? history.filter((e) => e.at !== remote.started)
+            : history,
         )
         this.put('desktop', null)
       }
@@ -1687,27 +1729,36 @@ export class Studio extends DurableObject<Env> {
           step: undefined,
           poll: undefined,
           allocatedAt: result.allocatedAt ?? latest.allocatedAt,
-          queueUntil: undefined,
+          heartbeat: Date.now() + 184_000,
           sealed,
-          until: Math.min(Date.now() + duration, result.expires * 1000),
+          until: Math.min(
+            (result.allocatedAt ?? latest.allocatedAt ?? Date.now()) + (latest.minutes ?? 12) * 60_000,
+            result.expires * 1000,
+          ),
         })
         this.alerts.add(row.profile, 'desktop', 'desktop:' + row.id, row.session)
       }
-    } else if (
-      result.phase === 'waiting' ||
-      result.phase === 'windows' ||
-      result.phase === 'install' ||
-      result.phase === 'launch'
-    ) {
+    } else if (result.phase === 'updating') {
+      // No personal session is created during a release update.
+      this.ctx.storage.transactionSync(() => {
+        this.dropTransfer(row.id)
+        this.put('studio-version', { at: Date.now(), updating: true })
+        this.put(
+          'desktop-history',
+          allowance(this.get<Usage[]>('desktop-history'), Date.now()).entries.filter(
+            (entry) => entry.at !== row.started,
+          ),
+        )
+        this.put('desktop', null)
+      })
+    } else if (result.phase === 'waiting' || result.phase === 'launch') {
       const allocatedAt = result.allocatedAt ?? current.allocatedAt
+      this.put('studio-version', { at: Date.now(), updating: false })
       this.put('desktop', {
         ...current,
         step: result.phase,
         allocatedAt,
-        queueUntil: allocatedAt
-          ? undefined
-          : Math.min(current.started + placement + 30_000, result.expires * 1000),
-        poll: Date.now() + 2000,
+        poll: Date.now() + 700,
       })
     } else {
       this.desktopFailure(row)
@@ -1727,11 +1778,7 @@ export class Studio extends DurableObject<Env> {
       'Une session est déjà ouverte ou en cours de fermeture.',
       409,
     )
-    check(
-      status.remaining >= status.minutes,
-      'Crédit de temps insuffisant pour ouvrir une nouvelle session.',
-      429,
-    )
+    check(status.remaining > 0, 'Crédit de temps insuffisant pour ouvrir une nouvelle session.', 429)
     const jobs = this.jobs()
     const items = [item, ...additional]
     const payload = items.map((id) => {
@@ -1777,7 +1824,11 @@ export class Studio extends DurableObject<Env> {
     )
     check(
       this.sql
-        .exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, t + duration + preparationLimit)
+        .exec(
+          'SELECT k FROM sessions WHERE k=? AND expires>?',
+          session,
+          t + status.minutes * 60_000 + preparationLimit,
+        )
         .toArray().length,
       'Reconnecte cet appareil avant de démarrer Studio.',
       401,
@@ -1791,7 +1842,7 @@ export class Studio extends DurableObject<Env> {
       started: t,
       phase: 'preparing',
       until: t + preparationLimit,
-      queueUntil: t + placement,
+      minutes: status.minutes,
     }
     // Nothing may yield between checking the one-session lock and acquiring it.
     this.ctx.storage.transactionSync(() => {
@@ -1802,7 +1853,7 @@ export class Studio extends DurableObject<Env> {
         ...allowance(this.get<Usage[]>('desktop-history'), t).entries,
         { at: t, minutes: status.minutes },
       ])
-      this.put('desktop-transfer', { id: row.id, proof, until: t + placement + 75_000, reads: 0 })
+      this.put('desktop-transfer', { id: row.id, proof, until: t + preparationLimit, reads: 0 })
       this.put('desktop-package', {
         session: row.id,
         ...payload[0],
@@ -1812,7 +1863,7 @@ export class Studio extends DurableObject<Env> {
     })
     await this.schedule()
     try {
-      const link = await control(this.env.STUDIO_REMOTE, row.id, { access })
+      const link = await control(this.env.STUDIO_REMOTE, row.id, { access, minutes: status.minutes })
       await this.receiveDesktop(row, link)
     } catch (e) {
       if (this.get<Desk>('desktop')?.id === row.id) await this.closeDesktop(row)
@@ -1838,10 +1889,10 @@ export class Studio extends DurableObject<Env> {
     if (alert) work.push(alert)
     const row = this.get<Desk>('desktop')
     if (row) work.push(Math.min(row.until, row.retry || Infinity))
+    if (row?.phase === 'open' && row.heartbeat) work.push(row.heartbeat)
     // Let an active browser use its faster status loop. If the screen locks,
     // keep preparing a subscribed desktop even with no browser tabs open.
-    if (row?.phase === 'preparing' && row.poll && this.alerts.watchDesktop(row.session, row.profile))
-      work.push(row.poll + 7000)
+    if (row?.phase === 'preparing' && row.poll) work.push(row.poll + 3500)
     for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
     if (!work.length) return this.ctx.storage.deleteAlarm()
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
@@ -1894,12 +1945,9 @@ export class Studio extends DurableObject<Env> {
       if (desk && (desk.until <= now || (desk.retry && desk.retry <= now))) {
         if (desk.phase === 'preparing') this.desktopFailure(desk)
         await this.closeDesktop(desk)
-      } else if (
-        desk?.phase === 'preparing' &&
-        desk.poll &&
-        desk.poll + 7000 <= now &&
-        this.alerts.watchDesktop(desk.session, desk.profile)
-      ) {
+      } else if (desk?.phase === 'open' && desk.heartbeat && desk.heartbeat <= now) {
+        this.ctx.waitUntil(this.checkStudio(desk))
+      } else if (desk?.phase === 'preparing' && desk.poll && desk.poll + 3500 <= now) {
         this.ctx.waitUntil(this.pollDesktop(desk).finally(() => this.schedule()))
       }
       const jobs = this.jobs()

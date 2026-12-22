@@ -1,4 +1,4 @@
-"""The Windows VM only receives media for the selected, active session."""
+"""The Linux guest only receives media for the selected, active session."""
 import io
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from urllib.error import URLError
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "remote"))
 from guest_test import start
-from windows_transfer import allowed, receive
+from transfer import allowed, receive
 
 origin = "https://studio-owner.tests.workers.dev"
 command = {"action": "start", "access": "h" * 43, "session": "0"*32}
@@ -35,6 +35,17 @@ class Client:
 
 
 class TransferTest(unittest.TestCase):
+    def test_only_a_signed_launch_chooses_a_supported_lifetime(self):
+        for minutes in [None, -1, 0, "24", True, 12.0, 25, 50, {}, 6000]:
+            self.assertFalse(allowed(dict(command, minutes=minutes)))
+        for minutes in [1, 11, 12, 18, 24]:
+            request = dict(command, minutes=minutes)
+            self.assertTrue(allowed(request))
+            packet = receive(request, origin, lambda: False, Client(dict(start(1), minutes=240)))
+            self.assertEqual(json.loads(packet["session.json"])["seconds"], minutes * 60)
+        packet = receive(command, origin, lambda: False, Client(start(1)))
+        self.assertEqual(json.loads(packet["session.json"])["seconds"], 720)
+
     def test_receive_acknowledge_without_leaking_credentials(self):
         client = Client(start(6))
         packet = receive(command, origin, lambda: False, client)

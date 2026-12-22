@@ -358,6 +358,8 @@ function manageAlerts() {
   showProfile.value = true
 }
 onMounted(() => {
+  // Check the installed public release, without opening a personal session.
+  if (group.id === JAPAN && group.keys.place) void api('desktop/check', undefined, group.id).catch(() => {})
   sharedTextures()
   document.addEventListener('paste', pasteTextures)
   document.addEventListener('visibilitychange', resumeQueue)

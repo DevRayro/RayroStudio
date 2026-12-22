@@ -39,8 +39,10 @@ else:
 
 if not re.fullmatch("rayro-[a-f0-9]{28}", state["label"]):
     sys.exit("Set RAYRO_LABEL to the label of the existing deployment.")
+from release import first_install
+base_id = first_install()
 subprocess.run(["modal", "deploy", "bridge.py"], cwd=ROOT, check=True,
-               env={**os.environ, "RAYRO_LABEL": state["label"], "RAYRO_ORIGIN": origin})
+               env={**os.environ, "RAYRO_LINUX_BASE": base_id, "RAYRO_LABEL": state["label"], "RAYRO_ORIGIN": origin})
 base = modal.Function.from_name("rayro-studio-control", "control").get_web_url().rstrip("/")
 if not re.fullmatch(r"https://[a-z0-9-]+\.(?:[a-z0-9-]+\.)?modal\.run", base):
     sys.exit("Unexpected deployment host.")

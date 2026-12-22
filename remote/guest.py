@@ -1,12 +1,23 @@
-"""Materialize verified Roblox accessories in a disposable Windows session."""
+"""Materialize verified Roblox accessories in an isolated, preinstalled Studio session."""
 import base64
+import io
+import zipfile
 import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 12 * 60
+MINUTES = range(1, 25)
 MAX_MASKS = 6
+
+
+def duration(command):
+    """Only the signed start message controls the lifetime, never a file."""
+    minutes = command.get("minutes", LIMIT // 60)
+    if type(minutes) is not int or minutes not in MINUTES:
+        raise ValueError("duration")
+    return minutes * 60
 
 
 def session_id(value):
@@ -31,7 +42,9 @@ def validate(row):
     return binary
 
 
-def files(data):
+def files(data, seconds=LIMIT):
+    if type(seconds) is not int or seconds not in [n * 60 for n in MINUTES]:
+        raise ValueError("duration")
     sid = data["session"]
     if not session_id(sid):
         raise ValueError("session")
@@ -39,7 +52,7 @@ def files(data):
     prepared = data.get("prepared") is True
     if not isinstance(extra, list) or len(extra) >= MAX_MASKS or (extra and not prepared):
         raise ValueError("selection")
-    settings = dict(session=sid, names=[], descriptions=[], seconds=LIMIT)
+    settings = dict(session=sid, names=[], descriptions=[], seconds=seconds)
     payload = {}
     seen = set()
     rows = []
@@ -68,14 +81,34 @@ def files(data):
         "select.luau": run_script.encode(),
         "Rayro.lua": toolbar.encode(),
         "atelier.rbxlx": (ROOT / "atelier.rbxlx").read_bytes(),
-        "StudioView.cs": (ROOT / "StudioView.cs").read_bytes(),
+
     }
 
 
-def run(sandbox, payload, install=True):
-    script = (ROOT / "start.ps1").read_text(encoding="utf-8")
-    if install:
-        script = (ROOT / "install.ps1").read_text(encoding="utf-8") + "\n" + script
-    for name, body in payload.items():
-        sandbox.filesystem.write_bytes(body, "C:/Rayro/" + name)
-    return sandbox.exec("powershell.exe", "-STA", "-NonInteractive", "-NoProfile", "-Command", script, timeout=LIMIT)
+
+def packet(payload):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, value in payload.items():
+            if name in ("atelier.rbxlx", "session.json", "select.luau", "Rayro.lua") or re.fullmatch(
+                r"Masque(?:-0[2-6])?\.rbxm", name):
+                archive.writestr(name, value)
+            else:
+                raise ValueError("filename")
+        for script in ("surface.py","studio_view.py"):
+            archive.writestr(script, (ROOT / script).read_bytes())
+    return output.getvalue()
+
+
+DROP = "/home/studio/drop/session.zip"
+LAUNCH = ["/usr/sbin/runuser", "-u", "studio", "--", "/usr/bin/python3", "-u", "-c", '''
+import sys,time,zipfile,runpy
+path="/home/studio/drop/session.zip"
+until=time.monotonic()+35
+while not zipfile.is_zipfile(path) and time.monotonic()<until:
+    time.sleep(.035)
+if not zipfile.is_zipfile(path):
+    sys.exit(1)
+sys.path[0:0]=["/opt/atelier",path]
+runpy.run_module("studio_view",run_name="__main__")
+''']

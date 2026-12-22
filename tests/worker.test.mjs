@@ -20,6 +20,7 @@ const meshKey = 'separate-mesh-test-key'
 const remoteSigning = randomBytes(36).toString('base64url')
 const remoteAccess = randomBytes(36).toString('base64url')
 const remoteCalls = []
+let simulateUpgrade = false
 const videoSigning = randomBytes(36).toString('base64url')
 const videoCalls = []
 const alerts = []
@@ -79,8 +80,11 @@ async function fake(req) {
     const command = JSON.parse(body)
     remoteCalls.push(command)
     if (command.action === 'stop') return good({ stopped: true })
+    if (command.action === 'alive') return good({ phase: 'active' })
+    if (command.action === 'check') return good({ phase: 'available' })
+    if (command.action === 'start' && simulateUpgrade) return good({ phase: 'updating' })
     if (command.action === 'start')
-      return good({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 360 })
+      return good({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 40 })
     await new Promise((resolve) => setTimeout(resolve, 35))
     return good({
       url: 'https://test.w.modal.host',
@@ -349,13 +353,14 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   expect(both.map((r) => r.status).sort()).toEqual([200, 409])
   expect(await json('desktop')).toMatchObject({ phase: 'preparing', stage: 'waiting' })
   const pendingDesk = await json('desktop')
-  expect(pendingDesk.queueUntil - pendingDesk.serverTime).toBeGreaterThan(350000)
-  expect(pendingDesk.until - pendingDesk.started).toBeGreaterThan(360000)
+  expect(pendingDesk.queueUntil).toBeUndefined()
+  expect(pendingDesk.until - pendingDesk.started).toBeLessThan(60000)
   await new Promise((resolve) => setTimeout(resolve, 2200))
   expect((await json('desktop', undefined, {}, second)).phase).toBe('occupied')
   expect(remoteCalls).toHaveLength(1)
   const first = remoteCalls[0]
-  expect(Object.keys(first).sort()).toEqual(['access', 'action', 'session'])
+  expect(Object.keys(first).sort()).toEqual(['access', 'action', 'minutes', 'session'])
+  expect(first.minutes).toBe(24)
   expect(first.access).toMatch(/^[a-zA-Z0-9_-]{43}$/)
   expect(JSON.stringify(pendingDesk)).not.toContain(first.access)
   expect((await transfer(first, undefined, 'h'.repeat(43))).status).toBe(401)
@@ -392,6 +397,7 @@ test('disposable Studio is bound to the initiating browser, validates the file a
       action: 'start',
       session: status.ticket,
       access: first.access,
+      minutes: 24,
     },
     { action: 'status', session: status.ticket },
   ])
@@ -406,6 +412,18 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   expect(remoteCalls.at(-1)).toEqual({ action: 'stop', session: resumed.ticket })
   expect((await transfer(remoteCalls.at(-2))).status).toBe(401)
   expect((await json('desktop')).phase).toBe('off')
+  const prior = (await json('desktop')).remaining
+  simulateUpgrade = true
+  try {
+    const unavailable = await json('desktop', start)
+    expect(unavailable).toMatchObject({ phase: 'off', updating: true, remaining: prior })
+    const msg = remoteCalls.at(-1)
+    expect((await transfer(msg)).status).toBe(401)
+    expect((await send('desktop/check', undefined, {}, '')).status).toBe(401)
+    expect(await json('desktop/check')).toEqual({ updating: true })
+  } finally {
+    simulateUpgrade = false
+  }
 })
 test('profile secrets, scoping and dry inspection', async () => {
   expect(
@@ -876,7 +894,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect(desk.items).toEqual([job.id, job2.id])
   expect(desk.phase).toBe('preparing')
   const command = remoteCalls.at(-1)
-  expect(Object.keys(command).sort()).toEqual(['access', 'action', 'session'])
+  expect(Object.keys(command).sort()).toEqual(['access', 'action', 'minutes', 'session'])
   const packet = await (await transfer(command)).json()
   expect(packet).toMatchObject({
     session: desk.ticket,

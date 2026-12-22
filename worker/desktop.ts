@@ -1,18 +1,16 @@
 import { check, Fault } from './roblox'
 import type { Vault } from './vault'
 
-export const duration = 12 * 60_000
-export const placement = 6 * 60_000
-// Allocation, installation and a small transport margin. The VM's own
-// absolute deadline is authoritative once Windows has actually started.
-export const preparationLimit = placement + 195_000 + 35_000
+// Studio is already installed. No booking or install queue. The provider
+// also enforces a hard limit on the isolated session itself.
+export const maxStudioMinutes = 24
+export const preparationLimit = 55_000
 export const budget = 264
 export const windowMs = 30 * 86400_000
 export type Usage = number | { at: number; minutes: number }
 export function allowance(history: Usage[] = [], now: number, finished?: number, allocatedAt?: number) {
-  const minutes = duration / 60000
   const entries = history
-    .map((entry) => (typeof entry === 'number' ? { at: entry, minutes } : entry))
+    .map((entry) => (typeof entry === 'number' ? { at: entry, minutes: 12 } : entry))
     .filter((entry) => entry.at + windowMs > now)
     .map((entry) =>
       entry.at === finished
@@ -20,28 +18,21 @@ export function allowance(history: Usage[] = [], now: number, finished?: number,
             ...entry,
             minutes: Math.min(
               entry.minutes,
-              minutes,
               Math.max(1, Math.ceil((now - billingStart(entry.at, now, allocatedAt)) / 60000)),
             ),
           }
         : entry,
     )
   const remaining = Math.max(0, budget - entries.reduce((sum, e) => sum + e.minutes, 0))
-  let next: number | undefined
-  let available = remaining
-  for (const entry of entries) {
-    if (available >= minutes) break
-    available += entry.minutes
-    next = entry.at + windowMs
-  }
-  return { entries, remaining, limit: budget, next, minutes }
+  const next = !remaining && entries.length ? entries[0].at + windowMs : undefined
+  return { entries, remaining, limit: budget, next, minutes: Math.min(maxStudioMinutes, remaining) }
 }
 export function billingStart(requested: number, now: number, allocatedAt?: number) {
   if (
     allocatedAt === undefined ||
     !Number.isSafeInteger(allocatedAt) ||
     allocatedAt > now + 5_000 ||
-    allocatedAt > requested + placement + 35_000
+    allocatedAt > requested + 395_000 // includes earlier sessions from before preinstallation
   )
     return requested
   return Math.min(now, Math.max(requested, allocatedAt))
@@ -55,10 +46,11 @@ export type Desk = {
   items?: string[]
   started: number
   allocatedAt?: number
-  queueUntil?: number
+  minutes?: number
+  heartbeat?: number
   until: number
   phase: 'preparing' | 'open' | 'closing'
-  step?: 'waiting' | 'windows' | 'install' | 'launch'
+  step?: 'waiting' | 'launch'
   poll?: number
   retry?: number
   sealed?: string
@@ -66,10 +58,10 @@ export type Desk = {
 type Link = { url: string; token: string; expires: number }
 export type RemoteResult = (
   | (Link & { phase: 'ready' })
-  | { phase: 'closed' | 'failed' | 'stopped' }
-  | { phase: 'waiting' | 'windows' | 'install' | 'launch'; expires: number }
+  | { phase: 'closed' | 'failed' | 'stopped' | 'active' | 'available' | 'updating' }
+  | { phase: 'waiting' | 'launch'; expires: number }
 ) & { allocatedAt?: number; unassigned?: boolean }
-type Start = { access: string }
+type Start = { access: string; minutes: number }
 const unavailable = 'Studio distant est indisponible. Les préparations programmées restent actives.'
 const encode = (s: string) => new TextEncoder().encode(s)
 
@@ -92,7 +84,7 @@ function validLink(value: Link) {
 export async function control(
   config: string | undefined,
   id: string,
-  start?: Start | 'status',
+  start?: Start | 'status' | 'check' | 'alive',
 ): Promise<RemoteResult> {
   check(config && /^[a-f0-9]{32}$/.test(id), unavailable, 503)
   const { url, secret } = JSON.parse(config)
@@ -106,7 +98,7 @@ export async function control(
   )
   const body = JSON.stringify({
     ...(typeof start === 'object' ? start : {}),
-    action: start === 'status' ? 'status' : start ? 'start' : 'stop',
+    action: typeof start === 'string' ? start : start ? 'start' : 'stop',
     session: id,
   })
   const time = String(Math.floor(Date.now() / 1000))
@@ -137,17 +129,19 @@ export async function control(
     check(result?.stopped === true, unavailable, 503)
     return { phase: 'stopped', allocatedAt, unassigned: result.unassigned === true }
   }
-  if (result?.phase === 'closed' || result?.phase === 'failed') return { phase: result.phase }
-  if (
-    ['waiting', 'windows', 'install', 'launch'].includes(result?.phase) &&
-    Number.isSafeInteger(result.expires)
-  )
+  if (result?.phase === 'closed' || result?.phase === 'failed' || result?.phase === 'updating')
+    return { phase: result.phase }
+  if (start === 'check' || start === 'alive') {
+    check(result?.phase === (start === 'check' ? 'available' : 'active'), unavailable, 503)
+    return { phase: result.phase }
+  }
+  if (['waiting', 'launch'].includes(result?.phase) && Number.isSafeInteger(result.expires))
     return { phase: result.phase, expires: result.expires, allocatedAt }
   validLink(result)
   return { phase: 'ready', url: result.url, token: result.token, expires: result.expires, allocatedAt }
 }
 
-export const sealLabel = (row: Desk) => 'windows:' + row.id + ':' + row.session
+export const sealLabel = (row: Desk) => 'studio:' + row.id + ':' + row.session
 export async function forward(
   req: Request,
   row: Desk | undefined,

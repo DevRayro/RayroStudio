@@ -24,7 +24,7 @@ import { cframe, skeleton, type Rig } from '../app/skeleton'
 import { contentId, imageReference, model } from '../app/rbxm'
 import { allowance, budget, windowMs } from '../worker/desktop'
 
-it('reserves one Windows session and releases only unused whole minutes after confirmed stop', () => {
+it('meters actual Studio minutes, handles legacy usage and allows the last partial session', () => {
   const stamp = Date.now()
   expect(allowance([stamp - windowMs, stamp], stamp).remaining).toBe(budget - 12)
   expect(allowance([stamp], stamp + 61000, stamp).remaining).toBe(budget - 2)
@@ -37,7 +37,10 @@ it('reserves one Windows session and releases only unused whole minutes after co
   expect(allowance([stamp], stamp + 130000, stamp, stamp + 300000).remaining).toBe(budget - 3)
   expect(allowance([{ at: stamp, minutes: 1 }], stamp + 350000, stamp).remaining).toBe(budget - 1)
   const full = Array.from({ length: budget }, (_, i) => ({ at: stamp + i, minutes: 1 }))
-  expect(allowance(full, stamp + budget)).toMatchObject({ remaining: 0, next: stamp + 11 + windowMs })
+  expect(allowance(full, stamp + budget)).toMatchObject({ remaining: 0, minutes: 0, next: stamp + windowMs })
+  expect(allowance(full, stamp + windowMs)).toMatchObject({ remaining: 1, minutes: 1, next: undefined })
+  expect(allowance([], stamp)).toMatchObject({ remaining: budget, minutes: 24 })
+  expect(allowance([{ at: stamp, minutes: 24 }], stamp + 16 * 60000 + 1, stamp).remaining).toBe(budget - 17)
   expect(allowance(full, stamp + 11 + windowMs)).toMatchObject({ remaining: 12, next: undefined })
 })
 
