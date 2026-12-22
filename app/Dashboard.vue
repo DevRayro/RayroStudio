@@ -43,7 +43,7 @@ import {
   download,
   current,
   sharedMedia,
-  showProfile,
+  configureKey,
 } from './state'
 import Modal from './Modal.vue'
 import Curve from './Curve.vue'
@@ -475,7 +475,7 @@ function closeImport() {
 }
 function profileAccess() {
   closeImport()
-  showProfile.value = true
+  configureKey('sales')
 }
 async function updated(review: boolean) {
   await load()

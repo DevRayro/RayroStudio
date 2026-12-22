@@ -6,7 +6,9 @@ Rayro réunit les ventes, le montage R6 et la préparation des accessoires de vi
 
 ## Utilisation
 
-Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accès**, le QR temporaire associe un autre appareil. Il expire au bout de deux minutes et ne fonctionne qu’une fois. Le code permanent reste privé. **Appareils connectés** permet de vérifier le navigateur, la date et le mode de connexion et de révoquer une session précise. Renouveler un QR laisse les sessions existantes actives. **Fermer toutes les sessions** révoque tous les appareils et le QR actif.
+Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accès → Appareils**, le QR temporaire associe un autre appareil. Il expire au bout de deux minutes et ne fonctionne qu’une fois. Le code permanent reste privé. **Appareils connectés** permet de vérifier le navigateur, la date et le mode de connexion et de révoquer une session précise. Renouveler un QR laisse les sessions existantes actives. **Fermer toutes les sessions** révoque tous les appareils et le QR actif.
+
+Dans **Profils et accès → Groupe → Nouveau groupe**, coller le lien de la communauté ou son numéro. Vérifier le nom et l’icône, puis choisir un nom de profil et son fuseau. L’aperçu ne crée rien. Si le groupe existe, ouvrir son profil. Après une modification sur un autre appareil, Rayro demande de recharger les réglages avant de les remplacer. Chaque clé saisie dans **Roblox** reste associée au groupe affiché.
 
 ### Depuis un téléphone
 
@@ -16,7 +18,7 @@ Le relais de partage est limité au chemin `/reception/`. Il conserve les fichie
 
 ### Alertes sur cet appareil
 
-La cloche de **File d’envoi** ou **Profils et accès → Alertes sur cet appareil** ouvre les réglages du groupe choisi. Les alertes restent désactivées tant que tu ne les actives pas. Sur [iPhone et iPad à partir de la version 16.4](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), ouvre l’application depuis son icône sur l’écran d’accueil.
+La cloche de **File d’envoi** ou **Profils et accès → Groupe → Alertes sur cet appareil** ouvre les réglages du groupe choisi. Les alertes restent désactivées tant que tu ne les actives pas. Sur [iPhone et iPad à partir de la version 16.4](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), ouvre l’application depuis son icône sur l’écran d’accueil.
 
 - **Masques UGC** ouvre la file filtrée sur les préparations prêtes à soumettre, archivées ou à vérifier.
 - **Studio distant** signale la disponibilité ou l’échec du démarrage sur le seul appareil qui a lancé la session. Le serveur suit le démarrage même après fermeture de la page. Une alerte permet de retrouver la session existante pendant sa durée de vie.
@@ -28,7 +30,7 @@ Les messages Web Push sont chiffrés. L’écran verrouillé n’affiche aucun n
 
 Chaque import garde le profil sélectionné au début de la conversion, même si on change de groupe pendant le chargement. Rayro vérifie l’appartenance des nouveaux fichiers avant d’enregistrer un montage, de lancer un export ou de préparer un masque. La bibliothèque installée et les fichiers historiques sans groupe restent partagés entre les profils du propriétaire.
 
-Dans **Profils et accès → Stockage privé**, consulter l’espace utilisé par la base, la bibliothèque, les exportations temporaires et les nouveaux fichiers du groupe. Le plafond affiché correspond à [Cloudflare Free](https://developers.cloudflare.com/durable-objects/platform/limits/). Les médias identiques de même type peuvent partager le même fichier dans le groupe. Dès 64 Kio, Rayro vérifie l’empreinte sur le serveur avant de transférer le contenu. Cette vérification concerne le stockage de Rayro. La création d’une image chez Roblox reste une opération distincte.
+Dans **Profils et accès → Groupe → Stockage privé**, consulter l’espace utilisé par la base, la bibliothèque, les exportations temporaires et les nouveaux fichiers du groupe. Le plafond affiché correspond à [Cloudflare Free](https://developers.cloudflare.com/durable-objects/platform/limits/). Les médias identiques de même type peuvent partager le même fichier dans le groupe. Dès 64 Kio, Rayro vérifie l’empreinte sur le serveur avant de transférer le contenu. Cette vérification concerne le stockage de Rayro. La création d’une image chez Roblox reste une opération distincte.
 
 Après sept jours sans ajout ni réutilisation, les fichiers suivis qui ne figurent dans aucun montage, historique, export actif ou envoi UGC deviennent sélectionnables. Télécharger un fichier au besoin, vérifier la sélection puis confirmer son retrait. Vérifier également les saisies non enregistrées sur les autres appareils. Au moment du retrait, le serveur recontrôle toute la sélection. En cas de conflit, il conserve les fichiers. La bibliothèque, les actifs Roblox et les fichiers plus anciens sans attribution à un groupe sont exclus du nettoyage.
 
@@ -111,7 +113,7 @@ Dans **File d’envoi**, rechercher un masque par nom ou ID, changer le tri ou c
 
 **Historique de la préparation** affiche les étapes enregistrées par le serveur, avec l’heure de l’appareil, les reports et la version de place confirmée. Une lecture temporairement interrompue peut reprendre jusqu’à quatre fois. Si la réponse à une sauvegarde se perd, Rayro vérifie la dernière version de la place sans renvoyer la modification. En cas de doute sur la création d’une image ou d’un maillage, la file attend une vérification dans le Creator Hub avant tout nouvel envoi de ce fichier.
 
-Dans **Profils → Fuseau de l’atelier**, choisir une ville de référence pour le groupe, ou suivre l’appareil. Le bouton près de la date permet de changer de fuseau pour une seule programmation en gardant l’heure saisie. En voyage, l’équivalent sur l’appareil s’affiche en dessous. Un rythme quotidien garde la même heure dans le fuseau choisi. Un rythme horaire garde un intervalle de 60 minutes. Le planning signale les heures qui n’existent pas et permet de distinguer les deux passages pendant le changement d’heure d’automne. Changer de fuseau dans le profil ne déplace aucune préparation déjà enregistrée.
+Dans **Profils et accès → Groupe → Fuseau de l’atelier**, choisir une ville de référence pour le groupe, ou suivre l’appareil. Le bouton près de la date permet de changer de fuseau pour une seule programmation en gardant l’heure saisie. En voyage, l’équivalent sur l’appareil s’affiche en dessous. Un rythme quotidien garde la même heure dans le fuseau choisi. Un rythme horaire garde un intervalle de 60 minutes. Le planning signale les heures qui n’existent pas et permet de distinguer les deux passages pendant le changement d’heure d’automne. Changer de fuseau dans le profil ne déplace aucune préparation déjà enregistrée.
 
 1. Vérifier l’aperçu puis enregistrer un brouillon, lancer la préparation ou la programmer. Les dates sont enregistrées en temps absolu. Dans la file, **Dupliquer** réutilise l’ID si l’image a déjà été créée. Pour remplacer cette image, charger un autre fichier.
 2. À l’échéance, le serveur ouvre une [tâche Luau sur Roblox](https://create.roblox.com/docs/cloud/reference/features/luau-execution). Il teste le modèle et la caméra sur une copie isolée avant l’envoi. Une texture locale devient un asset Image du groupe. L’envoi fixe le montant maximal à zéro Robux avec `expectedPrice`. Les maillages facultatifs utilisent la clé de la tâche Luau.
@@ -125,7 +127,7 @@ La préparation et l’archivage tournent côté serveur. Le [Studio distant](re
 
 ## Autorisations Roblox
 
-Les clés se saisissent dans **Profils et accès** sur l’instance privée. Les champs laissés vides conservent leurs valeurs. Le bouton de suppression permet de retirer une clé. Les clés sont chiffrées en AES-GCM et ne sont jamais renvoyées au navigateur. Les accès doivent appartenir au bon utilisateur et au bon groupe.
+Les clés se saisissent dans **Profils et accès → Roblox** sur l’instance privée. Les champs laissés vides conservent leurs valeurs. Le bouton de suppression permet de retirer une clé. Les clés sont chiffrées en AES-GCM et ne sont jamais renvoyées au navigateur. Les accès doivent appartenir au bon utilisateur et au bon groupe.
 
 | Champ | Droits à limiter au besoin réel |
 | --- | --- |
@@ -169,7 +171,9 @@ La commande de sauvegarde crée un nouveau dossier privé et des sommes SHA-256.
 
 ### Déploiement Cloudflare
 
-L’instance existante conserve le nom du Worker, sa migration SQLite et ses secrets. `npm run deploy` exécute les contrôles, déploie le Worker puis compare les fichiers servis aux fichiers compilés. Il conserve les fichiers de la version précédente pour les onglets ouverts.
+L’instance existante conserve le nom du Worker, sa migration SQLite et ses secrets. `npm run deploy` exécute les contrôles, déploie le Worker puis compare les fichiers servis aux fichiers compilés. Les fichiers des cinq dernières versions restent accessibles aux onglets ouverts. En cas de nouveaux fichiers, une première étape les déploie et les vérifie avec l’ancienne page, avant que la seconde publie et vérifie la nouvelle page. Une erreur pendant la première étape laisse l’ancienne page en place.
+
+Pour reprendre les déploiements sur une autre machine, partir du commit en ligne, installer les dépendances avec `npm ci`, lancer `npm run build` puis `node scripts/publish.mjs --adopt-live "$ORIGINE"` avec l’adresse HTTPS du Worker. La commande vérifie la page et les empreintes des fichiers en lecture seule. La copie locale de cette version dans `.wrangler/rayro-releases/` permet ensuite les transitions en deux étapes. Revenir au code à livrer avant de lancer `npm run deploy`.
 
 Pour un **nouveau compte Cloudflare vide uniquement**, lancer `npx wrangler login`, créer une nouvelle paire avec `node scripts/init.mjs ../rayro-prod`, compiler avec `npm run build`, déployer la première version avec `npx wrangler deploy`, puis charger les deux secrets avec `npx wrangler secret bulk ../rayro-prod/vault.env`. Installer ensuite la bibliothèque privée et vérifier le déploiement. L’API refuse les connexions tant que les deux secrets ne sont pas présents.
 

@@ -76,12 +76,33 @@ export async function images(ids: string[], type = 'assets'): Promise<Record<str
   )
 }
 export async function groupInfo(id: string) {
+  numeric(id)
+  // The detailed legacy card may be unavailable on shared cloud hosts.
+  // The public Groups by ID response confirms identity without a member count.
+  const identity = async () => {
+    let result
+    try {
+      result = await remote('https://groups.roblox.com/v1/groups/' + id, {}, 'Groupe Roblox')
+    } catch (e) {
+      if (!(e instanceof Fault) || [401, 403, 404].includes(e.upstreamStatus || 0)) throw e
+      const basic = await remote('https://groups.roblox.com/v2/groups?groupIds=' + id, {}, 'Groupe Roblox')
+      result = Array.isArray(basic?.data) ? basic.data.find((x: any) => String(x?.id) === id) : null
+    }
+    check(
+      String(result?.id) === id && typeof result.name === 'string' && result.name.trim(),
+      'Ce groupe est introuvable.',
+    )
+    return result
+  }
   const [g, m] = await Promise.all([
-    remote('https://groups.roblox.com/v1/groups/' + numeric(id), {}, 'Groupe Roblox'),
+    identity(),
     images([id], 'groups').catch(() => ({}) as Record<string, string>),
   ])
-  check(String(g.id) === id, 'Ce groupe est introuvable.')
-  return { groupName: String(g.name), icon: m[id] || '', members: Number(g.memberCount) }
+  return {
+    groupName: String(g.name),
+    icon: m[id] || '',
+    members: Number.isSafeInteger(g.memberCount) && g.memberCount > 0 ? Number(g.memberCount) : 0,
+  }
 }
 export async function catalogue(group: string) {
   const items: Product[] = []

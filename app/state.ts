@@ -22,6 +22,11 @@ export const pendingDesign = ref<Job>()
 export const pendingBatch = ref<Job[]>()
 export const pendingAlert = ref<AlertDestination>()
 export const openAlerts = ref(false)
+export const openCredential = ref<'assets' | 'place' | 'catalog' | 'mesh' | 'market' | 'sales'>()
+export function configureKey(role: NonNullable<typeof openCredential.value>) {
+  openCredential.value = role
+  showProfile.value = true
+}
 export const screen = ref('analytics')
 export function navigate(next: string) {
   location.hash = next

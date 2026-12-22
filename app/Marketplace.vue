@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   Store,
 } from '@lucide/vue'
-import { api, profile, showProfile, stamp, fmt, loadCatalog, catalog } from './state'
+import { api, profile, configureKey, stamp, fmt, loadCatalog, catalog } from './state'
 import { avatarHub, manageAvatar } from './creator'
 import { robloxId, type Job } from '../shared/model'
 import type { Listing, Order, Estimate, Receipt } from '../shared/market'
@@ -367,7 +367,7 @@ function publish() {
           @click="
             () => {
               dismiss()
-              showProfile = true
+              configureKey('market')
             }
           "
         >

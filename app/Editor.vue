@@ -68,6 +68,7 @@ import {
   pendingAlert,
   sharedMedia,
   showProfile,
+  configureKey,
   textureUrl,
   notify,
   message,
@@ -1601,7 +1602,7 @@ onUnmounted(() => {
             <b>{{ editorErr }}</b><button class="plain" @click="editorErr = ''"><X /></button>
           </div>
           <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
-          <button v-if="failures.length && !profile.keys.catalog" @click="showProfile = true">
+          <button v-if="failures.length && !profile.keys.catalog" @click="configureKey('catalog')">
             Accès Roblox
           </button>
         </div>

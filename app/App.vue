@@ -22,6 +22,7 @@ import {
   activate,
   pendingAlert,
   openAlerts,
+  openCredential,
   showProfile,
   loading,
   screen,
@@ -105,7 +106,10 @@ watch(auth, (ok) => {
   }
 })
 watch(showProfile, (visible) => {
-  if (!visible) openAlerts.value = false
+  if (!visible) {
+    openAlerts.value = false
+    openCredential.value = undefined
+  }
 })
 </script>
 <template>

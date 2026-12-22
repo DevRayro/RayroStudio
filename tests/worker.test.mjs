@@ -40,6 +40,8 @@ let app,
   nextFailure = false,
   dropCheckResult = false,
   fee = 125
+let previewV1 = 0,
+  previewV2 = 0
 async function fake(req) {
   const u = new URL(req.url),
     key = req.headers.get('x-api-key')
@@ -92,6 +94,16 @@ async function fake(req) {
       allocatedAt: Math.floor(Date.now() / 1000) - 1,
       expires: Math.floor(Date.now() / 1000) + 719,
     })
+  }
+  if (u.host === 'groups.roblox.com' && u.pathname === '/v1/groups/40215097') {
+    previewV1++
+    return new Reply('', { status: 429 })
+  }
+  if (u.host === 'groups.roblox.com' && u.pathname === '/v1/groups/40215099')
+    return new Reply('', { status: 502 })
+  if (u.host === 'groups.roblox.com' && u.pathname === '/v2/groups') {
+    if (u.searchParams.get('groupIds') === '40215097') previewV2++
+    return good({ data: [{ id: 40215097, name: 'Public' }] })
   }
   if (u.host === 'groups.roblox.com')
     return good({ name: 'Tests', id: Number(u.pathname.split('/').pop()), memberCount: 7 })
@@ -520,6 +532,49 @@ test('preserves place and universe when Roblox withholds the title and retries t
   const start = requests.length
   await json('games?ids=1,2,3,4,5')
   expect(requests.slice(start).map((r) => r.path)).toEqual(['/universes/v1/places/5/universe'])
+})
+test('a public group card can omit its count, is reused on save and never accepts a different group ID', async () => {
+  const group = '40215097'
+  const preview = () => json('profile-preview?group=' + group)
+  const [one, two] = await Promise.all([preview(), preview()])
+  expect(one).toEqual({ id: group, groupName: 'Public', icon: '', members: 0 })
+  expect(two).toEqual(one)
+  expect((await json('profile', { group, expectedVersion: 0 })).groupName).toBe('Public')
+  expect((await json('profile', { group, name: 'B', expectedVersion: 1 })).name).toBe('B')
+  expect(await preview()).toEqual(one)
+  expect([previewV1, previewV2]).toEqual([1, 1])
+  expect((await send('profile-preview?group=40215099')).status).toBe(400)
+  expect((await send('profile', { group: '40215099', expectedVersion: 0 })).status).toBe(400)
+})
+test('group preview creates nothing and a second device cannot overwrite a newer profile or remove a key', async () => {
+  const group = '40215092'
+  const path = 'profile-preview?group=' + group
+  expect((await send(path, undefined, {}, '')).status).toBe(401)
+  expect((await send('profile-preview?group=abc')).status).toBe(400)
+  const old = await json('session')
+  expect(await json(path)).toEqual({ id: group, groupName: 'Tests', icon: '', members: 7 })
+  expect(await json('session')).toEqual(old)
+  const base = { group, name: 'Équipe', expectedVersion: 0 }
+  const created = await json('profile', base)
+  expect(created.settingsVersion).toBe(1)
+  expect((await send('profile', base)).status).toBe(409)
+  const value = { group, expectedVersion: 1, credentials: { assets: 'mockaccess' + randomUUID() } }
+  const replies = await Promise.all([
+    send('profile', { ...value, name: 'Montagne' }),
+    send('profile', { ...value, name: 'Mer' }),
+  ])
+  expect(replies.map((r) => r.status).sort()).toEqual([200, 409])
+  const winner = await replies.find((r) => r.ok).json()
+  expect(winner.keys.assets).toBe(true)
+  expect(winner.settingsVersion).toBe(2)
+  expect(
+    (await send('profile', { group, expectedVersion: 1, credentials: { assets: null }, timeZone: 'UTC' }))
+      .status,
+  ).toBe(409)
+  expect((await json('session')).profiles.find((p) => p.group === group)).toEqual(winner)
+  const zone = await json('profile', { group, expectedVersion: 2, timeZone: 'UTC' })
+  expect(zone.settingsVersion).toBe(3)
+  expect(zone.keys.assets).toBe(true)
 })
 test('groups stay independent, overlapping reports enrich a pseudonym only once', async () => {
   expect((await send('sales/view', undefined, {}, '')).status).toBe(401)

@@ -177,6 +177,16 @@ export class Studio extends DurableObject<Env> {
     },
   )
   private salesCache = new SalesCache()
+  private groupLookups = new Map<string, ReturnType<typeof groupInfo>>()
+  lookupGroup(id: string) {
+    const looking = this.groupLookups.get(id)
+    if (looking) return looking
+    const promise = this.cached('group-card:' + id, 6 * 3600000, () => groupInfo(id)).finally(() =>
+      this.groupLookups.delete(id),
+    )
+    this.groupLookups.set(id, promise)
+    return promise
+  }
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql.exec(
@@ -262,6 +272,7 @@ export class Studio extends DurableObject<Env> {
     const { secrets, cursor, ...info } = p
     return {
       ...info,
+      settingsVersion: p.settingsVersion ?? 1,
       keys: {
         assets: !!secrets.assets,
         catalog: !!secrets.catalog,
@@ -461,9 +472,18 @@ export class Studio extends DurableObject<Env> {
       if (remote && (q.has('all') || remote.session === session)) await this.closeDesktop(remote)
       return reply({ ok: true }, 200, { 'Set-Cookie': cookieFor('', 0) })
     }
+    if (path === 'profile-preview' && !post) {
+      const id = numeric(q.get('group') || '')
+      return reply({ id, ...(await this.lookupGroup(id)) })
+    }
     if (path === 'profile' && post) {
       const b = await jsonBody(req, 46000)
       const group = numeric(b.group)
+      const before = this.profiles().find((x) => x.id === group)
+      const settings = (v?: Account) => (v ? (v.settingsVersion ?? 1) : 0)
+      const start = settings(before)
+      const stale = 'Les réglages du groupe ont changé. Recharge le profil avant de continuer.'
+      if (b.expectedVersion !== undefined) check(b.expectedVersion === start, stale, 409)
       const credentials = b.credentials || {}
       check(typeof credentials === 'object' && !Array.isArray(credentials), 'Clés de profil invalides.')
       check(
@@ -471,7 +491,13 @@ export class Studio extends DurableObject<Env> {
         'Recharge la page avant de renseigner la clé Open Cloud.',
       )
       check(b.timeZone === undefined || b.timeZone === '' || isZone(b.timeZone), 'Fuseau horaire inconnu.')
-      const info = await groupInfo(group)
+      const info =
+        before?.groupName && (before.icon || before.settingsVersion)
+          ? { groupName: before.groupName, icon: before.icon, members: before.members }
+          : await this.lookupGroup(group).catch((e) => {
+              if (!before) throw e
+              return { groupName: before.groupName, icon: before.icon, members: before.members }
+            })
       const fields: Partial<Record<Credential, string>> = {}
       for (const k of allowed as Credential[]) {
         if (credentials[k] === null) fields[k] = ''
@@ -499,9 +525,14 @@ export class Studio extends DurableObject<Env> {
           'La clé des textures PNG doit rester distincte des autres clés.',
         )
       }
+      // The public Roblox lookup and key checks above may yield to a save
+      // on another device. Protect both the profile data and the sealed keys.
+      const latest = this.profiles().find((x) => x.id === group)
+      check(settings(latest) === start, stale, 409)
       const p: Account = {
-        ...prev,
+        ...latest,
         ...info,
+        settingsVersion: start + 1,
         id: group,
         group,
         name: limited(b.name || prev?.name || info.groupName, 60, 1),

@@ -70,6 +70,7 @@ import {
   fileUrl,
   jobThumbnail as thumb,
   showProfile,
+  configureKey,
   notify,
   stamp,
   catalog,
@@ -584,6 +585,9 @@ let initialEdit: FormState | undefined
 function activeWriter() {
   return editing.value ? editCopies : local
 }
+function access() {
+  configureKey(!group.keys.place ? 'place' : model.value && !group.keys.mesh ? 'mesh' : 'assets')
+}
 const form = computed(captureForm)
 watch([form, pending, editing], ([state, request, current]) => {
   const job = current?.job
@@ -726,7 +730,7 @@ async function submit(draft: boolean, asCopy = false) {
   const current = !asCopy ? editing.value : undefined
   if (current && (outdated.value || editConflict.value)) return
   if (!draft && !available.value) {
-    showProfile.value = true
+    access()
     return
   }
   busy.value = true
@@ -1456,7 +1460,7 @@ watch(itemId, () => {
               <Copy />Garder une copie en brouillon
             </button>
           </template>
-          <button v-else-if="schedule && !available" type="button" @click="showProfile = true">
+          <button v-else-if="schedule && !available" type="button" @click="access">
             <Settings2 />Configurer les accès
           </button>
           <button v-else class="primary" type="submit" :disabled="!ready">
@@ -1480,7 +1484,7 @@ watch(itemId, () => {
               schedule ? 'Programmer' : 'Préparer dans UGC'
             }}
           </button>
-          <button v-else type="button" class="primary grow" @click="showProfile = true">
+          <button v-else type="button" class="primary grow" @click="access">
             <Settings2 /> {{ model && !profile.keys.mesh ? 'Configurer les maillages' : 'Connecter Roblox' }}
           </button>
         </div>
@@ -1787,8 +1791,16 @@ watch(itemId, () => {
           class="primary"
           @click="
             () => {
+              const role =
+                action === 'market'
+                  ? 'market'
+                  : !group.keys.place
+                    ? 'place'
+                    : target?.geometry && !target.mesh && !group.keys.mesh
+                      ? 'mesh'
+                      : 'assets'
               action = ''
-              showProfile = true
+              configureKey(role)
             }
           "
         >
