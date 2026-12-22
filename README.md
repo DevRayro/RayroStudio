@@ -56,6 +56,14 @@ Quand tu reviens à l’analyse après une minute, Rayro vérifie si le groupe a
 
 Pour limiter le transfert sur téléphone, les historiques de vente jusqu’à 40 000 lignes et environ 10 Mo de texte sont regroupés dans une seule réponse privée. Les acheteurs y sont repérés par leur première ligne dans cette réponse. Seules les ventes candidates à un rapprochement manuel ont besoin de conserver leur identifiant pseudonyme. Le serveur garde au plus une réponse en mémoire pour cinq minutes et en vérifie la version à chaque lecture. Pour les historiques plus grands, il vérifie que toutes les pages viennent de la même version.
 
+### Comparer le démarrage des objets
+
+Dans **Objets → Démarrage**, choisir la première vente observée ou la création Roblox comme point de départ. Le moment de la mise en vente peut différer des deux. Choisir 24 heures, 7 jours, 30 jours ou 90 jours, puis sélectionner les ventes, le net ou les acheteurs distincts. La comparaison utilise tout l’historique importé du groupe. Les filtres de la page principale restent en place à la fermeture.
+
+Toucher un objet pour suivre son cumul face à la médiane des objets classés. **Comparer avec** permet de choisir un autre objet. Survoler ou toucher la courbe pour consulter chaque intervalle terminé. La provenance distingue les ventes en jeu, le site Roblox et les achats explicitement attribués au Marketplace. Le fichier CSV comprend les dates de départ et de fin en UTC, le rang, les montants versés et en attente et les données de provenance, sans identifiant d’acheteur.
+
+La fin de chaque intervalle est exclue. Les annulations restent hors du calcul. Les résultats provisoires supposent au moins une opération du groupe chaque jour sans relevé vérifié. Les périodes en cours, les lacunes dans les imports et les dates manquantes ne donnent aucun rang. Activer **Mois vérifiés seuls** pour utiliser uniquement les fenêtres couvertes par des mois clos dont les ventes visibles correspondent encore aux relevés contrôlés. Un objet sans vente observée peut être classé à zéro si l’on part de sa création et que la période est couverte.
+
 ### Rentabilité d’un objet
 
 Dans **Analytics → Objets → Rentabilité** ou depuis la fiche d’un article, saisir les dépenses cumulées en Robux. Les cases vides comptent pour zéro après enregistrement. **Saisir en série** applique les mêmes frais d’envoi et d’avance à plusieurs objets encore vierges. La liste de confirmation montre chaque masque concerné. Les frais ne provoquent aucun paiement.

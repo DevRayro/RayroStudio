@@ -474,6 +474,9 @@ export class Studio extends DurableObject<Env> {
     }
     if (path === 'profile-preview' && !post) {
       const id = numeric(q.get('group') || '')
+      const saved = this.profiles().find((p) => p.group === id)
+      if (saved?.groupName)
+        return reply({ id, groupName: saved.groupName, icon: saved.icon, members: saved.members })
       return reply({ id, ...(await this.lookupGroup(id)) })
     }
     if (path === 'profile' && post) {

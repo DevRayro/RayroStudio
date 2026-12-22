@@ -552,6 +552,13 @@ test('group preview creates nothing and a second device cannot overwrite a newer
   expect((await send(path, undefined, {}, '')).status).toBe(401)
   expect((await send('profile-preview?group=abc')).status).toBe(400)
   const old = await json('session')
+  const saved = old.profiles.find((p) => p.id === JAPAN)
+  expect(await json('profile-preview?group=' + JAPAN)).toEqual({
+    id: JAPAN,
+    groupName: saved.groupName,
+    icon: saved.icon,
+    members: saved.members,
+  })
   expect(await json(path)).toEqual({ id: group, groupName: 'Tests', icon: '', members: 7 })
   expect(await json('session')).toEqual(old)
   const base = { group, name: 'Équipe', expectedVersion: 0 }

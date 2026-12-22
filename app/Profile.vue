@@ -660,6 +660,17 @@ async function logout() {
 }
 .config select {
   min-height: 40px;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #55596b 50%),
+    linear-gradient(135deg, #55596b 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) 52%,
+    calc(100% - 10px) 52%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
 }
 .group-info .tag {
   font-weight: 700;

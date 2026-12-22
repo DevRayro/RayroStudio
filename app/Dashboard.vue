@@ -22,6 +22,7 @@ import {
   Filter,
   Clock,
   ChartSpline,
+  ChartNoAxesCombined,
   Clapperboard,
   LoaderCircle,
   X,
@@ -54,6 +55,7 @@ import ItemDetails from './ItemDetails.vue'
 import { avatarInsights, manageAvatar } from './creator'
 import Loyalty from './Loyalty.vue'
 import Costs from './Costs.vue'
+import Launch from './Launch.vue'
 import ReviewSales from './ReviewSales.vue'
 import { readDashboard } from './readDashboard'
 
@@ -89,6 +91,7 @@ const selected = ref(''),
   metric = ref<'net' | 'count' | 'buyers' | 'average'>('net'),
   order = ref<'net' | 'count' | 'buyers' | 'average'>('net')
 const costItem = ref<string>()
+const launchItem = ref<string>()
 const MS = 86400000
 const tabs = [
   ['overview', 'Vue d’ensemble'],
@@ -555,6 +558,9 @@ onBeforeUnmount(() => {
       </div>
       <div class="row wraprow">
         <button @click="exportCsv" :disabled="!rows.length"><Download />Exporter</button>
+        <button v-if="tab === 'items' && sales.length" @click="launchItem = filterItem">
+          <ChartNoAxesCombined />Démarrage
+        </button>
         <button v-if="tab === 'items'" @click="costItem = ''"><Wallet />Rentabilité</button>
         <button v-if="group.keys.sales" @click="imports = true"><Upload /> Importer</button>
         <button class="primary" @click="sync()" :disabled="busy">
@@ -1140,6 +1146,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="row wraprow creatorLinks">
+          <button @click="launchItem = selected"><ChartNoAxesCombined />Démarrage</button>
           <button @click="costItem = selected"><Wallet />Rentabilité</button>
           <a
             target="_blank"
@@ -1216,6 +1223,17 @@ onBeforeUnmount(() => {
         <button @click="itemJournal">Voir les transactions de cet objet <ArrowRight /></button>
       </div>
     </Modal>
+    <Launch
+      v-if="launchItem !== undefined"
+      :pid="pid"
+      :name="group.groupName"
+      :sales="sales"
+      :products="catalog"
+      :games="games"
+      :initial="launchItem"
+      :image="image"
+      @close="launchItem = undefined"
+    />
     <Costs
       v-if="costItem !== undefined"
       :pid="pid"
