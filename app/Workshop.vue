@@ -27,7 +27,7 @@ import {
   Pencil,
   Eye,
 } from '@lucide/vue'
-import { robloxId, MESH, type Step, type Job, type Mask, type Product } from '../shared/model'
+import { robloxId, MESH, storedTexture, type Step, type Job, type Mask, type Product } from '../shared/model'
 import {
   api,
   profile,
@@ -115,6 +115,12 @@ watch(
     const id = robloxId(raw)
     if (!id) {
       imageError.value = 'Lien ou ID d’image invalide.'
+      return
+    }
+    const stored = storedTexture(jobs.value, group.id, id)
+    if (stored) {
+      actualImage.value = id
+      remoteTexture.value = fileUrl(stored)
       return
     }
     const installed = masks.value.find((m) => m.id === id || m.texture === id)
@@ -435,10 +441,21 @@ async function copy(value: string) {
   }
 }
 async function reuse(j: Job) {
+  if (busy.value) return
+  busy.value = true
   try {
-    const image = j.texture ? await fetch(fileUrl(j.texture)).then((r) => r.blob()) : undefined
+    const read = async (id: string) => {
+      const response = await fetch(fileUrl(id))
+      if (!response.ok) throw Error('Ce fichier est indisponible. Recharge la préparation.')
+      return response
+    }
+    const image = !j.image && j.texture ? await (await read(j.texture)).blob() : undefined
+    const shape = j.geometry && !j.mesh ? await (await read(j.geometry)).arrayBuffer() : undefined
     resetModel()
     clearTexture()
+    schedule.value = false
+    date.value = dtLocal(Date.now() + 3600000)
+    showOptions.value = false
     if (image) {
       blob.value = image
       preview.value = URL.createObjectURL(image)
@@ -450,18 +467,21 @@ async function reuse(j: Job) {
         imageId.value = j.image
       }
     }
-    if (j.geometry) {
-      model.value = await fetch(fileUrl(j.geometry)).then((r) => r.arrayBuffer())
+    if (shape) {
+      model.value = shape
       meshname.value = 'Maillage personnalisé'
       showOptions.value = true
     }
-    meshId.value = j.mesh && !j.geometry ? j.mesh : ''
+    meshId.value = j.mesh || ''
+    if (meshId.value) showOptions.value = true
     name.value = j.name
     description.value = j.description
     autoArchive.value = j.autoArchive !== false
     view.value = 'new'
   } catch (e) {
     notify(e)
+  } finally {
+    busy.value = false
   }
 }
 function thumb(j: Job) {
@@ -555,10 +575,12 @@ watch(itemId, () => {
               filename ||
               (actualImage ? 'Image ' + actualImage : imageId ? 'Texture Roblox' : 'Texture du modèle')
             }}</b><small>{{
-              filename || actualImage
-                ? 'Appliquée à l’aperçu'
-                : imageError ||
-                  (imageId ? 'Vérification de l’image…' : 'Ajoute une texture ou choisis un masque.')
+              actualImage || texture
+                ? 'Image existante · aucun nouvel envoi'
+                : filename
+                  ? 'Appliquée à l’aperçu'
+                  : imageError ||
+                    (imageId ? 'Vérification de l’image…' : 'Ajoute une texture ou choisis un masque.')
             }}</small>
           </div>
           <button v-if="filename || imageId" class="icon" @click="clearTexture" title="Retirer la texture">
@@ -648,8 +670,9 @@ watch(itemId, () => {
           ><input type="checkbox" v-model="autoArchive" />Archiver dans old après détection de la fiche</label
         >
         <p class="note">
-          Le serveur teste <b>template</b>, envoie la texture et sauvegarde la copie dans UGC. La première
-          soumission et les éventuels frais se valident dans Studio.
+          Le serveur teste <b>template</b>,
+          {{ actualImage || texture ? 'réutilise l’image Roblox' : 'envoie la texture' }} et sauvegarde la
+          copie dans UGC. La première soumission et les éventuels frais se valident dans Studio.
           <span v-if="autoArchive"
             >Après vérification de la fiche et de la texture, la copie rejoint <b>old</b> à +3 studs.</span
           >
@@ -883,7 +906,8 @@ watch(itemId, () => {
         <button
           v-if="
             (action === 'market' && !profile.keys.market) ||
-            (action === 'launch' && (!profile.keys.place || (target?.texture && !profile.keys.assets)))
+            (action === 'launch' &&
+              (!profile.keys.place || (target?.texture && !target.image && !profile.keys.assets)))
           "
           class="primary"
           @click="

@@ -9,6 +9,7 @@ import {
   PLACE,
   UNIVERSE,
   isId,
+  storedTexture,
   type Profile,
   type Sale,
   type Job,
@@ -434,11 +435,17 @@ export class Studio extends DurableObject<Env> {
       const ids = [...new Set((q.get('ids') || '').split(',').map(numeric))]
       check(ids.length <= 25)
       const known = this.get<Record<string, any>>('games') || {}
-      const missing = ids.filter((id) => !known[id] || known[id].at < now - 604800000)
+      const missing = ids.filter(
+        (id) =>
+          !known[id] ||
+          known[id].name === '[TITLE UNAVAILABLE]' ||
+          known[id].at < now - (known[id].unavailable ? 3600000 : 604800000),
+      )
       if (missing.length) {
         const list = await games(missing)
-        for (const game of list) known[game.place] = { ...game, at: now }
-        this.put('games', { ...(this.get('games') as object), ...known })
+        const fresh = this.get<Record<string, any>>('games') || {}
+        for (const game of list) fresh[game.place] = known[game.place] = { ...game, at: now }
+        this.put('games', fresh)
       }
       return reply(ids.map((x) => known[x]).filter(Boolean))
     }
@@ -910,7 +917,8 @@ export class Studio extends DurableObject<Env> {
   async changeJob(p: Account, b: any) {
     check(typeof b.id === 'string' && fileId.test(b.id))
     const now = Date.now()
-    let j = this.jobs().find((s) => s.id === b.id)
+    const jobs = this.jobs()
+    let j = jobs.find((s) => s.id === b.id)
     if (b.action === 'create') {
       if (j) {
         check(j.profile === p.id)
@@ -919,6 +927,7 @@ export class Studio extends DurableObject<Env> {
       const due = dueTime(b.due, now)
       if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
       if (b.texture) {
+        check(!b.image, 'Choisis une nouvelle texture ou une image existante.')
         check(fileId.test(b.texture) && this.blob(b.texture).kind === 'image', 'Texture invalide.')
         if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
       } else numeric(b.image)
@@ -936,7 +945,7 @@ export class Studio extends DurableObject<Env> {
         step: b.draft ? 'draft' : 'scheduled',
         name: limited(b.name, 50, 1),
         description: limited(b.description || '', 1000),
-        texture: b.texture || undefined,
+        texture: b.texture || storedTexture(jobs, p.id, b.image),
         image: b.texture ? undefined : numeric(b.image),
         geometry: b.geometry || undefined,
         mesh: !b.geometry && b.mesh ? numeric(b.mesh) : undefined,
@@ -945,7 +954,7 @@ export class Studio extends DurableObject<Env> {
       check(j && j.profile === p.id, 'Préparation introuvable.', 404)
       if (b.action === 'launch') {
         check(
-          j.step === 'draft' && p.secrets.place && (!j.texture || p.secrets.assets),
+          j.step === 'draft' && p.secrets.place && (!j.texture || j.image || p.secrets.assets),
           'Configure les clés du profil pour lancer le brouillon.',
         )
         check(j.place === p.place && j.universe === p.universe, 'Le profil cible une autre place.')
@@ -985,6 +994,8 @@ export class Studio extends DurableObject<Env> {
           check(b.confirm === true, 'Vérifie d’abord dans le Creator Hub si le fichier a déjà été créé.')
         if (b.image && !j.image && !j.task) {
           j.image = numeric(b.image)
+          j.imageCreated = false
+          j.texture = storedTexture(jobs, p.id, j.image)
           j.op = undefined
         }
         if (b.mesh && j.image && j.geometry && !j.mesh && !j.task) j.mesh = numeric(b.mesh)
@@ -1136,6 +1147,7 @@ export class Studio extends DurableObject<Env> {
       if (j.unsafeRetry && !j.task && !j.op)
         throw new Fault('Opération interrompue. Vérifie le Creator Hub avant de relancer.')
       if (j.step === 'upload') {
+        check(!j.image, 'Cette préparation possède déjà une image Roblox.')
         check(j.profile === p.group && j.group === p.group, 'Destination de la texture incorrecte.')
         const key = await this.secret(p, 'assets')
         const image = this.blob(j.texture!).data
@@ -1147,6 +1159,7 @@ export class Studio extends DurableObject<Env> {
       } else if (j.step === 'texture') {
         j.image = await textureStatus(j, await this.secret(p, 'assets'))
         if (j.image) {
+          j.imageCreated = true
           j.op = undefined
           j.step = j.geometry && !j.mesh ? 'mesh' : 'assemble'
         }

@@ -5,6 +5,7 @@ export class Fault extends Error {
   constructor(
     message: string,
     public status = 400,
+    public upstreamStatus?: number,
   ) {
     super(message)
   }
@@ -39,7 +40,11 @@ export async function remote(url: string, opts: RequestInit = {}, purpose = 'Rob
           : response.status === 404
             ? 'Introuvable ou privé.'
             : 'Opération refusée.'
-    throw new Fault(purpose + ' (' + response.status + '). ' + reason, response.status === 429 ? 429 : 502)
+    throw new Fault(
+      purpose + ' (' + response.status + '). ' + reason,
+      response.status === 429 ? 429 : 502,
+      response.status,
+    )
   }
   if (response.status === 204) return {}
   const text = await response.text()
@@ -145,24 +150,37 @@ export async function games(places: string[]): Promise<Game[]> {
           const { universeId } = await remote(
             'https://apis.roblox.com/universes/v1/places/' + numeric(place) + '/universe',
           )
-          if (!isId(String(universeId))) return
+          if (!isId(String(universeId))) {
+            if (universeId === null)
+              result.push({ place, universe: '', name: '', image: '', unavailable: 'place' })
+            return
+          }
           ids.push(String(universeId))
           result.push({ place, universe: String(universeId), name: '', image: '' })
-        } catch {}
+        } catch (e) {
+          if (e instanceof Fault && e.upstreamStatus === 404)
+            result.push({ place, universe: '', name: '', image: '', unavailable: 'place' })
+        }
       }),
     )
   }
-  if (!ids.length) return []
+  if (!ids.length) return result
   const unique = [...new Set(ids)]
   const [titles, icons] = await Promise.all([
     remote('https://games.roblox.com/v1/games?universeIds=' + unique.join(',')),
     images(unique, 'games').catch(() => ({}) as Record<string, string>),
   ])
   for (const entry of result) {
-    entry.name = titles.data.find((x: any) => String(x.id) === entry.universe)?.name || ''
+    if (!entry.universe) continue
+    const info = titles.data.find((x: any) => String(x.id) === entry.universe)
+    if (!info?.name || info.isContentRestricted || info.name === '[TITLE UNAVAILABLE]') {
+      entry.unavailable = 'title'
+      continue
+    }
+    entry.name = info.name
     entry.image = icons[entry.universe] || ''
   }
-  return result.filter((entry) => entry.name)
+  return result
 }
 export const cloud = 'https://apis.roblox.com/'
 export async function latest(p: Pick<Profile, 'place' | 'universe'>, key: string) {

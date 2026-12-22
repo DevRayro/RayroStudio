@@ -70,7 +70,13 @@ export type Sale = {
   price: number | null
   status: 'held' | 'released' | 'cancelled' | 'other'
 }
-export type Game = { name: string; place: string; universe: string; image: string }
+export type Game = {
+  name: string
+  place: string
+  universe: string
+  image: string
+  unavailable?: 'title' | 'place'
+}
 export type Step =
   | 'draft'
   | 'scheduled'
@@ -99,6 +105,7 @@ export type Job = {
   step: Step
   texture?: string
   image?: string
+  imageCreated?: boolean
   geometry?: string
   mesh?: string
   op?: string
@@ -122,6 +129,19 @@ export type Job = {
   readyAt?: number
   unsafeRetry?: boolean
   submittedAt?: number
+}
+// Earlier verified jobs predate the imageCreated flag. Never associate a recovery
+// ID supplied by hand with a PNG we have not seen Roblox accept.
+export function storedTexture(jobs: Job[], profile: string, image: string) {
+  if (!isId(image)) return
+  return jobs.find(
+    (j) =>
+      j.profile === profile &&
+      j.group === profile &&
+      j.image === image &&
+      j.texture &&
+      (j.imageCreated === true || (j.imageCreated === undefined && j.verifiedVersion)),
+  )?.texture
 }
 export type DocumentItem = { id: string; name: string; modified: number; version: number; data: any }
 export const today = () => new Date().toISOString().slice(0, 10)

@@ -96,6 +96,14 @@ const metrics = [
 const labels = { held: 'En attente', released: 'Versés', cancelled: 'Annulés', other: 'Non renseigné' }
 const products = computed(() => new Map(catalog.value.map((x) => [x.id, x])))
 const image = (id: string) => products.value.get(id)?.image || thumbs.value[id]
+const gameNotice = (place: string) => {
+  const reason = games.value[place]?.unavailable
+  return reason === 'title'
+    ? 'Roblox ne communique pas le titre de cette expérience.'
+    : reason === 'place'
+      ? 'Roblox ne retrouve pas ce lieu. Son ID provient du relevé de vente.'
+      : ''
+}
 const title = (s: Sale) =>
   s.source !== 'Jeu'
     ? s.source === 'Autre'
@@ -136,7 +144,11 @@ const filtered = computed(() => {
       (!status.value || s.status === status.value) &&
       (!filterItem.value || filterItem.value === s.item) &&
       (!filterGame.value || filterGame.value === s.location) &&
-      (!q || (s.name + ' ' + s.item + ' ' + title(s) + ' ' + s.location).toLowerCase().includes(q)),
+      (!q ||
+        [s.name, s.item, title(s), s.location, games.value[s.location]?.universe]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)),
   )
 })
 const rows = computed(() => filtered.value.filter((s) => s.at >= start.value && s.at < end.value))
@@ -199,6 +211,25 @@ function groupGames(list: Sale[]) {
     .sort((a, b) => b.count - a.count)
 }
 const places = computed(() => groupGames(rows.value))
+const gameOptions = computed(() => {
+  const choices = new Map<string, string>()
+  for (const sale of sales.value) {
+    if (sale.source === 'Jeu' && sale.location && !choices.has(sale.location))
+      choices.set(sale.location, title(sale))
+  }
+  const repeated = new Set<string>()
+  const seen = new Set<string>()
+  for (const label of choices.values()) {
+    if (seen.has(label)) repeated.add(label)
+    seen.add(label)
+  }
+  return [...choices]
+    .map(([place, label]) => ({
+      place,
+      name: repeated.has(label) ? label + ' · ' + place : label,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+})
 const pie = computed(() => {
   let pos = 0
   return (
@@ -508,7 +539,7 @@ onMounted(load)
       </select>
       <select v-model="filterGame" v-if="source === 'Jeu'" aria-label="Jeu">
         <option value="">Tous les jeux</option>
-        <option v-for="g in games" :key="g.place" :value="g.place">{{ g.name }}</option>
+        <option v-for="g in gameOptions" :key="g.place" :value="g.place">{{ g.name }}</option>
       </select>
       <select v-model="status" aria-label="État">
         <option value="">Tous les états</option>
@@ -763,8 +794,9 @@ onMounted(load)
             <span class="truncate">{{ title(s) }}</span>
             <span class="hoverinfo"
               ><b>{{ title(s) }}</b
-              ><span v-if="s.location">Lieu {{ s.location }}</span
-              ><span v-if="games[s.location]">Univers {{ games[s.location].universe }}</span
+              ><span v-if="s.location && title(s) !== 'Lieu ' + s.location">Lieu {{ s.location }}</span
+              ><span v-if="games[s.location]?.universe">Univers {{ games[s.location].universe }}</span
+              ><span v-if="gameNotice(s.location)">{{ gameNotice(s.location) }}</span
               ><span>{{ s.source }} · {{ date(s.at, true) }} · {{ clock(s.at) }} UTC</span></span
             >
           </button>
@@ -920,7 +952,8 @@ onMounted(load)
           rel="noopener"
           >Lieu {{ origin.location }} <ArrowUpRight
         /></a>
-        <p v-if="games[origin.location]">Univers {{ games[origin.location].universe }}</p>
+        <p v-if="games[origin.location]?.universe">Univers {{ games[origin.location].universe }}</p>
+        <p v-if="gameNotice(origin.location)" class="note">{{ gameNotice(origin.location) }}</p>
         <div class="row between">
           <span>{{ labels[origin.status] }}</span><b
             >{{ origin.net }} R$ {{ origin.price !== null ? 'sur ' + origin.price + ' R$' : '' }}</b

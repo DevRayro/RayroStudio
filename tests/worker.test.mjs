@@ -36,6 +36,14 @@ async function fake(req) {
   if (u.host === 'groups.roblox.com')
     return good({ name: 'Tests', id: Number(u.pathname.split('/').pop()), memberCount: 7 })
   if (u.host === 'thumbnails.roblox.com') return good({ data: [] })
+  if (u.host === 'games.roblox.com')
+    return good({
+      data: [
+        { id: 501, name: 'Lac' },
+        { id: 502, name: '[TITLE UNAVAILABLE]', isContentRestricted: true },
+        { id: 503, name: '[TITLE UNAVAILABLE]' },
+      ],
+    })
   if (u.host === 'economy.roblox.com' && u.pathname.endsWith('/details')) {
     const id = u.pathname.split('/').at(-2)
     return good({
@@ -78,6 +86,12 @@ async function fake(req) {
     return good({})
   }
   if (u.host === 'apis.roblox.com') {
+    if (u.pathname.startsWith('/universes/v1/places/')) {
+      const placeId = Number(u.pathname.split('/').at(-2))
+      if (placeId === 4) return new Reply('Unknown', { status: 404 })
+      if (placeId === 5) return new Reply('Slow', { status: 429 })
+      return good({ universeId: 500 + placeId })
+    }
     if (key === place && u.pathname === '/place-version-history-api/v1/32/history')
       return good({ placeVersions: [{ version: '14' }, { version: '16' }, { version: '15' }] })
     if (key === assets && u.pathname === '/assets/v1/assets' && req.method === 'POST') {
@@ -237,6 +251,22 @@ test('only signed-in creation of a new PNG and polling its own result can use th
   expect(requests.some((r) => r.key === catalog && r.host === 'apis.roblox.com')).toBe(true)
   expect(requests.some((r) => r.key === catalog && r.host === 'thumbnails.roblox.com')).toBe(true)
   expect(requests.some((r) => r.key === assets)).toBe(false)
+})
+test('preserves place and universe when Roblox withholds the title and retries transient failures', async () => {
+  const names = await json('games?ids=1,2,3,4,5')
+  expect(names).toHaveLength(4)
+  expect(names[0]).toMatchObject({ place: '1', universe: '501', name: 'Lac' })
+  for (const i of [1, 2])
+    expect(names[i]).toMatchObject({
+      place: String(i + 1),
+      universe: String(501 + i),
+      name: '',
+      unavailable: 'title',
+    })
+  expect(names[3]).toMatchObject({ place: '4', name: '', universe: '', unavailable: 'place' })
+  const start = requests.length
+  await json('games?ids=1,2,3,4,5')
+  expect(requests.slice(start).map((r) => r.path)).toEqual(['/universes/v1/places/5/universe'])
 })
 test('groups stay independent, overlapping reports enrich a pseudonym only once', async () => {
   const t = Date.parse('2026-03-08T10:00:00Z')
@@ -452,6 +482,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect(requests.some((r) => r.form)).toBe(false)
   const ready = await until(job.id, 'ready')
   expect(ready.image).toBe('981')
+  expect(ready.imageCreated).toBe(true)
   expect(ready.verifiedVersion).toBe('16')
   const upload = requests.find((r) => r.form)
   expect(upload.form).toMatchObject({
@@ -478,6 +509,14 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect((await send('jobs', { action: 'archive', id: job.id, marketId: '111' })).status).toBe(400)
   await json('jobs', { action: 'archive', id: job.id, marketId: '111', confirm: true })
   expect((await until(job.id, 'archived')).archiveZ).toBe(11)
+  const copy = { ...newJob(), image: ready.image, draft: true }
+  expect((await send('jobs', { ...copy, texture: id })).status).toBe(400)
+  expect(await json('jobs', copy)).toMatchObject({ step: 'draft', image: '981', texture: id })
+  const other = await json('jobs?p=8', { ...copy, id: randomUUID() })
+  expect(other.texture).toBeUndefined()
+  await json('jobs', { action: 'launch', id: copy.id })
+  expect((await until(copy.id, 'ready')).image).toBe('981')
+  expect(requests.filter((r) => r.form)).toHaveLength(1)
   const remove = { action: 'withdraw', confirm: true, version: '16', id: job2.id }
   expect((await send('jobs', { ...remove, id: job.id })).status).toBe(400)
   expect((await send('jobs', { ...remove, version: '15' })).status).toBe(400)
