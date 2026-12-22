@@ -94,7 +94,12 @@ const stableSrc = computed(
   () => preview.value || remoteTexture.value || textureUrl(texture.value || template.value),
 )
 const available = computed(
-  () => !!(profile.value.keys.place && (profile.value.keys.assets || texture.value || actualImage.value)),
+  () =>
+    !!(
+      profile.value.keys.place &&
+      (!model.value || profile.value.keys.mesh) &&
+      (profile.value.keys.assets || texture.value || actualImage.value)
+    ),
 )
 const ready = computed(
   () =>
@@ -599,6 +604,10 @@ watch(itemId, () => {
                 @change="loadMesh(($event.target as HTMLInputElement).files?.[0])"
               />
             </label>
+            <p v-if="model && !profile.keys.mesh" class="note">
+              Tu peux garder ce modèle en brouillon et le filmer. Pour l’envoyer dans UGC, ajoute la clé
+              dédiée aux nouveaux maillages ou utilise l’ID d’un maillage Roblox existant.
+            </p>
             <button v-if="model" @click="resetModel"><RotateCcw /> Rétablir le maillage du modèle</button>
             <label v-else>ID du maillage<input v-model.trim="meshId" :placeholder="MESH" /></label>
             <label v-if="!blob && !texture"
@@ -685,7 +694,7 @@ watch(itemId, () => {
             }}
           </button>
           <button v-else type="button" class="primary grow" @click="showProfile = true">
-            <Settings2 /> Connecter Roblox
+            <Settings2 /> {{ model && !profile.keys.mesh ? 'Configurer les maillages' : 'Connecter Roblox' }}
           </button>
         </div>
       </form>
@@ -907,7 +916,9 @@ watch(itemId, () => {
           v-if="
             (action === 'market' && !profile.keys.market) ||
             (action === 'launch' &&
-              (!profile.keys.place || (target?.texture && !target.image && !profile.keys.assets)))
+              (!profile.keys.place ||
+                (target?.geometry && !target.mesh && !profile.keys.mesh) ||
+                (target?.texture && !target.image && !profile.keys.assets)))
           "
           class="primary"
           @click="

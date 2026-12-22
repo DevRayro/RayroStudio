@@ -53,7 +53,8 @@ type StoreRow = { v: string }
 const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers })
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
-const allowed = ['assets', 'market', 'place', 'catalog']
+const allowed = ['assets', 'market', 'place', 'catalog', 'mesh']
+const meshAccess = 'Garde le modèle en brouillon ou ajoute une clé pour les nouveaux maillages.'
 const ttl = 30 * 24 * 3600 * 1000
 // Only retain coarse device labels. Neither the user agent nor the login key
 // should appear in the device list, even for the current browser.
@@ -173,6 +174,7 @@ export class Studio extends DurableObject<Env> {
         assets: !!secrets.assets,
         catalog: !!secrets.catalog,
         place: !!secrets.place,
+        mesh: !!secrets.mesh,
         market: !!secrets.market,
         sales: !!this.env[('SALES_' + p.group) as `SALES_${string}`],
       },
@@ -379,6 +381,20 @@ export class Studio extends DurableObject<Env> {
         }
       }
       const prev = this.profiles().find((x) => x.id === group)
+      for (const other of ['mesh', 'catalog', 'market', 'place'] as const) {
+        if (!fields.assets && !fields[other]) continue
+        const key = async (role: Credential) =>
+          role in fields
+            ? (credentials[role] || '').trim()
+            : prev?.secrets[role]
+              ? this.secret(prev, role)
+              : ''
+        const png = await key('assets')
+        check(
+          !png || png !== (await key(other)),
+          'La clé des textures PNG doit rester distincte des autres clés.',
+        )
+      }
       const p: Account = {
         ...prev,
         ...info,
@@ -1008,7 +1024,10 @@ export class Studio extends DurableObject<Env> {
         check(fileId.test(b.texture) && this.blob(b.texture).kind === 'image', 'Texture invalide.')
         if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
       } else numeric(b.image)
-      if (b.geometry) check(fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
+      if (b.geometry) {
+        check(!b.mesh && fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
+        if (!b.draft) check(p.secrets.mesh, meshAccess)
+      }
       j = {
         id: b.id,
         profile: p.id,
@@ -1030,6 +1049,7 @@ export class Studio extends DurableObject<Env> {
     } else {
       check(j && j.profile === p.id, 'Préparation introuvable.', 404)
       if (b.action === 'launch') {
+        if (j.geometry && !j.mesh) check(p.secrets.mesh, meshAccess)
         check(
           j.step === 'draft' && p.secrets.place && (!j.texture || j.image || p.secrets.assets),
           'Configure les clés du profil pour lancer le brouillon.',
@@ -1221,6 +1241,7 @@ export class Studio extends DurableObject<Env> {
         'Le profil cible une autre place. Vérifie le groupe et la destination.',
       )
       check(now - j.started < 15 * 60000, 'Roblox met plus de 15 minutes. Vérifie l’état avant de reprendre.')
+      if (j.geometry && !j.mesh && !j.task) check(p.secrets.mesh, meshAccess)
       if (j.unsafeRetry && !j.task && !j.op)
         throw new Fault('Opération interrompue. Vérifie le Creator Hub avant de relancer.')
       if (j.step === 'upload') {
@@ -1249,8 +1270,9 @@ export class Studio extends DurableObject<Env> {
         j.step === 'archiving'
       ) {
         const stage = j.step
+        const credential = stage === 'mesh' ? 'mesh' : 'place'
         if (!j.task) {
-          const key = await this.secret(p, 'place')
+          const key = await this.secret(p, credential)
           // A second creation of a mesh is not idempotent. Persist the barrier before the request.
           if (stage === 'mesh') {
             j.unsafeRetry = true
@@ -1263,7 +1285,7 @@ export class Studio extends DurableObject<Env> {
           j.unsafeRetry = false
         } else {
           check(j.stage === stage, 'Étape Roblox incompatible avec la file.')
-          const out = await taskStatus(j, await this.secret(p, 'place'))
+          const out = await taskStatus(j, await this.secret(p, credential))
           if (out) {
             if (stage === 'checking')
               j.step = j.image ? (j.geometry && !j.mesh ? 'mesh' : 'assemble') : 'upload'

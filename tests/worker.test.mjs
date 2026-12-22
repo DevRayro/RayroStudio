@@ -14,6 +14,7 @@ const assets = 'testing-asset-key-only',
   place = 'testing-place-key-only',
   market = 'testing-market-key-only'
 const catalog = 'separate-catalog-test-key'
+const meshKey = 'separate-mesh-test-key'
 const requests = [],
   tasks = new Map()
 const profile = {
@@ -92,7 +93,7 @@ async function fake(req) {
       if (placeId === 5) return new Reply('Slow', { status: 429 })
       return good({ universeId: 500 + placeId })
     }
-    if (key === place && u.pathname === '/place-version-history-api/v1/32/history')
+    if ((key === place || key === meshKey) && u.pathname === '/place-version-history-api/v1/32/history')
       return good({ placeVersions: [{ version: '14' }, { version: '16' }, { version: '15' }] })
     if (key === assets && u.pathname === '/assets/v1/assets' && req.method === 'POST') {
       const form = await req.formData()
@@ -104,7 +105,7 @@ async function fake(req) {
       return good({ done: true, response: { assetType: 'Image', assetId: 981 } })
     const base = 'universes/21/places/32/versions/16'
     if (
-      key === place &&
+      (key === place || key === meshKey) &&
       u.pathname === '/cloud/v2/' + base + '/luau-execution-session-tasks' &&
       req.method === 'POST'
     ) {
@@ -133,7 +134,7 @@ async function fake(req) {
       nextFailure = false
       return good({ path })
     }
-    if (key === place && tasks.has(u.pathname)) return good(tasks.get(u.pathname))
+    if ((key === place || key === meshKey) && tasks.has(u.pathname)) return good(tasks.get(u.pathname))
   }
   return new Reply('Blocked mock request', { status: 403 })
 }
@@ -573,6 +574,34 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   ).toBe(true)
 }, 135000)
 
+test('new geometry requires its own access before sending a texture, existing masks do not', async () => {
+  const geometry = randomUUID()
+  await json(
+    'file/' + geometry + '?type=mesh',
+    new Uint8Array(
+      new Float32Array([0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]).buffer,
+    ),
+  )
+  const j = { ...newJob(), geometry }
+  const current = requests.length
+  expect((await send('jobs', j)).status).toBe(400)
+  expect((await json('jobs', { ...j, draft: true })).step).toBe('draft')
+  expect((await send('jobs', { id: j.id, action: 'launch' })).status).toBe(400)
+  expect(requests.length).toBe(current)
+  expect((await send('profile', { ...profile, credentials: { mesh: assets } })).status).toBe(400)
+  const saved = await json('profile', { ...profile, credentials: { mesh: meshKey } })
+  expect(saved.keys).toMatchObject({ mesh: true, place: true, assets: true })
+  expect((await send('profile', { ...profile, credentials: { assets: meshKey } })).status).toBe(400)
+  expect(JSON.stringify(await json('session'))).not.toContain(meshKey)
+  await json('jobs', { id: j.id, action: 'launch' })
+  expect((await until(j.id, 'ready')).mesh).toBe('987')
+  const stages = requests.slice(current).filter((x) => x.config?.id === j.id)
+  expect(stages.map((r) => r.key)).toEqual([place, meshKey, place, place])
+  expect(stages[1].script).toContain('Enum.AssetType.Mesh')
+  expect(stages[1].script).not.toContain('SavePlaceAsync')
+  expect(requests.slice(current).some((r) => r.key === assets)).toBe(false)
+  expect((await json('profile', { ...profile, credentials: { mesh: null } })).keys.mesh).toBe(false)
+}, 70000)
 test('paid publishing accepts only a matching, fresh, owner-confirmed quote once', async () => {
   const listing = await json('listings')
   expect(listing.filter((x) => x.canRelease).map((x) => x.id)).toEqual(['666'])

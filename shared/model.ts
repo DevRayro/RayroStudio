@@ -25,7 +25,7 @@ export function robloxId(
   } catch {}
   return ''
 }
-export type Credential = 'assets' | 'catalog' | 'place' | 'market' | 'sales'
+export type Credential = 'assets' | 'catalog' | 'place' | 'market' | 'sales' | 'mesh'
 export type Profile = {
   id: string
   name: string

@@ -48,7 +48,8 @@ Les clés se saisissent dans **Profils et accès** sur l’instance privée. Les
 | --- | --- |
 | Textures PNG du groupe | `asset:write` restreint à un seul créateur. Roblox autorise aussi la modification d’assets avec ce droit. Rayro réserve la clé à la création d’une nouvelle Image PNG et au suivi de son opération. Le serveur fixe le groupe depuis le profil et refuse les autres formats. |
 | Objets 3D protégés | Lecture publique par défaut. Clé distincte et facultative pour `legacy-asset:manage` ou `thumbnail:read`, selon les fichiers. |
-| Place UGC | `universe.place:read`, `universe.place.luau-execution-session:read` et `universe.place.luau-execution-session:write` sur l’univers UGC, avec les droits nécessaires à la sauvegarde. Pour créer un maillage personnalisé, prévoir aussi les droits de création d’assets du groupe pour cette tâche. |
+| Place UGC | `universe.place:read`, `universe.place.luau-execution-session:read` et `universe.place.luau-execution-session:write` sur l’univers UGC, avec les droits nécessaires à la sauvegarde. |
+| Nouveaux maillages 3D | Clé facultative distincte pour créer un nouveau Mesh depuis un OBJ ou GLB avec les droits de la tâche Luau et de création d’assets du groupe. Sans cette clé, un OBJ ou GLB est disponible en aperçu, en brouillon et au montage. Le modèle habituel et les ID de maillage existants restent utilisables. |
 | Marketplace | `marketplace.item:read` pour consulter les créations et les frais. Ajouter `marketplace.item:write` pour reprogrammer une vente et `marketplace.item:publish` uniquement pour permettre les publications payantes. |
 
 [Gestion des clés](https://create.roblox.com/dashboard/credentials) · [Liste des autorisations](https://create.roblox.com/docs/cloud/reference/scopes)

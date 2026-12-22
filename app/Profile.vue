@@ -26,7 +26,7 @@ const blank = () => ({
   universe: UNIVERSE,
   name: '',
   syncAuto: false,
-  keys: { assets: false, catalog: false, place: false, market: false, sales: false },
+  keys: { assets: false, catalog: false, place: false, mesh: false, market: false, sales: false },
 })
 const fields = [
   {
@@ -43,6 +43,11 @@ const fields = [
     key: 'catalog',
     label: 'Objets 3D protégés',
     hint: 'Facultatif. Les objets publics et la bibliothèque fonctionnent sans clé. Si Roblox restreint la lecture, utilise une clé distincte avec thumbnail:read ou legacy-asset:manage selon le fichier.',
+  },
+  {
+    key: 'mesh',
+    label: 'Nouveaux maillages 3D',
+    hint: 'Facultatif. Uniquement pour envoyer un nouveau fichier OBJ ou GLB. Utilise une clé distincte avec les droits Luau de la place et la création d’assets du groupe. Le masque habituel et les ID de maillage existants fonctionnent sans cette clé.',
   },
   {
     key: 'market',
