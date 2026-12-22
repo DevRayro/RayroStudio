@@ -1,5 +1,7 @@
 """Private image renewal is independent of every interactive Studio session."""
 import sys
+import secrets
+import base64
 import time
 import unittest
 from unittest.mock import patch
@@ -51,6 +53,33 @@ class ReleaseTest(unittest.TestCase):
             builder.assert_called_once()
             self.assertEqual(result["version"], new)
             self.assertEqual(self.records, {self.key: result})
+
+    def test_long_absence_uses_only_the_current_verified_installation(self):
+        key = secrets.token_bytes(32)
+        code = release.receipt(dict(self.row, session="must-stay-private", file="texture.png"), key)
+        raw = base64.urlsafe_b64decode(code)
+        self.assertNotIn(b"must-stay-private", raw)
+        self.assertNotIn(b"texture.png", raw)
+        self.assertLessEqual(len(code), 640)
+        eight_days = self.now + 8 * 86400
+        store = Memory()
+        recovered = release.recover(store, self.base, self.version, eight_days, code, key)
+        self.assertEqual(recovered, self.row)
+        self.assertEqual(store, self.records)
+        # A newer build completes after the coordinator stored its receipt.
+        fresh = dict(self.row, image="im-newer", expires=self.row["expires"] + 6000)
+        store[self.key] = fresh
+        self.assertEqual(release.recover(store, self.base, self.version, eight_days, code, key), fresh)
+        for invalid in [None, "", 42, "a" * 999, code[:81], "?" + code[1:],
+                        release.receipt(self.row, secrets.token_bytes(32)),
+                        release.receipt(dict(self.row, version="different"), key),
+                        release.receipt(dict(self.row, base="im-newbase"), key),
+                        release.receipt(dict(self.row, expires=eight_days + 10), key),
+                        release.receipt(dict(self.row, expires=eight_days + release.LIFETIME + 99), key)]:
+            empty = Memory()
+            self.assertEqual(release.recover(empty, self.base, self.version, eight_days, invalid, key), {})
+            self.assertEqual(empty, {})
+        self.assertEqual(release.recover(Memory(), self.base, self.version, self.row["expires"], code, key), {})
 
     def test_retry_only_transient_errors(self):
         self.records[self.key]["expires"] = self.now + 6000

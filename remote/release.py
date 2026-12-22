@@ -1,4 +1,6 @@
 """Versioned private installations shared by disposable sessions, never the other way round."""
+import base64
+import hmac
 import json
 import re
 import time
@@ -21,6 +23,46 @@ def acceptable(row, base_id, version, now, extend=False):
             and re.fullmatch("im-[A-Za-z0-9]+", str(row.get("image", ""))) is not None
             and isinstance(row.get("expires"), int) and
             row["expires"] > now + (REFRESH_BEFORE if extend else 3600))
+
+
+# Modal Dict entries can disappear after seven days of inactivity, before
+# the blank installation expires. Hand the private coordinator a receipt
+# for only those fixed fields. Nothing from a running session belongs here.
+FIELDS = ("base", "version", "image", "expires", "files")
+PURPOSE = b"rayro:verified-studio:v1/"
+
+
+def receipt(row, key):
+    metadata = {k: row[k] for k in FIELDS}
+    body = json.dumps(metadata, separators=(",", ":"), sort_keys=True).encode()
+    tag = hmac.digest(key, PURPOSE + body, "sha256")
+    return base64.urlsafe_b64encode(tag + body).decode("ascii")
+
+
+def recover(records, base_id, version, now, saved, key):
+    """Prefer a current local installation and never extend its lifetime."""
+    location = "installed:" + base_id
+    row = records.get(location, {})
+    if acceptable(row, base_id, version, now):
+        return row
+    if not isinstance(saved, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{80,638}={0,2}", saved):
+        return {}
+    try:
+        raw = base64.b64decode(saved, altchars=b"-_", validate=True)
+        tag, body = raw[:32], raw[32:]
+        if not hmac.compare_digest(tag, hmac.digest(key, PURPOSE + body, "sha256")):
+            return {}
+        candidate = json.loads(body)
+        if (not acceptable(candidate, base_id, version, now) or set(candidate) != set(FIELDS)
+                or candidate["expires"] > now + LIFETIME):
+            return {}
+    except (ValueError, TypeError):
+        return {}
+    # A freshly completed parallel build always wins.
+    if records.put(location, candidate, skip_if_exists=True):
+        return candidate
+    newest = records.get(location, {})
+    return newest if acceptable(newest, base_id, version, now) else candidate
 
 
 def compile_image(app, base_id, version):

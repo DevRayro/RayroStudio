@@ -47,8 +47,8 @@ def closed(sid):
     return bool(data.get("closed:" + sid, False))
 
 
-def installed():
-    from release import acceptable
+def installed(saved=None):
+    from release import acceptable, recover
     from bootstrap import current
     base_id = os.environ["RAYRO_LINUX_BASE"]
     now = int(time.time())
@@ -58,7 +58,7 @@ def installed():
     else:
         version = current()
         builds.put("public-release", {"at": now, "version": version})
-    record = builds.get("installed:" + base_id, {})
+    record = recover(builds, base_id, version, now, saved, os.environ["RAYRO_SECRET"].encode())
     if not acceptable(record, base_id, version, now, extend=True):
         # The clean builder receives NO file, transfer token or user account.
         # Avoid starting multiple builds for the same release.
@@ -69,7 +69,7 @@ def installed():
         if builds.put(key, now, skip_if_exists=True):
             rebuild.spawn(version)
     if acceptable(record, base_id, version, now):
-        return record["image"]
+        return record
     return None
 
 
@@ -170,6 +170,7 @@ def execute(command):
     from guest import session_id
     from transfer import allowed
     from runtime import START_LIMIT
+    from release import receipt
     sid = command.get("session")
     if not session_id(sid):
         return 400, {}
@@ -185,7 +186,10 @@ def execute(command):
         return 200, {"stopped": True, "allocatedAt": status.get("allocatedAt"),
                      "unassigned": not status.get("allocatedAt")}
     if action == "check":
-        return 200, {"phase": "available" if installed() else "updating"}
+        record = installed(command.get("receipt"))
+        if not record:
+            return 200, {"phase": "updating"}
+        return 200, {"phase": "available", "receipt": receipt(record, os.environ["RAYRO_SECRET"].encode())}
     if action == "status" or action == "alive":
         state = data.get("stage:" + sid, None)
         if closed(sid) or not state or state["expires"] < time.time():
@@ -201,17 +205,19 @@ def execute(command):
             return 200, private_link(box, state, sid)
         except modal.exception.NotFoundError:
             return 200, {"phase": "closed"}
+    # Do not forward installation receipts to the transfer or to the guest.
+    saved = command.pop("receipt", None)
     if not allowed(command):
         return 400, {}
-    image_id = installed()
-    if not image_id:
+    record = installed(saved)
+    if not record:
         return 200, {"phase": "updating"}
     requested = int(time.time())
     initial = {"phase": "waiting", "expires": requested + START_LIMIT}
     if closed(sid) or not data.put("stage:" + sid, initial, skip_if_exists=True):
         return 409, {}
-    provision.spawn(command, requested, image_id)
-    return 200, initial
+    provision.spawn(command, requested, record["image"])
+    return 200, dict(initial, receipt=receipt(record, os.environ["RAYRO_SECRET"].encode()))
 
 
 

@@ -85,10 +85,13 @@ export type RemoteResult = (
   | (Link & { phase: 'ready' })
   | { phase: 'closed' | 'failed' | 'stopped' | 'active' | 'available' | 'updating' }
   | { phase: 'waiting' | 'launch'; expires: number }
-) & { allocatedAt?: number; unassigned?: boolean }
+) & { allocatedAt?: number; unassigned?: boolean; receipt?: string }
 type Start = { access: string; minutes: number }
 const unavailable = 'Studio distant est indisponible. Les préparations programmées restent actives.'
 const encode = (s: string) => new TextEncoder().encode(s)
+function installReceipt(value: unknown) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{80,638}={0,2}$/.test(value) ? value : undefined
+}
 
 function validLink(value: Link) {
   check(
@@ -110,6 +113,7 @@ export async function control(
   config: string | undefined,
   id: string,
   start?: Start | 'status' | 'check' | 'alive',
+  installation?: string,
 ): Promise<RemoteResult> {
   check(config && /^[a-f0-9]{32}$/.test(id), unavailable, 503)
   const { url, secret } = JSON.parse(config)
@@ -123,6 +127,7 @@ export async function control(
   )
   const body = JSON.stringify({
     ...(typeof start === 'object' ? start : {}),
+    receipt: typeof start === 'object' || start === 'check' ? installReceipt(installation) : undefined,
     action: typeof start === 'string' ? start : start ? 'start' : 'stop',
     session: id,
   })
@@ -158,10 +163,15 @@ export async function control(
     return { phase: result.phase }
   if (start === 'check' || start === 'alive') {
     check(result?.phase === (start === 'check' ? 'available' : 'active'), unavailable, 503)
-    return { phase: result.phase }
+    return { phase: result.phase, receipt: start === 'check' ? installReceipt(result?.receipt) : undefined }
   }
   if (['waiting', 'launch'].includes(result?.phase) && Number.isSafeInteger(result.expires))
-    return { phase: result.phase, expires: result.expires, allocatedAt }
+    return {
+      phase: result.phase,
+      expires: result.expires,
+      allocatedAt,
+      receipt: typeof start === 'object' ? installReceipt(result?.receipt) : undefined,
+    }
   validLink(result)
   return { phase: 'ready', url: result.url, token: result.token, expires: result.expires, allocatedAt }
 }

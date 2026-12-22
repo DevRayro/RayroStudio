@@ -1551,3 +1551,59 @@ test('approved library masks can mix with new PNGs and be rescheduled without du
     await server.dispose()
   }
 }, 18000)
+test('long absences keep only a service installation receipt, never exposed in a Studio session', async () => {
+  const proof = randomBytes(180).toString('base64url'),
+    next = randomBytes(180).toString('base64url')
+  const operations = []
+  const server = await testServer(async (req) => {
+    if (new URL(req.url).host !== 'fake.us-east.modal.run') return fake(req)
+    const body = await req.text()
+    const time = req.headers.get('x-rayro-time')
+    const signed = createHmac('sha256', remoteSigning)
+      .update(time + '.' + body)
+      .digest('hex')
+    if (req.headers.get('x-rayro-signature') !== signed) return new Reply('', { status: 403 })
+    const packet = JSON.parse(body)
+    operations.push(packet)
+    if (packet.action === 'check') return Reply.json({ phase: 'available', receipt: proof })
+    if (packet.action === 'start')
+      return Reply.json({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 40, receipt: next })
+    if (packet.action === 'stop') return Reply.json({ stopped: true })
+    return new Reply('', { status: 500 })
+  })
+  try {
+    let c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body) => json(name, body, {}, c, server)
+    await data('profile', ugcProfile)
+    await data('verify', { inspect: true })
+    await data('verify')
+    expect(await data('desktop/check')).toEqual({ updating: false })
+    expect(operations[0]).toEqual({ action: 'check', session: expect.any(String) })
+    await data('logout', {})
+    c = readCookie(await send('login', { code: owner }, {}, '', server))
+    for (const [index, expected] of [proof, next].entries()) {
+      const response = await data('desktop', {
+        action: 'start',
+        item: 'template',
+        confirm: true,
+        receipt: 'wrong'.repeat(38),
+      })
+      const go = operations.at(-1)
+      expect(go).toMatchObject({ action: 'start', receipt: expected })
+      const file = await json(
+        'desktop/files?id=' + go.session,
+        undefined,
+        { Authorization: 'Bearer ' + go.access },
+        '',
+        server,
+      )
+      const result = await data('desktop', { action: 'stop', ticket: response.ticket })
+      expect(operations.at(-1)).toEqual({ action: 'stop', session: go.session })
+      const publicResponse = JSON.stringify({ response, result, file, session: await data('session') })
+      for (const value of [proof, next]) expect(publicResponse).not.toContain(value)
+      expect(operations).toHaveLength(3 + index * 2)
+    }
+  } finally {
+    await server.dispose()
+  }
+}, 12000)

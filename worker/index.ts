@@ -1581,7 +1581,13 @@ export class Studio extends DurableObject<Env> {
     if (old && old.at + (old.updating ? 18_000 : 60_000) > now) return old.updating
     const key = crypto.randomUUID().replaceAll('-', '')
     this.put('studio-version', { at: now, updating: !!old?.updating })
-    const result = await control(this.env.STUDIO_REMOTE, key, 'check')
+    const result = await control(
+      this.env.STUDIO_REMOTE,
+      key,
+      'check',
+      this.get<string>('studio-installation'),
+    )
+    if (result.receipt) this.put('studio-installation', result.receipt)
     const updating = result.phase === 'updating'
     if (this.get<{ at: number }>('studio-version')?.at === now)
       this.put('studio-version', { at: now, updating })
@@ -1894,7 +1900,13 @@ export class Studio extends DurableObject<Env> {
     })
     await this.schedule()
     try {
-      const link = await control(this.env.STUDIO_REMOTE, row.id, { access, minutes: status.minutes })
+      const link = await control(
+        this.env.STUDIO_REMOTE,
+        row.id,
+        { access, minutes: status.minutes },
+        this.get<string>('studio-installation'),
+      )
+      if (link.receipt) this.put('studio-installation', link.receipt)
       await this.receiveDesktop(row, link)
     } catch (e) {
       if (this.get<Desk>('desktop')?.id === row.id) await this.closeDesktop(row)

@@ -8,6 +8,8 @@ Studio est préinstallé dans une image Linux privée. Le bouton lance une sessi
 
 Quand un masque est programmé, Rayro vérifie la version publique de Studio 12 minutes puis une minute avant l’échéance. Les masques proches partagent la vérification. Si nécessaire, le serveur prépare une installation vierge. Cette opération ne transmet aucun masque, n’ouvre aucune session de créateur et ne déduit aucune minute du quota Studio. Elle utilise le crédit de calcul du fournisseur en cas de reconstruction. Un incident de mise à jour ne retarde pas le travail sur la place Roblox.
 
+Au retour d’une absence, Rayro peut retrouver l’installation vierge même après [l’expiration de l’entrée de cache après sept jours sans activité](https://modal.com/docs/reference/modal.Dict). Le serveur garde une référence signée qui contient uniquement la version et les identifiants techniques de l’installation vérifiée, son nombre de fichiers et sa date d’expiration. Le service vérifie la version publique de Roblox et refuse toute référence périmée ou destinée à une autre base Linux. Ni le navigateur ni la session interactive ne reçoivent cette référence.
+
 La session dure au maximum 24 minutes, dans la limite du solde disponible. En cas de coupure, revenir sur le même navigateur et rouvrir **Studio distant**. Après trois minutes sans connexion à la vue, le service ferme Studio. **Terminer** permet de libérer la session immédiatement.
 
 On peut réunir jusqu’à six masques prêts dans la même session en cochant **Autres masques à ouvrir** avant le démarrage. Deux copies avec le même maillage et la même texture ne peuvent pas figurer dans cette sélection. L’essai du modèle de référence reste isolé et son plugin ne propose pas de bouton d’envoi.
