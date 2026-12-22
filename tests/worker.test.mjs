@@ -31,6 +31,7 @@ const profile = {
 let app,
   session = '',
   nextFailure = false,
+  dropCheckResult = false,
   fee = 125
 async function fake(req) {
   const u = new URL(req.url),
@@ -129,6 +130,7 @@ async function fake(req) {
       const form = await req.formData()
       trace.form = JSON.parse(form.get('request'))
       trace.size = form.get('fileContent').size
+      if (trace.form.displayName === 'Missing image reply') return new Reply('Unavailable', { status: 503 })
       return good({ path: 'operations/image1' })
     }
     if (key === assets && u.pathname === '/assets/v1/operations/image1')
@@ -148,6 +150,8 @@ async function fake(req) {
       )
       trace.script = script
       trace.config = config
+      if (config.name === 'Dropped response' && script.includes('SavePlaceAsync'))
+        return new Reply('Accepted upstream but response interrupted', { status: 502 })
       const result = script.includes('local sandbox')
         ? { oldCount: 66, nextZ: 11 }
         : script.includes('CreateAssetAsync')
@@ -173,7 +177,13 @@ async function fake(req) {
       nextFailure = false
       return good({ path })
     }
-    if ((key === place || key === meshKey) && tasks.has(u.pathname)) return good(tasks.get(u.pathname))
+    if ((key === place || key === meshKey) && tasks.has(u.pathname)) {
+      if (dropCheckResult) {
+        dropCheckResult = false
+        return new Reply('Temporary interruption', { status: 503 })
+      }
+      return good(tasks.get(u.pathname))
+    }
   }
   return new Reply('Blocked mock request', { status: 403 })
 }
@@ -856,6 +866,29 @@ test('new geometry requires its own access before sending a texture, existing ma
   expect(stages[1].script).not.toContain('SavePlaceAsync')
   expect(requests.slice(current).some((r) => r.key === assets)).toBe(false)
   expect((await json('profile', { ...ugcProfile, credentials: { mesh: null } })).keys.mesh).toBe(false)
+}, 70000)
+test('a lost place write triggers read-back only, a failed read resumes, a missing image reply stays blocked', async () => {
+  const mask = { ...newJob(), name: 'Dropped response' }
+  const start = requests.length
+  dropCheckResult = true
+  await json('jobs', mask)
+  const recovered = await until(mask.id, 'ready')
+  expect(recovered.history.some((r) => r.step === 'checking' && r.try === 1)).toBe(true)
+  expect(recovered.history.some((r) => r.step === 'verifying' && r.uncertain)).toBe(true)
+  expect(recovered.history.at(-1)).toMatchObject({ step: 'ready', version: '16' })
+  expect(recovered.uncertain).toBeUndefined()
+  const trace = requests.slice(start).filter((r) => r.config?.id === mask.id)
+  expect(trace.filter((r) => r.script.includes('SavePlaceAsync'))).toHaveLength(1)
+  expect(trace.at(-1).config.review).toBe(true)
+  expect(trace.at(-1).script).not.toContain('SavePlaceAsync')
+  const id = randomUUID()
+  await json('file/' + id, tiny)
+  const png = { ...newJob(), name: 'Missing image reply', texture: id, image: undefined }
+  await json('jobs', png)
+  const blocked = await until(png.id, 'error')
+  expect(blocked).toMatchObject({ unsafeRetry: true, resume: 'upload' })
+  expect((await send('jobs', { action: 'retry', id: png.id })).status).toBe(400)
+  expect(requests.slice(start).filter((r) => r.form)).toHaveLength(1)
 }, 70000)
 test('paid publishing accepts only a matching, fresh, owner-confirmed quote once', async () => {
   const listing = await json('listings')

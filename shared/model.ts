@@ -102,7 +102,20 @@ export type Step =
   | 'archived'
   | 'error'
   | 'cancelled'
+export type WriteStage = 'assemble' | 'archiving' | 'withdrawing'
+export type JobMilestone = {
+  at: number
+  step: Step
+  try?: number
+  next?: number
+  due?: number
+  uncertain?: boolean
+  version?: string
+}
 export type Job = {
+  history?: JobMilestone[]
+  saving?: WriteStage
+  uncertain?: boolean
   batch?: { id: string; index: number; count: number }
   inspection?: Inspection
   id: string
@@ -130,7 +143,7 @@ export type Job = {
   marketId?: string
   archiveZ?: number
   stage?: 'checking' | 'mesh' | 'assemble' | 'archiving' | 'withdrawing' | 'verifying'
-  verifyAfter?: 'assemble' | 'archiving' | 'withdrawing'
+  verifyAfter?: WriteStage
   readbacks?: number
   verifiedVersion?: string
   withdrew?: boolean

@@ -145,10 +145,12 @@ export async function startTask(
   stage: NonNullable<Job['stage']>,
   model?: ArrayBuffer,
   diagnostic = false,
+  beforeDispatch?: () => Promise<void>,
 ) {
   const version = await latest(job, key)
   const root = 'universes/' + job.universe + '/places/' + job.place + '/versions/' + version
   const script = luau(job, stage, version, model, diagnostic)
+  await beforeDispatch?.()
   const data = await remote(
     cloud + 'cloud/v2/' + root + '/luau-execution-session-tasks',
     {

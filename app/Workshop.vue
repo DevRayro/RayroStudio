@@ -52,6 +52,7 @@ import AccessoryFile from './AccessoryFile.vue'
 import RemoteStudio from './RemoteStudio.vue'
 import BatchMasks from './BatchMasks.vue'
 import QueueTools from './QueueTools.vue'
+import JobHistory from './JobHistory.vue'
 import { initialQueue, selectJobs, archived } from './queue'
 import { JAPAN } from '../shared/model'
 import Marketplace from './Marketplace.vue'
@@ -957,6 +958,7 @@ watch(itemId, () => {
             >{{ states[j.step] }}</span
           >
         </div>
+        <JobHistory :job="j" :states="states" />
         <p
           v-if="j.verifiedVersion && (j.step === 'ready' || j.step === 'archived' || j.withdrew)"
           class="row wraprow"

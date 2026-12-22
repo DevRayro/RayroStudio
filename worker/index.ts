@@ -13,6 +13,14 @@ import {
 import type { Order, Receipt } from '../shared/market'
 import { asProduct, estimate, fresh, listCreator, quote, readListing, submitOrder } from './market'
 import { archiveReady, runnable, terminal, candidate, matchingName, waitForId } from './queue'
+import {
+  delayForReadback,
+  isSave,
+  milestone,
+  rescheduleTransient,
+  temporary,
+  uncertainWrite,
+} from './recovery'
 import { Media } from './media'
 import { DurableObject } from 'cloudflare:workers'
 import {
@@ -1166,6 +1174,7 @@ export class Studio extends DurableObject<Env> {
       .map((x) => JSON.parse(x.v) as Job)
   }
   saveJob(job: Job) {
+    milestone(job)
     this.sql.exec(
       'INSERT OR REPLACE INTO jobs VALUES(?,?,?)',
       job.id,
@@ -1766,6 +1775,13 @@ export class Studio extends DurableObject<Env> {
   async advance(j: Job) {
     const p = this.profile(j.profile)
     const now = Date.now()
+    // The alarm may restart between dispatch and persistence of a task ID.
+    // Observe the saved version first. Never send another save in that window.
+    if (j.saving && !j.task) {
+      uncertainWrite(j, j.saving, now)
+      this.saveJob(j)
+      return
+    }
     if (j.step === 'scheduled') j.step = 'checking'
     j.started ??= now
     this.saveJob(j)
@@ -1785,6 +1801,7 @@ export class Studio extends DurableObject<Env> {
         const image = this.blob(j.texture!).data
         j.unsafeRetry = true
         this.saveJob(j)
+        await this.ctx.storage.sync()
         j.op = await upload(j, key, image)
         j.step = 'texture'
         j.unsafeRetry = false
@@ -1807,16 +1824,27 @@ export class Studio extends DurableObject<Env> {
         const credential = stage === 'mesh' ? 'mesh' : 'place'
         if (!j.task) {
           const key = await this.secret(p, credential)
-          // A second creation of a mesh is not idempotent. Persist the barrier before the request.
-          if (stage === 'mesh') {
-            j.unsafeRetry = true
-            this.saveJob(j)
-          }
           Object.assign(
             j,
-            await startTask(j, key, stage, stage === 'mesh' ? this.blob(j.geometry!).data : undefined),
+            await startTask(
+              j,
+              key,
+              stage,
+              stage === 'mesh' ? this.blob(j.geometry!).data : undefined,
+              false,
+              async () => {
+                // Read-only checks and version lookups can safely run again. Record
+                // only the requests capable of changing Roblox, before dispatch.
+                if (stage === 'mesh') j.unsafeRetry = true
+                else if (isSave(stage)) j.saving = stage
+                else return
+                this.saveJob(j)
+                await this.ctx.storage.sync()
+              },
+            ),
           )
           j.unsafeRetry = false
+          j.saving = undefined
         } else {
           check(j.stage === stage, 'Étape Roblox incompatible avec la file.')
           const out = await taskStatus(j, await this.secret(p, credential))
@@ -1832,7 +1860,7 @@ export class Studio extends DurableObject<Env> {
               if (out.retry) {
                 j.readbacks = (j.readbacks || 0) + 1
                 check(
-                  j.readbacks < 4,
+                  j.readbacks < (j.uncertain ? 5 : 4),
                   'La dernière version ne confirme pas la modification. Relance la vérification pour relire la place sans réécrire.',
                 )
               } else {
@@ -1856,6 +1884,7 @@ export class Studio extends DurableObject<Env> {
                 j.verifiedVersion = j.version
                 j.readbacks = undefined
                 j.verifyAfter = undefined
+                j.uncertain = undefined
               }
             } else {
               // Never infer success from SavePlaceAsync alone. Read a fresh Roblox version
@@ -1870,15 +1899,16 @@ export class Studio extends DurableObject<Env> {
         }
       }
       j.tries = 0
-      j.next =
-        Date.now() +
-        (j.step === 'texture' || j.task ? 5000 : j.step === 'verifying' && j.readbacks ? 8000 : 1000)
+      j.next = Date.now() + (j.step === 'texture' || j.task ? 5000 : delayForReadback(j))
     } catch (e) {
-      if (e instanceof Fault && e.status === 429 && (j.tries || 0) < 4) {
-        j.unsafeRetry = false
-        j.tries = (j.tries || 0) + 1
-        j.next = Date.now() + 15000 * Math.pow(2, j.tries)
-      } else {
+      const save = j.saving
+      const ambiguous =
+        save &&
+        !(e instanceof Fault && (e.status === 429 || (e.upstreamStatus !== undefined && !temporary(e))))
+      if (save && ambiguous) {
+        uncertainWrite(j, save)
+      } else if (!rescheduleTransient(j, e, !j.unsafeRetry && !save)) {
+        j.saving = undefined
         j.reason = e instanceof Fault ? e.message : 'Opération interrompue. Vérifie le Creator Hub.'
         j.resume = j.step
         j.step = 'error'
