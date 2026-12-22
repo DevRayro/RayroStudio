@@ -1,6 +1,6 @@
 # Rayro Studio
 
-[Ouvrir l’atelier privé](https://rayro-atelier.rayanchikh91.workers.dev) · [Groupe japannn](https://www.roblox.com/communities/138785748/japannn)
+[Ouvrir l’atelier privé](https://studio.rayro.moe/) · [Lien direct](https://rayro-atelier.rayanchikh91.workers.dev) · [Groupe japannn](https://www.roblox.com/communities/138785748/japannn) · [Retour à la version précédente](scripts/legacy-pages.md)
 
 Rayro réunit les ventes, le montage R6 et la préparation des accessoires de visage. L’application fonctionne dans un navigateur sur téléphone et ordinateur. Les données, les fichiers et la file de préparation résident dans un Durable Object SQLite sur Cloudflare. Aucune extension ni aucun serveur personnel à laisser allumé.
 
