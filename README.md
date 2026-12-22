@@ -8,6 +8,12 @@ Rayro réunit les ventes, le montage R6 et la préparation des accessoires de vi
 
 Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accès**, le QR temporaire associe un autre appareil. Il expire au bout de deux minutes et ne fonctionne qu’une fois. Le code permanent reste privé. **Appareils connectés** permet de vérifier le navigateur, la date et le mode de connexion et de révoquer une session précise. Renouveler un QR laisse les sessions existantes actives. **Fermer toutes les sessions** révoque tous les appareils et le QR actif.
 
+### Depuis un téléphone
+
+Ouvrir Rayro dans le navigateur, se connecter, puis l’ajouter à l’écran d’accueil. Sur les appareils compatibles avec le [partage vers une application installée](https://developer.chrome.com/docs/capabilities/web-apis/web-share-target), choisir **Partager → Rayro** pour préparer une photo ou un lot depuis la galerie. Jusqu’à 12 images PNG, JPG ou WebP, 16 Mo par fichier et 48 Mo par partage. Une adresse directe du catalogue ou d’un profil remplit le champ de montage. Toucher **+** pour l’appliquer. Si le système ne propose pas Rayro, ouvrir l’atelier et choisir les photos ou coller l’image. Pour un lien court sans ID, ouvrir d’abord la fiche sur Roblox et copier son adresse complète.
+
+Le relais de partage est limité au chemin `/reception/`. Il conserve les fichiers en mémoire jusqu’à leur première lecture par la page, au maximum 30 secondes. L’aperçu attend la connexion à Rayro et ne programme aucune préparation. Les sessions, fichiers, API et écrans distants sont hors du périmètre de ce relais. Un navigateur sans relais actif reçoit une erreur de partage et le serveur ne stocke aucun fichier pour ce chemin.
+
 ### Analytics
 
 1. Choisir le groupe ou en créer un avec son lien Roblox. Les ventes et les projets sont séparés par groupe.

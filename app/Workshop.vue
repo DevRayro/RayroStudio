@@ -43,6 +43,7 @@ import {
   stamp,
   catalog,
   editDesign,
+  sharedMedia,
 } from './state'
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
@@ -58,7 +59,7 @@ import Modal from './Modal.vue'
 
 const group = profile.value
 const bulk = shallowRef<File[]>()
-function chooseTextures(files?: FileList | null) {
+function chooseTextures(files?: FileList | File[] | null) {
   drag.value = false
   if (!files?.length || busy.value) return
   if (files.length === 1) void useFile(files[0])
@@ -301,7 +302,35 @@ async function refresh() {
     if (revision === readRevision) historyBusy.value = false
   }
 }
+function sharedTextures() {
+  const items = sharedMedia.value?.files
+  if (!items?.length || profile.value.id !== group.id || busy.value || !live) return
+  sharedMedia.value = undefined
+  view.value = 'new'
+  chooseTextures(items)
+}
+function pasteTextures(event: ClipboardEvent) {
+  if (
+    !live ||
+    view.value !== 'new' ||
+    bulk.value ||
+    desktopItem.value ||
+    pending.value ||
+    busy.value ||
+    document.querySelector('dialog[open]')
+  )
+    return
+  const files = Array.from(event.clipboardData?.files || []).filter((f) =>
+    /^image\/(?:png|jpeg|webp)$/.test(f.type),
+  )
+  if (!files.length) return
+  event.preventDefault()
+  chooseTextures(files)
+}
+watch(sharedMedia, sharedTextures)
 onMounted(() => {
+  sharedTextures()
+  document.addEventListener('paste', pasteTextures)
   document.addEventListener('visibilitychange', resumeQueue)
   void refresh()
   timer = window.setInterval(() => {
@@ -322,10 +351,12 @@ onMounted(() => {
 })
 onActivated(() => {
   live = true
+  sharedTextures()
   if (!historyBusy.value) void refresh()
 })
 onDeactivated(() => (live = false))
 onUnmounted(() => {
+  document.removeEventListener('paste', pasteTextures)
   document.removeEventListener('visibilitychange', resumeQueue)
   clearInterval(timer)
   if (preview.value) URL.revokeObjectURL(preview.value)
@@ -790,7 +821,9 @@ watch(itemId, () => {
           @drop.prevent="chooseTextures($event.dataTransfer?.files)"
         >
           <ImagePlus /><strong>{{ filename ? 'Changer la texture' : 'Ajouter une texture' }}</strong
-          ><small>PNG, JPG ou WebP · jusqu’à 1 024 px après conversion</small>
+          ><small
+            >Choisis, glisse ou colle une image PNG, JPG ou WebP · 1 024 px après conversion au maximum</small
+          >
           <input
             type="file"
             ref="texturePicker"

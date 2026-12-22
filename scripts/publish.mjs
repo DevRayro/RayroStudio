@@ -36,6 +36,17 @@ for (let attempt = 0; attempt < 36; attempt++) {
     const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(6000) })
     if (!r.ok || (await r.text()) !== expected) throw Error('Propagation en cours')
     const files = readdirSync(next)
+    for (const file of ['app.webmanifest', 'reception/relay.js']) {
+      const live = await fetch(url + '/' + file, {
+        redirect: 'error',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+      })
+      if (!live.ok || hash(Buffer.from(await live.arrayBuffer())) !== hash(readFileSync(join('dist', file))))
+        throw Error('Mise à jour des fichiers mobiles en cours.')
+      if (file.endsWith('.js') && live.headers.get('Service-Worker-Allowed') !== '/reception/')
+        throw Error('Contrôle du chemin de réception mobile indisponible.')
+    }
     for (let i = 0; i < files.length; i += 5) {
       await Promise.all(
         files.slice(i, i + 5).map(async (file) => {

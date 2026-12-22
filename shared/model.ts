@@ -18,10 +18,19 @@ export function robloxId(
   }
   try {
     const url = new URL(value)
-    if (url.protocol !== 'https:' || !/(^|\.)roblox\.com$/i.test(url.hostname)) return ''
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !/(^|\.)roblox\.com$/i.test(url.hostname)
+    )
+      return ''
     const id =
       url.pathname.match(new RegExp('/(?:' + segments + ')/([0-9]+)(?:/|$)', 'i'))?.[1] ||
-      url.searchParams.get('id')
+      (segments.split('|').includes('asset') && /^\/(?:[A-Za-z-]+\/)?asset\/?$/i.test(url.pathname)
+        ? url.searchParams.get('id')
+        : null)
     if (isId(id)) return id
   } catch {}
   return ''

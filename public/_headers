@@ -12,3 +12,6 @@
   Cache-Control: private, no-store, max-age=0
 /index.html
   Cache-Control: private, no-store, max-age=0
+/reception/relay.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /reception/

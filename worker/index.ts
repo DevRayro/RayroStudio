@@ -112,6 +112,11 @@ function dueTime(value: unknown, now: number) {
 export default {
   async fetch(req: Request, env: Env) {
     const u = new URL(req.url)
+    if (u.pathname === '/reception/' && req.method === 'POST')
+      return new Response(null, {
+        status: 303,
+        headers: { Location: u.origin + '/#partage=refuse', 'Cache-Control': 'private, no-store' },
+      })
     if (!u.pathname.startsWith('/api/')) return env.ASSETS.fetch(req)
     if (!['GET', 'POST'].includes(req.method)) return reply({ error: 'Méthode refusée.' }, 405)
     if (

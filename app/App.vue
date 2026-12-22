@@ -13,7 +13,20 @@ import {
   X,
   CloudCheck,
 } from '@lucide/vue'
-import { auth, enter, message, error, profile, showProfile, loading, screen, navigate } from './state'
+import {
+  auth,
+  enter,
+  message,
+  error,
+  profile,
+  showProfile,
+  loading,
+  screen,
+  navigate,
+  sharedMedia,
+  notify,
+} from './state'
+import { receive, registerSharing } from './receive'
 import Profile from './Profile.vue'
 const Dashboard = defineAsyncComponent(() => import('./Dashboard.vue'))
 const Editor = defineAsyncComponent(() => import('./Editor.vue'))
@@ -32,6 +45,16 @@ function route() {
 window.addEventListener('hashchange', route)
 onMounted(() => {
   let key = ''
+  if (location.hash.startsWith('#partage=')) {
+    const ref = location.hash.slice(9)
+    history.replaceState(null, '', '/')
+    void receive(ref)
+      .then((data) => {
+        sharedMedia.value = data
+        navigate(data.files.length ? 'ugc' : 'video')
+      })
+      .catch(notify)
+  }
   if (location.hash.startsWith('#acces=')) {
     key = location.hash.slice(7)
     history.replaceState(null, '', '/')
@@ -40,7 +63,10 @@ onMounted(() => {
   void enter(key)
 })
 watch(auth, (ok) => {
-  if (ok) code.value = ''
+  if (ok) {
+    code.value = ''
+    void registerSharing().catch(() => {})
+  } else sharedMedia.value = undefined
 })
 </script>
 <template>

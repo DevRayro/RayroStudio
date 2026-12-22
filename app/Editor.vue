@@ -61,6 +61,7 @@ import {
   pendingDesign,
   pendingBatch,
   pendingItem,
+  sharedMedia,
   showProfile,
   textureUrl,
   notify,
@@ -70,6 +71,7 @@ import {
   download,
   navigate,
 } from './state'
+import { commonLink } from './receive'
 import { MESH, type Job, type Product, type DocumentItem, type Mask } from '../shared/model'
 import {
   clip,
@@ -933,8 +935,37 @@ async function useDesign(j: Job) {
     progressImport.value = ''
   }
 }
+function pasteRoblox(e: ClipboardEvent) {
+  if (!e.clipboardData || adding.value) return
+  const raw = e.clipboardData.getData('text/plain')
+  const cooked = commonLink(raw)
+  const input = e.target as HTMLInputElement
+  if (!cooked || raw === cooked || !input) return
+  const start = input.selectionStart ?? input.value.length,
+    end = input.selectionEnd ?? start
+  e.preventDefault()
+  input.setRangeText(
+    (start && !/\s$/.test(input.value.slice(0, start)) ? ' ' : '') +
+      cooked +
+      (end < input.value.length && !/^\s/.test(input.value.slice(end)) ? ' ' : ''),
+    start,
+    end,
+    'end',
+  )
+  link.value = input.value
+  editorErr.value = ''
+}
 async function fromAnalytics() {
   if (!editing || profile.value.id !== group.id || !renderer) return
+  if (sharedMedia.value?.input) {
+    link.value = sharedMedia.value.input
+    sharedMedia.value = undefined
+    mode.value = 'auto'
+    source.value = 'catalog'
+    openPanel('library')
+    notify('Lien reçu. Touche + pour l’ajouter à la tenue.')
+    return
+  }
   const batch = pendingBatch.value
   if (batch?.length && batch.every((j) => j.profile === group.id)) {
     pendingBatch.value = undefined
@@ -962,7 +993,7 @@ async function fromAnalytics() {
   if (current.value.card) add()
   await importItem()
 }
-watch([pendingItem, pendingDesign, pendingBatch], () => void fromAnalytics())
+watch([pendingItem, pendingDesign, pendingBatch, sharedMedia], () => void fromAnalytics())
 let revisionDocs = 0
 async function refresh() {
   const rev = ++revisionDocs
@@ -1229,6 +1260,7 @@ onUnmounted(() => {
             placeholder="Liens, ID ou @pseudo"
             maxlength="4096"
             :disabled="adding"
+            @paste="pasteRoblox"
             @input="editorErr = ''"
           />
           <button class="primary" title="Ajouter l’objet" :disabled="!link.trim() || adding">

@@ -1,4 +1,5 @@
-import { ref, computed } from 'vue'
+import { ref, computed, shallowRef } from 'vue'
+import type { Shared } from './receive'
 import { JAPAN, type Profile, type Product, type Mask, type Job } from '../shared/model'
 type Session = { profiles: Profile[]; masks: Mask[]; template: string }
 export const profiles = ref<Profile[]>([])
@@ -15,6 +16,7 @@ export const message = ref(''),
 export const auth = ref(false),
   loading = ref(true)
 export const pendingItem = ref('')
+export const sharedMedia = shallowRef<Shared>()
 export const pendingDesign = ref<Job>()
 export const pendingBatch = ref<Job[]>()
 export const screen = ref('analytics')
