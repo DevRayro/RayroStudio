@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, shallowRef, onMounted } from 'vue'
+import { ref, computed, watch, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
 import {
   ArrowUpRight,
   ArrowDownRight,
@@ -54,6 +54,7 @@ import ItemDetails from './ItemDetails.vue'
 import { avatarInsights, manageAvatar } from './creator'
 import Loyalty from './Loyalty.vue'
 import ReviewSales from './ReviewSales.vue'
+import { readDashboard } from './readDashboard'
 
 const group = profile.value,
   pid = group.id
@@ -61,6 +62,8 @@ const sales = shallowRef<Sale[]>([]),
   games = ref<Record<string, Game>>({}),
   thumbs = ref<Record<string, string>>({})
 const loading = ref(true),
+  reading = ref(false),
+  readError = ref(''),
   progress = ref(''),
   err = ref(''),
   imports = ref(false),
@@ -427,31 +430,42 @@ async function enrich() {
     notify('Certaines vignettes ou expériences Roblox sont indisponibles.', true)
   }
 }
+let knownVersion: number | undefined,
+  request = 0,
+  lastRead = 0,
+  visible = true
 async function load() {
-  const all: Sale[] = []
+  const version = ++request
+  reading.value = true
   try {
-    let cursor = ''
-    const seen = new Set<string>()
-    for (;;) {
-      const batch = await api<Sale[]>('sales' + cursor, undefined, pid)
-      for (const row of batch) {
-        if (seen.has(row.id)) continue
-        seen.add(row.id)
-        all.push(row)
-      }
-      if (batch.length < 2000) break
-      const end = batch[batch.length - 1]
-      const next = '?before=' + end.at + '&after=' + encodeURIComponent(end.id)
-      if (cursor === next) throw Error('Les ventes ont changé pendant le chargement. Actualise la page.')
-      cursor = next
+    const result = await readDashboard((path) => api(path, undefined, pid), knownVersion)
+    if (version !== request) return
+    knownVersion = result.version
+    lastRead = Date.now()
+    readError.value = ''
+    if (result.rows) {
+      sales.value = result.rows
+      void enrich()
     }
-    sales.value = all
-    void enrich()
   } catch (e) {
-    notify(e)
+    if (version === request) readError.value = (e as Error).message || 'Lecture des ventes interrompue.'
   } finally {
-    loading.value = false
+    if (version === request) {
+      loading.value = false
+      reading.value = false
+    }
   }
+}
+function resume() {
+  if (
+    visible &&
+    current.value === pid &&
+    !reading.value &&
+    !busy.value &&
+    !document.hidden &&
+    (readError.value || Date.now() - lastRead >= 60_000)
+  )
+    void load()
 }
 function closeImport() {
   imports.value = false
@@ -503,7 +517,23 @@ async function sync(deep = false) {
     await load()
   }
 }
-onMounted(load)
+onMounted(() => {
+  document.addEventListener('visibilitychange', resume)
+  window.addEventListener('online', resume)
+  void load()
+})
+onDeactivated(() => {
+  visible = false
+})
+onActivated(() => {
+  visible = true
+  resume()
+})
+onBeforeUnmount(() => {
+  request++
+  document.removeEventListener('visibilitychange', resume)
+  window.removeEventListener('online', resume)
+})
 </script>
 <template>
   <div class="dash">
@@ -609,8 +639,17 @@ onMounted(load)
         <X />Effacer
       </button>
     </div>
+    <div v-if="readError" class="card row wraprow between" role="alert">
+      <div>
+        <b>{{ sales.length ? 'Dernières ventes chargées conservées' : 'Lecture des ventes interrompue' }}</b>
+        <p>{{ readError }}</p>
+      </div>
+      <button @click="load" :disabled="reading">
+        <RefreshCw :class="{ spin: reading }" />Relire les ventes
+      </button>
+    </div>
     <div v-if="loading" class="card empty"><LoaderCircle class="spin" /> Lecture des ventes…</div>
-    <div v-else-if="!rows.length" class="empty card">
+    <div v-else-if="!rows.length && (!readError || sales.length)" class="empty card">
       <ChartSpline />
       <h2>{{ sales.length ? 'Aucune vente sur cette sélection' : 'Ajoute ton premier relevé' }}</h2>
       <p>
@@ -632,7 +671,7 @@ onMounted(load)
         Afficher tout l’historique</button
       ><button v-else class="primary" @click="imports = true">Importer</button>
     </div>
-    <div v-else class="stack">
+    <div v-else-if="rows.length" class="stack">
       <Loyalty
         v-if="tab === 'loyalty'"
         :rows="rows"

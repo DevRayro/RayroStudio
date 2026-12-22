@@ -1,4 +1,6 @@
 import { monthlyStatement } from '../shared/statements'
+import { decodeSalesView } from '../shared/salesView'
+import { matches } from '../shared/reconcile'
 import { test, expect, beforeAll, afterAll } from 'vitest'
 import { Miniflare, convertV4MiniflareOptions, Response as Reply } from 'miniflare'
 import { build } from 'esbuild'
@@ -424,6 +426,10 @@ test('preserves place and universe when Roblox withholds the title and retries t
   expect(requests.slice(start).map((r) => r.path)).toEqual(['/universes/v1/places/5/universe'])
 })
 test('groups stay independent, overlapping reports enrich a pseudonym only once', async () => {
+  expect((await send('sales/view', undefined, {}, '')).status).toBe(401)
+  expect((await send('sales/view', {})).status).toBe(404)
+  const empty = await json('sales/view')
+  expect(empty).toMatchObject({ format: 1, version: 0, lines: [] })
   const t = Date.parse('2026-03-08T10:00:00Z')
   const sale = {
     name: 'Mask',
@@ -435,6 +441,12 @@ test('groups stay independent, overlapping reports enrich a pseudonym only once'
     status: 'held',
   }
   expect(await json('sales', [sale, sale])).toMatchObject({ count: 2, added: 1 })
+  const held = await json('sales/view?version=' + empty.version)
+  expect(decodeSalesView(held)[0].status).toBe('held')
+  expect(await json('sales/view?version=' + held.version)).toEqual({
+    format: 'unchanged',
+    version: held.version,
+  })
   const other = { ...sale, at: t + 5000, price: 65, status: 'released', source: 'Jeu', location: '78' }
   expect(await json('sales', [other])).toMatchObject({ added: 0, updated: 1 })
   expect(await json('sales', [sale, other])).toMatchObject({ added: 0, updated: 0 })
@@ -448,8 +460,18 @@ test('groups stay independent, overlapping reports enrich a pseudonym only once'
     at: t + 5000,
   })
   expect(JSON.stringify(entries)).not.toContain(sale.buyer)
+  const response = await send('sales/view?version=' + held.version)
+  expect(response.headers.get('cache-control')).toBe('private, no-store')
+  const released = await response.json()
+  expect(released.version).toBeGreaterThan(held.version)
+  expect(decodeSalesView(released)[0]).toMatchObject({ status: 'released', price: 65, location: '78' })
+  for (const id of [sale.buyer, entries[0].id, entries[0].buyer])
+    expect(JSON.stringify(released)).not.toContain(id)
   await json('profile', { group: '8' })
   expect(await json('sales?p=8')).toEqual([])
+  expect(await json('sales/view?p=8')).toEqual(empty)
+  expect((await send('sales/view?p=812000')).status).toBe(404)
+  expect(await json('sales/view')).toEqual(released)
 })
 test('delayed accounting rows match once and cannot swallow a second purchase', async () => {
   const at = Date.parse('2026-03-10T20:20:00Z')
@@ -489,18 +511,33 @@ test('manual duplicate decisions are scoped, reversible and preserve the more co
   ])
   const [statement, other, feed] = await items()
   expect(await items()).toHaveLength(3)
+  const visible = await json('sales/view')
+  const pairs = (view) =>
+    matches(decodeSalesView(view))
+      .filter((x) => x.feed.item === row.item)
+      .map((x) => [x.statement.id, x.feed.id])
+  expect(pairs(visible)).toEqual([
+    [statement.id, other.id],
+    [statement.id, feed.id],
+  ])
   const pair = { action: 'link', statement: statement.id, feed: feed.id, confirm: true }
   expect((await send('sales/links', { ...pair, confirm: false })).status).toBe(400)
   expect((await send('sales/links', { ...pair, statement: other.id })).status).toBe(409)
   await json('profile', { group: '9' })
   expect((await send('sales/links?p=9', pair)).status).toBe(404)
   expect(await json('sales/links', pair)).toEqual({ ok: true })
+  const hidden = await json('sales/view?version=' + visible.version)
+  expect(pairs(hidden)).toEqual([])
+  const groupRows = decodeSalesView(hidden).filter((x) => x.item === row.item)
+  expect(groupRows).toHaveLength(2)
+  expect(groupRows[0].linked).toBe(true)
   expect((await send('sales/links', { ...pair, feed: other.id })).status).toBe(409)
   expect(await items()).toHaveLength(2)
   expect((await items())[0]).toMatchObject({ linked: true, location: '6520', price: 40 })
   expect(await json('sales', [row])).toMatchObject({ added: 0, updated: 0 })
   expect(await json('sales/links')).toHaveLength(1)
   await json('sales/links', { ...pair, action: 'unlink' })
+  expect(pairs(await json('sales/view?version=' + hidden.version))).toEqual(pairs(visible))
   expect(await items()).toHaveLength(3)
   expect(await json('sales/links')).toEqual([])
 })
@@ -544,13 +581,25 @@ test('completed month cross-check is order independent, reversible and scoped to
   expect(report.candidates).toHaveLength(2)
   expect(JSON.stringify(report)).not.toContain('buyer')
   expect((await send(endpoint, { ...prefer, confirm: false })).status).toBe(409)
+  const snapshot = 'sales/view?p=' + group
+  const before = await json(snapshot)
+  expect(decodeSalesView(before)).toHaveLength(6)
   expect((await json(endpoint, prefer)).preferred).toBe(true)
+  const preferred = await json(snapshot + '&version=' + before.version)
+  expect(
+    decodeSalesView(preferred)
+      .map((x) => x.item)
+      .sort(),
+  ).toEqual(['701', '702', '703', '703'])
   expect((await json(sales)).map((x) => x.item).sort()).toEqual(['701', '702', '703', '703'])
   expect((await json(endpoint, check)).preferred).toBe(true)
   expect(await json(sales, [...old, ...official])).toMatchObject({ added: 0, updated: 0 })
   expect(await json(sales)).toHaveLength(4)
   await json(endpoint, { action: 'restore', month: proof.month, confirm: true })
   expect(await json(sales)).toEqual(rows)
+  expect(decodeSalesView(await json(snapshot + '&version=' + preferred.version))).toEqual(
+    decodeSalesView(before),
+  )
   const sameTime = rows.filter((s) => s.at === at + 50000)
   expect(sameTime).toHaveLength(2)
   const page = await json(

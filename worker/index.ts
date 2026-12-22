@@ -43,6 +43,7 @@ import {
   type Inspection,
 } from '../shared/model'
 import { normalize } from '../shared/sales'
+import { readSales, unpack, SalesCache } from './readSales'
 import { type Statement, monthBounds, priorRows, statementSignature } from '../shared/statements'
 import { compatible, accountingWindow } from '../shared/reconcile'
 import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale } from './vault'
@@ -149,6 +150,7 @@ export class Studio extends DurableObject<Env> {
   sql = this.ctx.storage.sql
   media = new Media(this.ctx.storage)
   vault = new Vault(this.env.VAULT_KEY)
+  private salesCache = new SalesCache()
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql.exec(
@@ -841,6 +843,10 @@ export class Studio extends DurableObject<Env> {
         }),
       )
     }
+    if (path === 'sales/view' && !post) {
+      const version = this.get<number>('salesVersion:' + p.group) || 0
+      return this.salesCache.read(p.group, version, q.get('version'), now, () => readSales(this.sql, p.group))
+    }
     if (path === 'sales') {
       if (post) {
         const body = await jsonBody(req)
@@ -857,26 +863,15 @@ export class Studio extends DurableObject<Env> {
       check(Number.isSafeInteger(offset) && offset >= 0)
       const before = q.get('before'),
         after = q.get('after')
-      const args: (string | number)[] = [p.group]
-      let boundary = ''
       if (before !== null || after !== null) {
         check(offset === 0 && before && after && /^\d{1,15}$/.test(before) && /^[\w+/]{22}$/.test(after))
-        boundary = ' AND s.t<=? AND (s.t<? OR s.id>?)'
-        args.push(Number(before), Number(before), after)
       }
-      const rows = this.sql
-        .exec<{ v: string; linked: number }>(
-          'SELECT v,EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.id=s.id) AS linked FROM sales s ' +
-            'WHERE g=?' +
-            boundary +
-            ' AND NOT EXISTS(SELECT 1 FROM sale_alias sa WHERE sa.g=s.g AND sa.alias=s.id)' +
-            ' AND NOT EXISTS(SELECT 1 FROM statement_skips skip WHERE skip.g=s.g AND skip.id=s.id)' +
-            ' ORDER BY t DESC,id LIMIT 2000 OFFSET ?',
-          ...args,
-          offset,
-        )
-        .toArray()
-      return reply(rows.map((x) => (x.linked ? { ...JSON.parse(x.v), linked: true } : JSON.parse(x.v))))
+      const rows = readSales(this.sql, p.group, {
+        offset,
+        before: before === null ? null : Number(before),
+        after,
+      })
+      return reply(rows.toArray().map(unpack))
     }
     if (path === 'sync' && post) {
       const b = await jsonBody(req, 4096)

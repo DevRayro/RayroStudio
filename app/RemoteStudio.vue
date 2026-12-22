@@ -159,6 +159,8 @@ const panel = ref<number[]>()
 const staleUntil = ref(0)
 const generation = ref<number>()
 const painted = ref<number>()
+let imageGeneration: number | undefined
+let autoFramed = false
 const framing = ref<ReturnType<typeof magnify>>()
 let scrolling = 0
 let busy = false,
@@ -168,9 +170,14 @@ let busy = false,
 function clearFrame() {
   if (link.value) URL.revokeObjectURL(link.value)
   link.value = ''
+  imageGeneration = undefined
   painted.value = undefined
   panel.value = undefined
   framing.value = undefined
+  autoFramed = false
+  zoom.value = 1
+  fit.value = 0
+  cancelAnimationFrame(scrolling)
   touches.clear()
   awaiting = ''
   menu.value = false
@@ -214,14 +221,22 @@ function measure() {
 }
 function displayed() {
   const image = frame.value
-  if (!image?.complete || image.src !== link.value) return
+  // A new header can arrive while WebKit is decoding the preceding image.
+  if (
+    !image?.complete ||
+    !image.naturalWidth ||
+    (image.currentSrc || image.src) !== link.value ||
+    imageGeneration !== generation.value
+  )
+    return
   measure()
-  painted.value = generation.value
+  painted.value = imageGeneration
 }
 function centerPanel() {
   const target = framing.value
   if (!target || generation.value !== painted.value) return
   touches.clear()
+  autoFramed = true
   zoom.value = target.zoom
   scrollFrame(target.x, target.y)
 }
@@ -243,7 +258,15 @@ function resize(scale: number) {
   const img = frame.value,
     scene = view.value
   const factor = limitZoom(scale)
-  if (!img || !scene || !img.naturalWidth || !fit.value || zoom.value === factor) return
+  if (!img || !scene || zoom.value === factor) return
+  touches.clear()
+  autoFramed = false
+  if (!fit.value) measure()
+  if (!img.naturalWidth || !fit.value || !img.clientWidth || !img.clientHeight) {
+    // Keep an explicit zoom even during first paint or a refresh of the same view.
+    zoom.value = factor
+    return
+  }
   const rect = scene.getBoundingClientRect()
   const origin = imagePoint(rect, img.getBoundingClientRect(), {
     x: rect.x + scene.clientWidth / 2,
@@ -307,7 +330,11 @@ function connect() {
         awaiting = ''
         framing.value = undefined
         generation.value = status.context
-        if (zoom.value !== 1) resize(1)
+        if (autoFramed || status.state !== state.value) {
+          autoFramed = false
+          zoom.value = 1
+          scrollFrame(0, 0)
+        }
       }
       panel.value = status.panel
       state.value = status.state
@@ -316,6 +343,7 @@ function connect() {
       return
     }
     const last = link.value
+    imageGeneration = generation.value
     link.value = URL.createObjectURL(e.data)
     if (last) URL.revokeObjectURL(last)
     next(true)
@@ -377,7 +405,10 @@ function drag(e: PointerEvent) {
     img.naturalWidth / img.naturalHeight,
   )
   if (!delta) return
-  if ('zoom' in delta && delta.zoom) zoom.value = delta.zoom
+  if ('zoom' in delta && delta.zoom) {
+    autoFramed = false
+    zoom.value = delta.zoom
+  }
   menu.value = false
   scrollFrame(delta.x, delta.y)
 }
@@ -804,7 +835,12 @@ onBeforeUnmount(() => {
           <button class="icon" title="Zoom arrière" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
             <ZoomOut />
           </button>
-          <button class="icon" title="Agrandir" :disabled="zoom >= 5" @click="resize(zoom + 0.5)">
+          <button
+            class="icon"
+            title="Agrandir"
+            :disabled="!connected || zoom >= 5"
+            @click="resize(zoom + 0.5)"
+          >
             <ZoomIn />
           </button>
           <button class="center" title="Recentrer la fenêtre" @click="resize(1)">

@@ -30,11 +30,29 @@ export function matches(rows: Sale[]) {
   const pairs: SaleMatch[] = []
   for (const group of buckets.values()) {
     if (group.length < 2) continue
+    // Narrow the time range before comparing a large buyer history. Preserve
+    // file order for the 50 displayed suggestions, including timestamp ties.
+    const statements = group
+      .map((row, i) => ({ row, i }))
+      .filter(({ row }) => row.price !== null && row.status !== 'cancelled')
+      .sort((a, b) => a.row.at - b.row.at)
+    if (!statements.length) continue
     // More than one possible match is a reason to require individual review.
     for (const feed of group) {
-      if (feed.price !== null || feed.source !== 'Autre') continue
-      for (const statement of group) {
-        if (compatible(statement, feed)) pairs.push({ statement, feed })
+      if (feed.price !== null || feed.source !== 'Autre' || feed.status === 'cancelled') continue
+      let start = 0,
+        end = statements.length
+      while (start < end) {
+        const mid = Math.floor((start + end) / 2)
+        if (statements[mid].row.at < feed.at - accountingWindow) start = mid + 1
+        else end = mid
+      }
+      const candidates = []
+      for (let i = start; i < statements.length && statements[i].row.at <= feed.at + accountingWindow; i++) {
+        if (compatible(statements[i].row, feed)) candidates.push(statements[i])
+      }
+      for (const { row: statement } of candidates.sort((a, b) => a.i - b.i)) {
+        pairs.push({ statement, feed })
         if (pairs.length === 50) return pairs
       }
     }

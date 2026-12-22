@@ -32,6 +32,10 @@ Les archives mensuelles officielles dont le nom contient le groupe et le mois so
 
 Les acheteurs sont pseudonymisés par groupe côté serveur. Les imports successifs réconcilient les ventes du flux et les exports détaillés. Le flux de [transactions de groupe](https://create.roblox.com/docs/cloud/reference/features/groups-legacy) dépend encore d’une session Roblox. Le formulaire de profil refuse les cookies Roblox. La synchronisation toutes les 15 minutes n’est proposée que si le déploiement privé dispose déjà d’un secret serveur dédié à ce groupe (`SALES_<id du groupe>`). Une session Roblox donne des droits étendus et peut être révoquée par Roblox. Privilégier les relevés pour éviter de confier une session au serveur.
 
+Quand tu reviens à l’analyse après une minute, Rayro vérifie si le groupe a reçu de nouvelles lignes. Cette vérification relit les imports sur le serveur Rayro. Elle ne demande aucun relevé à Roblox. Si la connexion tombe, le tableau conserve les chiffres déjà chargés et affiche **Relire les ventes**.
+
+Pour limiter le transfert sur téléphone, les historiques de vente jusqu’à 40 000 lignes et environ 10 Mo de texte sont regroupés dans une seule réponse privée. Les acheteurs y sont repérés par leur première ligne dans cette réponse. Seules les ventes candidates à un rapprochement manuel ont besoin de conserver leur identifiant pseudonyme. Le serveur garde au plus une réponse en mémoire pour cinq minutes et en vérifie la version à chaque lecture. Pour les historiques plus grands, il vérifie que toutes les pages viennent de la même version.
+
 ### Montage
 
 - Choisir **Normal**, **Woman** ou **Girl**. Girl utilise le torse cintré classique et les membres carrés du R6. Woman reprend ses bras assortis avec une option de bras classiques. Le mannequin est immobile de face par défaut.
