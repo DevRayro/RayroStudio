@@ -231,6 +231,33 @@ test('groups stay independent, overlapping reports enrich a pseudonym only once'
   await json('profile', { group: '8' })
   expect(await json('sales?p=8')).toEqual([])
 })
+test('delayed accounting rows match once and cannot swallow a second purchase', async () => {
+  const at = Date.parse('2026-03-10T20:20:00Z')
+  const feed = { name: 'A', buyer: '120000', item: '770001', at, net: 27, source: 'Autre', status: 'held' }
+  const csv = { ...feed, price: 90, at: at + 350308, source: 'Jeu', location: '19', status: 'released' }
+  expect(await json('sales', [csv, feed])).toMatchObject({ added: 1 })
+  expect(await json('sales', [feed, csv])).toMatchObject({ added: 0, updated: 0 })
+  expect(await json('sales', [{ ...feed, at: at + 40000 }])).toMatchObject({ added: 1 })
+  const purchases = (await json('sales')).filter((t) => t.item === feed.item)
+  expect(purchases).toHaveLength(2)
+  expect(purchases[0]).toMatchObject({
+    at: csv.at,
+    price: 90,
+    source: 'Jeu',
+    location: '19',
+    status: 'released',
+  })
+  const b = { ...feed, item: '770002' }
+  expect(await json('sales', [b, { ...b, at: at + 40000 }, { ...csv, item: b.item }])).toMatchObject({
+    added: 3,
+  })
+  expect(
+    await json('sales', [
+      { ...feed, item: '770003' },
+      { ...csv, item: '770003', at: at + 600001 },
+    ]),
+  ).toMatchObject({ added: 2 })
+})
 test('file chunking across a row boundary, suffix ranges and immutability', async () => {
   const id = randomUUID(),
     raw = new Uint8Array(2_050_000)

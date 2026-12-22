@@ -87,7 +87,18 @@ export class Studio extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql.exec(
-      'CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS docs(g TEXT,id TEXT,v TEXT,PRIMARY KEY(g,id)); CREATE TABLE IF NOT EXISTS sales(g TEXT,id TEXT,t INTEGER,v TEXT,PRIMARY KEY(g,id)); CREATE INDEX IF NOT EXISTS sale_order ON sales(g,t DESC,id); CREATE TABLE IF NOT EXISTS sale_alias(g TEXT,alias TEXT,id TEXT,PRIMARY KEY(g,alias)); CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,kind TEXT,data BLOB); CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, next INTEGER, v TEXT); CREATE INDEX IF NOT EXISTS scheduled ON jobs(next);',
+      `
+        CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS docs(g TEXT,id TEXT,v TEXT,PRIMARY KEY(g,id));
+        CREATE TABLE IF NOT EXISTS sales(g TEXT,id TEXT,t INTEGER,v TEXT,PRIMARY KEY(g,id));
+        CREATE INDEX IF NOT EXISTS sale_order ON sales(g,t DESC,id);
+        CREATE TABLE IF NOT EXISTS sale_alias(g TEXT,alias TEXT,id TEXT,PRIMARY KEY(g,alias));
+        CREATE INDEX IF NOT EXISTS sale_link ON sale_alias(g,id);
+        CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,kind TEXT,data BLOB);
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, next INTEGER, v TEXT);
+        CREATE INDEX IF NOT EXISTS scheduled ON jobs(next);
+      `,
     )
     if (!this.get('profiles'))
       this.put('profiles', [
@@ -629,16 +640,19 @@ export class Studio extends DurableObject<Env> {
           )
           .toArray()[0]
         if (!prev && row.buyer) {
-          // The transaction feed can precede the CSV by several seconds.
+          // On group exports the sale and the later accounting record can be minutes apart.
+          // Join across formats only once. An ambiguous time window must not hide a second sale.
+          const skew = 10 * 60_000
           const near = this.sql
             .exec<StoreRow>(
-              'SELECT v FROM sales WHERE g=? AND t BETWEEN ? AND ?',
+              `SELECT v FROM sales WHERE g=? AND t BETWEEN ? AND ?
+                AND NOT EXISTS (SELECT 1 FROM sale_alias WHERE sale_alias.g = sales.g AND sale_alias.id = sales.id)`,
               p.group,
-              row.at - 10000,
-              row.at + 10000,
+              row.at - skew,
+              row.at + skew,
             )
             .toArray()
-          const twin = near.find((x) => {
+          const twins = near.filter((x) => {
             const old: Sale = JSON.parse(x.v)
             return (
               old.buyer === row.buyer &&
@@ -647,7 +661,8 @@ export class Studio extends DurableObject<Env> {
               (old.at === row.at || (old.price === null) !== (row.price === null))
             )
           })
-          if (twin) {
+          if (twins.length === 1) {
+            const [twin] = twins
             prev = twin
             this.sql.exec(
               'INSERT OR REPLACE INTO sale_alias VALUES(?,?,?)',
