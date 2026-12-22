@@ -31,9 +31,22 @@ export function makeTexture(image: HTMLImageElement | HTMLCanvasElement, flipY =
 export async function loadImage(src: string) {
   const img = new Image()
   img.crossOrigin = 'anonymous'
+  img.decoding = 'sync'
   img.src = src
   try {
     await img.decode()
+    // On WebKit, reading an image during decode's own task can still yield
+    // a transparent raster. Let the browser hand off a frame before using
+    // it in a canvas or GPU texture. Background exports may not get RAF.
+    await new Promise<void>((ready) => {
+      const done = () => {
+        clearTimeout(timer)
+        cancelAnimationFrame(frame)
+        ready()
+      }
+      const timer = window.setTimeout(done, 60)
+      const frame = requestAnimationFrame(done)
+    })
   } catch {
     throw Error('Impossible de charger cette image. Vérifie son format ou son accès.')
   }
@@ -138,11 +151,11 @@ export async function png(f: File) {
   if (f.size > 16000000) throw Error('Image de 16 Mo maximum.')
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) throw Error('Choisis une image PNG, JPG ou WebP.')
   const src = URL.createObjectURL(f)
+  const canvas = document.createElement('canvas')
   try {
     const img = await loadImage(src)
     if (img.width * img.height > 22000000) throw Error('Choisis une image plus petite.')
-    const canvas = document.createElement('canvas'),
-      s = Math.min(1, 1024 / Math.max(img.width, img.height))
+    const s = Math.min(1, 1024 / Math.max(img.width, img.height))
     canvas.width = Math.max(1, Math.round(img.width * s))
     canvas.height = Math.max(1, Math.round(img.height * s))
     const ctx = canvas.getContext('2d')!
@@ -152,6 +165,7 @@ export async function png(f: File) {
       canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Échec de conversion PNG.'))), 'image/png'),
     )
   } finally {
+    canvas.width = 0
     URL.revokeObjectURL(src)
   }
 }

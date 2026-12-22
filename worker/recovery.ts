@@ -1,8 +1,9 @@
 import type { Job, Step, JobMilestone, WriteStage } from '../shared/model'
 import { Fault } from './roblox'
 
-export function milestone(j: Job, at = Date.now()) {
+export function milestone(j: Job, at = Date.now(), edited = false) {
   const current: JobMilestone = { at, step: j.step }
+  if (edited) current.edited = true
   if (j.step === 'scheduled') current.due = j.due
   if (j.step === 'verifying' && j.uncertain) current.uncertain = true
   if (j.tries && j.step !== 'error') {
@@ -13,6 +14,7 @@ export function milestone(j: Job, at = Date.now()) {
     current.version = j.verifiedVersion
   const last = j.history?.at(-1)
   if (
+    !edited &&
     last?.step === current.step &&
     last.due === current.due &&
     last.uncertain === current.uncertain &&

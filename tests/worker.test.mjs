@@ -1649,3 +1649,168 @@ test('a calendar open on a second device cannot overwrite a more recent change, 
     await server.dispose()
   }
 })
+test('edit one mask atomically, retry a lost response and refuse a stale, cancelled or mismatched change', async () => {
+  const server = await testServer()
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const run = (name, body) => json(name, body, {}, c, server)
+    const save = (body) => run('jobs', body)
+    const fail = async (body, status = 409, path = 'jobs') =>
+      expect((await send(path, body, {}, c, server)).status).toBe(status)
+    await run('profile', ugcProfile)
+    const draft = await save({ ...newJob(), draft: true })
+    const texture = randomUUID()
+    await run('file/' + texture, tiny)
+    const revise = {
+      action: 'edit',
+      change: randomUUID(),
+      id: draft.id,
+      place: PLACE,
+      universe: UNIVERSE,
+      autoArchive: true,
+      expectedRevision: draft.revision,
+      name: 'Ciel',
+      description: 'Azuré',
+      texture,
+      draft: true,
+    }
+    await fail({ ...revise, draft: false }, 400)
+    await fail({ ...revise, due: Date.now() + 10000 }, 400)
+    await fail({ ...revise, expectedRevision: undefined }, 400)
+    await fail({ ...revise, place: '1' })
+    await fail({ ...revise, texture: randomUUID() }, 400)
+    await fail({ ...revise, expectedRevision: 0 })
+    const result = await save(revise)
+    expect(result).toMatchObject({
+      name: 'Ciel',
+      description: 'Azuré',
+      texture,
+      id: draft.id,
+      step: 'draft',
+      created: draft.created,
+      revision: 2,
+    })
+    expect(result.history.at(-1)).toMatchObject({ edited: true, step: 'draft' })
+    expect(result.image).toBeUndefined()
+    expect(await save(revise)).toEqual(result)
+    await fail({ ...revise, name: 'Étoile' })
+    await fail({ ...revise, change: randomUUID() })
+    await fail({ action: 'launch', id: draft.id })
+    const due = Date.now() + 7200000
+    const proposed = {
+      ...revise,
+      texture: undefined,
+      image: '897',
+      draft: false,
+      name: 'Printemps',
+      expectedRevision: 2,
+      change: randomUUID(),
+      due,
+    }
+    const final = await save(proposed)
+    expect(final.texture).toBeUndefined()
+    expect(final).toMatchObject({
+      step: 'scheduled',
+      due,
+      name: 'Printemps',
+      revision: 3,
+      image: '897',
+      id: draft.id,
+    })
+    expect(await save(proposed)).toEqual(final)
+    expect(await run('jobs')).toHaveLength(1)
+    await fail(revise)
+    const paused = await save({ ...revise, change: randomUUID(), expectedRevision: 3 })
+    expect(paused).toMatchObject({ step: 'draft', revision: 4, id: draft.id })
+    await save({ id: draft.id, action: 'cancel', expectedRevision: 4 })
+    await fail({ ...revise, expectedRevision: 5 })
+    expect((await run('jobs'))[0]).toMatchObject({ step: 'cancelled', name: 'Ciel' })
+  } finally {
+    await server.dispose()
+  }
+}, 12000)
+test('edited series keep distinct names, textures, order and the place model, even across a batch retry', async () => {
+  const server = await testServer()
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const run = (name, body, headers = {}) => json(name, body, headers, c, server)
+    await run('profile', ugcProfile)
+    const admin = { 'X-Rayro-Owner': owner }
+    await run('file/texture-232', tiny, admin)
+    await run('library', { masks: [{ texture: '232', name: 'Hiver', id: '112' }], template: '232' }, admin)
+    await run('known-textures')
+    const blue = Uint8Array.from(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgNdr7HwADKAH0M6ZUEQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    )
+    const a = randomUUID(),
+      b = randomUUID()
+    await run('file/' + a, tiny)
+    await run('file/' + b, blue)
+    const same = { profile: JAPAN, place: PLACE, universe: UNIVERSE }
+    const batch = {
+      ...same,
+      id: randomUUID(),
+      draft: true,
+      autoArchive: false,
+      items: [
+        { id: randomUUID(), name: 'Étoile', description: '', image: '232' },
+        { id: randomUUID(), name: 'Nuit', description: '', texture: b },
+      ],
+    }
+    const original = await run('jobs/batch', batch)
+    const item = original[1]
+    const revise = {
+      ...same,
+      action: 'edit',
+      id: item.id,
+      texture: b,
+      change: randomUUID(),
+      expectedRevision: 1,
+      draft: true,
+      name: 'Astres',
+      description: 'Net',
+      autoArchive: false,
+    }
+    for (const extra of [
+      { image: '232', texture: undefined },
+      { image: '229', texture: undefined },
+      { texture: a },
+      { mesh: '17' },
+      { name: 'e\u0301TOILE' },
+    ]) {
+      const res = await send('jobs', { ...revise, ...extra }, {}, c, server)
+      expect(res.status).toBe(400)
+    }
+    expect((await run('jobs')).find((j) => j.id === item.id)).toEqual(item)
+    const changed = await run('jobs', revise)
+    expect(changed).toMatchObject({
+      revision: 2,
+      name: 'Astres',
+      texture: b,
+      created: item.created,
+      batch: { id: batch.id, index: 2, count: 2 },
+    })
+    const plan = {
+      ...same,
+      id: randomUUID(),
+      batch: batch.id,
+      action: 'later',
+      items: original.map((j) => ({
+        id: j.id,
+        current: j.step,
+        due: j.due,
+        expectedRevision: j.revision,
+        next: Date.now() + 3600_000,
+      })),
+    }
+    expect((await send('jobs/plan', plan, {}, c, server)).status).toBe(409)
+    const refreshed = await run('jobs/batch', batch)
+    expect(refreshed).toEqual([original[0], changed])
+    expect(await run('jobs')).toHaveLength(2)
+  } finally {
+    await server.dispose()
+  }
+}, 12000)

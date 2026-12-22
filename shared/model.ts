@@ -105,6 +105,7 @@ export type Step =
   | 'cancelled'
 export type WriteStage = 'assemble' | 'archiving' | 'withdrawing'
 export type JobMilestone = {
+  edited?: boolean
   at: number
   step: Step
   try?: number
@@ -115,6 +116,7 @@ export type JobMilestone = {
 }
 export type Job = {
   revision?: number
+  editedAt?: number
   history?: JobMilestone[]
   saving?: WriteStage
   uncertain?: boolean
@@ -156,6 +158,18 @@ export type Job = {
   readyAt?: number
   unsafeRetry?: boolean
   submittedAt?: number
+}
+export function editableJob(job: Job, now = Date.now()) {
+  return (
+    (job.step === 'draft' || (job.step === 'scheduled' && job.due > now)) &&
+    !job.started &&
+    !job.task &&
+    !job.op &&
+    !job.stage &&
+    !job.saving &&
+    !job.verifiedVersion &&
+    !job.marketId
+  )
 }
 // Earlier verified jobs predate the imageCreated flag. Never associate a recovery
 // ID supplied by hand with a PNG we have not seen Roblox accept.

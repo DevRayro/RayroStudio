@@ -37,6 +37,7 @@ import {
   MAX_STUDIO_MASKS,
   isId,
   storedTexture,
+  editableJob,
   type Profile,
   type Sale,
   type Job,
@@ -1232,10 +1233,10 @@ export class Studio extends DurableObject<Env> {
       .toArray()
       .map((x) => JSON.parse(x.v) as Job)
   }
-  saveJob(job: Job) {
+  saveJob(job: Job, edited = false) {
     job.revision = (job.revision || 0) + 1
     const previous = job.history?.at(-1)?.step
-    milestone(job)
+    milestone(job, Date.now(), edited)
     this.sql.exec(
       'INSERT OR REPLACE INTO jobs VALUES(?,?,?)',
       job.id,
@@ -1421,7 +1422,8 @@ export class Studio extends DurableObject<Env> {
         (row.current === 'draft' || row.current === 'scheduled') &&
           j.step === row.current &&
           j.due === row.due &&
-          (row.expectedRevision === undefined || row.expectedRevision === (j.revision || 0)) &&
+          ((!j.editedAt && row.expectedRevision === undefined) ||
+            row.expectedRevision === (j.revision || 0)) &&
           !j.started &&
           !j.task &&
           !j.op &&
@@ -1451,8 +1453,96 @@ export class Studio extends DurableObject<Env> {
     return revised
   }
 
+  async editJob(profileId: string, b: any) {
+    check(
+      typeof b.change === 'string' &&
+        fileId.test(b.change) &&
+        typeof b.draft === 'boolean' &&
+        typeof b.autoArchive === 'boolean' &&
+        Number.isSafeInteger(b.expectedRevision) &&
+        b.expectedRevision >= 0,
+      'Vérifie les informations du masque.',
+    )
+    check(
+      b.draft ? b.due === undefined : b.due !== undefined,
+      'Une modification doit garder une date future ou rester en brouillon.',
+    )
+    const signature = await digest(JSON.stringify(b))
+    // Read the latest state after the async digest. No await before the write.
+    const now = Date.now(),
+      p = this.profile(profileId),
+      jobs = this.jobs()
+    const current = jobs.find((j) => j.id === b.id && j.profile === p.id && j.group === p.group)
+    check(current, 'Préparation introuvable.', 404)
+    const key = 'last-edit:' + p.id + ':' + current.id
+    const saved = this.get<{ change: string; signature: string }>(key)
+    if (saved?.change === b.change) {
+      check(
+        saved?.signature === signature,
+        'Cette modification a déjà été reçue avec un contenu différent.',
+        409,
+      )
+      await this.schedule()
+      return current
+    }
+    check(
+      editableJob(current, now) && (current.revision || 0) === b.expectedRevision,
+      'Le masque a changé ou sa préparation a commencé. Ta saisie reste disponible dans l’éditeur.',
+      409,
+    )
+    check(
+      current.place === p.place &&
+        current.universe === p.universe &&
+        p.place === b.place &&
+        p.universe === b.universe,
+      'Le profil cible une autre place. Vérifie la destination.',
+      409,
+    )
+    const changed = this.newJob(p, b, now, jobs)
+    changed.created = current.created
+    changed.history = current.history
+    changed.batch = current.batch
+    changed.revision = current.revision
+    changed.editedAt = now
+    if (current.batch) {
+      check(!changed.mesh && !changed.geometry, 'Les masques d’une série gardent le modèle de la place.')
+      const known = this.known(p.id, jobs)
+      check(
+        !changed.image || known.has(changed.image),
+        'Pour une série, choisis une image de la bibliothèque ou un nouveau PNG.',
+      )
+      const source = (j: Job) => j.texture || (j.image && known.get(j.image)?.file)
+      const hash = (j: Job) => {
+        const file = source(j)
+        if (!file) return
+        return this.get<TextureCache>('pixels:' + file)?.key || this.get<string>('png:' + file) || file
+      }
+      const pixels = hash(changed)
+      for (const other of jobs) {
+        if (
+          other.id === current.id ||
+          other.profile !== p.id ||
+          other.batch?.id !== current.batch.id ||
+          other.step === 'cancelled'
+        )
+          continue
+        check(!matchingName(changed.name, other.name), 'Ce nom existe déjà dans la série.')
+        check(
+          !(changed.image && other.image === changed.image) && !(pixels && pixels === hash(other)),
+          'Cette texture existe déjà dans la série.',
+        )
+      }
+    }
+    this.ctx.storage.transactionSync(() => {
+      this.saveJob(changed, true)
+      this.put(key, { change: b.change, signature })
+    })
+    await this.schedule()
+    return changed
+  }
   async changeJob(p: Account, b: any) {
     check(typeof b.id === 'string' && fileId.test(b.id))
+    if (b.action === 'edit') return this.editJob(p.id, b)
     const now = Date.now()
     const jobs = this.jobs()
     let j = jobs.find((s) => s.id === b.id)
@@ -1472,7 +1562,7 @@ export class Studio extends DurableObject<Env> {
       check(j && j.profile === p.id, 'Préparation introuvable.', 404)
       if (['launch', 'reschedule', 'cancel'].includes(b.action))
         check(
-          b.expectedRevision === undefined || b.expectedRevision === (j.revision || 0),
+          (!j.editedAt && b.expectedRevision === undefined) || b.expectedRevision === (j.revision || 0),
           'La préparation a changé. Ferme cette fenêtre et vérifie la nouvelle date dans la file.',
           409,
         )

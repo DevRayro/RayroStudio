@@ -48,7 +48,7 @@ const explain = (r: JobMilestone) => {
     <ol>
       <li v-for="(row, i) in list" :key="i">
         <div>
-          <b>{{ states[row.step] }}</b
+          <b>{{ row.edited ? 'Modifié · ' : '' }}{{ states[row.step] }}</b
           ><time :datetime="new Date(row.at).toISOString()">{{ local(row.at) }}</time>
         </div>
         <small v-if="explain(row)">{{ explain(row) }}</small>

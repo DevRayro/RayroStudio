@@ -65,7 +65,7 @@ import BatchMasks from './BatchMasks.vue'
 import QueueTools from './QueueTools.vue'
 import JobHistory from './JobHistory.vue'
 import { initialQueue, selectJobs, archived } from './queue'
-import { JAPAN } from '../shared/model'
+import { JAPAN, editableJob } from '../shared/model'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
 
@@ -80,6 +80,7 @@ const zone = ref(groupZone.value),
 const second = ref(false),
   targetSecond = ref(false)
 watch(groupZone, (value) => {
+  if (editing.value) return
   zone.value = value
   second.value = false
 })
@@ -88,6 +89,7 @@ function chooseTextures(files?: FileList | File[] | null) {
   drag.value = false
   if (!files?.length || busy.value) return
   if (files.length === 1) void useFile(files[0])
+  else if (editing.value) notify('Choisis une seule texture pour modifier ce masque.')
   else bulk.value = Array.from(files)
 }
 async function batchReady(added: Job[]) {
@@ -171,6 +173,14 @@ const stableSrc = computed(
 )
 const matches = shallowRef<KnownImage[]>([])
 const preferredImage = ref('')
+type ActiveEdit = { job: Job; original?: Blob; shape?: ArrayBuffer; restore: () => void }
+const editing = shallowRef<ActiveEdit>()
+const editConflict = ref('')
+const outdated = computed(() => {
+  const src = editing.value?.job
+  const current = src && jobs.value.find((j) => j.id === src.id)
+  return !!(src && (!current || current.revision !== src.revision || !editableJob(current)))
+})
 const finding = ref(false)
 const reuseImage = computed(() => matches.value.find((item) => item.image === preferredImage.value)?.image)
 watch(
@@ -498,7 +508,7 @@ async function useFile(input?: File) {
     blob.value = data
     preview.value = URL.createObjectURL(data)
     filename.value = input.name
-    suggestTitle(nameFromTexture(input.name))
+    if (!editing.value) suggestTitle(nameFromTexture(input.name))
   } catch (e) {
     notify(e)
   } finally {
@@ -522,12 +532,14 @@ function selectMask(m: Mask) {
   clearTexture()
   texture.value = m.texture
   filename.value = m.name
-  suggestTitle(m.name.slice(0, 50))
+  if (!editing.value) suggestTitle(m.name.slice(0, 50))
   showLibrary.value = false
 }
 type Submission = {
   id: string
-  action: 'create'
+  action: 'create' | 'edit'
+  expectedRevision?: number
+  change?: string
   place: string
   universe: string
   name: string
@@ -541,27 +553,41 @@ type Submission = {
   image: string
 }
 const pending = shallowRef<Submission>()
-async function submit(draft: boolean) {
+const placed = new WeakMap<Blob | ArrayBuffer, string>()
+async function attachment(value: Blob | ArrayBuffer, kind = 'image') {
+  const prior = placed.get(value)
+  if (prior) return prior
+  const saved = await file(value, kind)
+  placed.set(value, saved)
+  return saved
+}
+async function submit(draft: boolean, asCopy = false) {
   if (!ready.value || pending.value) return
+  const current = !asCopy ? editing.value : undefined
+  if (current && (outdated.value || editConflict.value)) return
   if (!draft && !available.value) {
     showProfile.value = true
     return
   }
   busy.value = true
   try {
-    const due = schedule.value && !draft ? appointment(date.value, zone.value, second.value) : undefined
+    let due = schedule.value && !draft ? appointment(date.value, zone.value, second.value) : undefined
+    if (current?.job.step === 'scheduled' && due === Math.floor(current.job.due / 60000) * 60000)
+      due = current.job.due
     if (schedule.value && !draft && (!due || due <= Date.now()))
       throw Error('Choisis une heure future valide.')
     const image = texture.value || actualImage.value || reuseImage.value || ''
     if (!blob.value && !image) throw Error('ID d’image Roblox invalide.')
     if (meshId.value && !robloxId(meshId.value)) throw Error('ID de maillage Roblox invalide.')
     const data: Submission = {
-      action: 'create',
+      action: current ? 'edit' : 'create',
+      expectedRevision: current ? current.job.revision || 0 : undefined,
+      change: current ? crypto.randomUUID() : undefined,
       draft,
       autoArchive: autoArchive.value,
       place: group.place,
       universe: group.universe,
-      id: crypto.randomUUID(),
+      id: current?.job.id || crypto.randomUUID(),
       name: name.value,
       description: description.value,
       due,
@@ -570,8 +596,16 @@ async function submit(draft: boolean) {
     }
     const textureFile = blob.value,
       modelFile = model.value
-    if (textureFile && !image) data.texture = await file(textureFile)
-    if (modelFile) data.geometry = await file(modelFile, 'mesh')
+    if (textureFile && !image)
+      data.texture =
+        editing.value?.original === textureFile && editing.value.job.texture
+          ? editing.value.job.texture
+          : await attachment(textureFile)
+    if (modelFile)
+      data.geometry =
+        editing.value?.shape === modelFile && editing.value.job.geometry
+          ? editing.value.job.geometry
+          : await attachment(modelFile, 'mesh')
     pending.value = data
   } catch (e) {
     notify(e)
@@ -589,6 +623,19 @@ async function finishSubmission() {
     if (job.id !== request.id || job.profile !== group.id) throw Error('Vérification de la file incomplète.')
     pending.value = undefined
     jobs.value = [job, ...jobs.value.filter((x) => x.id !== job.id)]
+    if (editing.value) {
+      cancelEdit()
+      if (request.action === 'create' || !queue.value.results.some((j) => j.id === job.id)) focusBatch()
+      await refresh()
+      notify(
+        request.action === 'create'
+          ? 'Copie enregistrée en brouillon.'
+          : job.step === 'draft'
+            ? 'Brouillon mis à jour.'
+            : 'Préparation mise à jour.',
+      )
+      return
+    }
     clearTexture()
     resetModel()
     name.value = description.value = autoName = ''
@@ -610,7 +657,10 @@ async function finishSubmission() {
     const status = (e as Error & { status?: number }).status
     if (status && status >= 400 && status < 500) {
       pending.value = undefined
-      notify(e)
+      if (status === 409 && request.action === 'edit') {
+        editConflict.value = (e as Error).message
+        await refresh()
+      } else notify(e)
     } else void refresh()
   } finally {
     busy.value = false
@@ -625,6 +675,11 @@ async function toggleArchive(j: Job) {
   }
 }
 function startOn(day: string, selection: string) {
+  if (editing.value) {
+    view.value = 'new'
+    notify('Une modification est en cours. Termine-la avant de créer un autre masque.')
+    return
+  }
   if (pending.value || busy.value) {
     view.value = 'new'
     windowTop()
@@ -735,7 +790,71 @@ async function copy(value: string) {
     notify('Sélectionne le texte pour le copier.', true)
   }
 }
-async function reuse(j: Job) {
+// Preserve a separate unsent form while editing a cloud job. Recreate local
+// object URLs on return. Do not retain obsolete browser URLs or another job ID.
+function keepDraft() {
+  const d = {
+    name: name.value,
+    description: description.value,
+    autoName,
+    texture: texture.value,
+    image: imageId.value,
+    blob: blob.value,
+    filename: filename.value,
+    preferred: reuseImage.value,
+    prior: priorTexture.value,
+    model: model.value,
+    meshname: meshname.value,
+    mesh: meshId.value,
+    details: showOptions.value,
+    archive: autoArchive.value,
+    schedule: schedule.value,
+    date: date.value,
+    zone: zone.value,
+    second: second.value,
+  }
+  return () => {
+    clearTexture()
+    resetModel()
+    name.value = d.name
+    description.value = d.description
+    autoName = d.autoName
+    filename.value = d.filename
+    texture.value = d.texture
+    if (d.blob) {
+      blob.value = d.blob
+      preview.value = URL.createObjectURL(d.blob)
+      preferredImage.value = d.preferred || ''
+    }
+    imageId.value = d.image
+    priorTexture.value = d.prior
+    model.value = d.model
+    meshname.value = d.meshname
+    meshId.value = d.mesh
+    showOptions.value = d.details
+    autoArchive.value = d.archive
+    schedule.value = d.schedule
+    date.value = d.date
+    zone.value = d.zone
+    second.value = d.second
+  }
+}
+function cancelEdit() {
+  if (pending.value || !editing.value) return
+  editing.value.restore()
+  editing.value = undefined
+  editConflict.value = ''
+  view.value = 'jobs'
+  windowTop()
+}
+async function reuse(j: Job, edit = false) {
+  if (editing.value) {
+    view.value = 'new'
+    windowTop()
+    if (j.id !== editing.value.job.id || !edit)
+      notify('Une modification est encore ouverte. Enregistre-la ou annule-la avant de continuer.')
+    return
+  }
   if (pending.value) {
     view.value = 'new'
     return
@@ -750,12 +869,18 @@ async function reuse(j: Job) {
     }
     const image = !j.image && j.texture ? await (await read(j.texture)).blob() : undefined
     const shape = j.geometry && !j.mesh ? await (await read(j.geometry)).arrayBuffer() : undefined
+    if (edit) {
+      if (!editableJob(j)) throw Error('La préparation a déjà commencé.')
+      editing.value = { job: { ...j }, original: image, shape, restore: keepDraft() }
+      editConflict.value = ''
+    }
     resetModel()
     clearTexture()
-    schedule.value = false
+    schedule.value = edit && j.step === 'scheduled'
     zone.value = groupZone.value
-    second.value = false
-    date.value = localInput(Date.now() + 3600000, zone.value)
+    date.value = localInput(schedule.value ? j.due : Date.now() + 3600000, zone.value)
+    second.value =
+      schedule.value && occurrences(date.value, zone.value)[1] === Math.floor(j.due / 60000) * 60000
     showOptions.value = false
     if (image) {
       blob.value = image
@@ -780,6 +905,7 @@ async function reuse(j: Job) {
     description.value = j.description
     autoArchive.value = j.autoArchive !== false
     view.value = 'new'
+    windowTop()
   } catch (e) {
     notify(e)
   } finally {
@@ -850,7 +976,11 @@ watch(itemId, () => {
         </button>
         <button class="primary" @click="view = view === 'new' ? 'jobs' : 'new'">
           <CalendarClock v-if="view === 'new'" /><Plus v-else /><span>{{
-            view === 'new' ? 'File d’envoi' + (ongoing ? ' (' + ongoing + ')' : '') : 'Nouveau masque'
+            view === 'new'
+              ? 'File d’envoi' + (ongoing ? ' (' + ongoing + ')' : '')
+              : editing
+                ? 'Reprendre la modification'
+                : 'Nouveau masque'
           }}</span>
         </button>
       </div>
@@ -861,6 +991,25 @@ watch(itemId, () => {
         doublon.</span
       >
       <button @click="finishSubmission"><RefreshCw />Reprendre cet envoi</button>
+    </div>
+    <div v-if="view === 'new' && editing" class="edit-note row wraprow section">
+      <Pencil />
+      <div class="grow">
+        <b>Modification de « {{ editing.job.name }} »</b>
+        <small v-if="editing.job.batch"
+          >Masque {{ editing.job.batch.index }} sur {{ editing.job.batch.count }} · Modèle commun à la
+          série</small
+        >
+        <small v-if="!outdated && !editConflict && editing.job.step === 'scheduled'"
+          >Le départ du {{ zoneStamp(editing.job.due, groupZone, true) }} reste actif jusqu’à
+          l’enregistrement.</small
+        >
+        <small class="edit-conflict" v-if="outdated || editConflict" role="alert">{{
+          editConflict ||
+          'Ce masque a changé ou sa préparation a commencé. Tu peux conserver ta saisie dans un nouveau brouillon.'
+        }}</small>
+      </div>
+      <button :disabled="busy || !!pending" @click="cancelEdit"><X />Annuler la modification</button>
     </div>
     <div v-if="view === 'new'" class="workspace" :inert="busy || !!pending">
       <section class="card pad stack left">
@@ -904,7 +1053,7 @@ watch(itemId, () => {
           </button>
         </div>
         <div class="row filebox">
-          <img v-if="!imageId || actualImage" :src="stableSrc" alt="" class="thumb" />
+          <img v-if="!imageId || actualImage" :src="stableSrc" alt="" class="thumb" decoding="sync" />
           <div class="grow">
             <b>{{
               filename ||
@@ -948,7 +1097,11 @@ watch(itemId, () => {
         <button class="plain" v-if="priorTexture" @click="undoAdjustment">
           <RotateCcw />Rétablir la texture d’origine
         </button>
-        <details :open="showOptions" @toggle="showOptions = ($event.target as HTMLDetailsElement).open">
+        <details
+          v-if="!editing?.job.batch"
+          :open="showOptions"
+          @toggle="showOptions = ($event.target as HTMLDetailsElement).open"
+        >
           <summary class="row"><Settings2 /> Autre modèle ou ID Roblox <ChevronRight class="end" /></summary>
           <div class="stack tight">
             <label class="drop"
@@ -980,10 +1133,10 @@ watch(itemId, () => {
           </div>
         </details>
       </section>
-      <form class="stack card pad" @submit.prevent="submit(false)">
+      <form class="stack card pad" @submit.prevent="submit(!!editing && !schedule)">
         <div class="row between wraprow">
-          <h2>Nouvel accessoire</h2>
-          <button type="button" class="plain bulk" :disabled="busy" @click="bulk = []">
+          <h2>{{ editing ? 'Modifier le masque' : 'Nouvel accessoire' }}</h2>
+          <button v-if="!editing" type="button" class="plain bulk" :disabled="busy" @click="bulk = []">
             <Images />Plusieurs masques
           </button>
         </div>
@@ -1002,7 +1155,7 @@ watch(itemId, () => {
             type="file"
             ref="texturePicker"
             accept="image/png,image/jpeg,image/webp"
-            multiple
+            :multiple="!editing"
             @change="
               ($event) => {
                 chooseTextures(($event.target as HTMLInputElement).files)
@@ -1032,7 +1185,7 @@ watch(itemId, () => {
           <h3>Préparer dans la place</h3>
           <div class="tabs timing">
             <button type="button" :class="{ active: !schedule }" @click="schedule = false">
-              <Send />Maintenant</button
+              <Pencil v-if="editing" /><Send v-else />{{ editing ? 'Brouillon' : 'Maintenant' }}</button
             ><button type="button" :class="{ active: schedule }" @click="schedule = true">
               <Clock />Programmer
             </button>
@@ -1049,7 +1202,15 @@ watch(itemId, () => {
         <label class="row"
           ><input type="checkbox" v-model="autoArchive" />Archiver dans old après détection de la fiche</label
         >
-        <p class="note">
+        <p class="note" v-if="editing && !schedule">
+          {{
+            editing.job.step === 'scheduled'
+              ? 'Enregistrer remet ce masque en brouillon et annule son départ programmé.'
+              : 'Les modifications resteront en brouillon.'
+          }}
+          Aucune demande ne sera envoyée à Roblox.
+        </p>
+        <p class="note" v-else>
           Le serveur teste <b>template</b>,
           {{ actualImage || texture || reuseImage ? 'réutilise l’image Roblox' : 'envoie la texture' }} et
           sauvegarde la copie dans UGC. La première soumission et les éventuels frais se valident dans Studio.
@@ -1057,7 +1218,31 @@ watch(itemId, () => {
             >Après vérification de la fiche et de la texture, la copie rejoint <b>old</b> à +3 studs.</span
           >
         </p>
-        <div class="row actions">
+        <div v-if="editing" class="stack tight">
+          <template v-if="outdated || editConflict">
+            <p class="warn">La version enregistrée a changé. Ta saisie peut être copiée en brouillon.</p>
+            <button class="primary" type="button" :disabled="!ready" @click="submit(true, true)">
+              <Copy />Garder une copie en brouillon
+            </button>
+          </template>
+          <button v-else-if="schedule && !available" type="button" @click="showProfile = true">
+            <Settings2 />Configurer les accès
+          </button>
+          <button v-else class="primary" type="submit" :disabled="!ready">
+            <LoaderCircle v-if="busy" class="spin" /><Check v-else />
+            {{
+              schedule
+                ? 'Enregistrer et programmer'
+                : editing.job.step === 'scheduled'
+                  ? 'Remettre en brouillon'
+                  : 'Enregistrer les modifications'
+            }}
+          </button>
+          <button type="button" class="plain" @click="cancelEdit" :disabled="busy">
+            Retour sans enregistrer
+          </button>
+        </div>
+        <div v-else class="row actions">
           <button type="button" :disabled="!ready" @click="submit(true)">Brouillon</button>
           <button v-if="available" class="primary grow" :disabled="!ready">
             <LoaderCircle v-if="busy" class="spin" /><CloudUpload v-else />{{
@@ -1233,6 +1418,7 @@ watch(itemId, () => {
           >
             <Trash2 /> Retirer de la place
           </button>
+          <button v-if="editableJob(j)" @click="reuse(j, true)"><Pencil />Modifier</button>
           <button v-if="j.step === 'scheduled'" @click="open('reschedule', j)"><Clock /> Reprogrammer</button>
           <button v-if="j.step === 'error'" @click="open('retry', j)"><RotateCcw /> Reprendre</button>
           <button
@@ -1395,6 +1581,28 @@ watch(itemId, () => {
   </div>
 </template>
 <style scoped>
+.edit-note {
+  background: #f0edff;
+  border: 1px solid #dcd7ff;
+  border-radius: 15px;
+  padding: 13px;
+  color: #412e9c;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.edit-note .grow {
+  flex-basis: 185px;
+}
+.edit-note .edit-conflict {
+  color: #972d28;
+}
+.edit-note small {
+  line-height: 1.55;
+}
+.edit-note button {
+  justify-content: center;
+  font-size: 13px;
+}
 .batchLink {
   padding: 2px 0;
   font-size: 12px;
