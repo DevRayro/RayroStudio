@@ -1,0 +1,137 @@
+// Read-only browser checks. Save requests are intercepted in an isolated browser context.
+import { chromium, webkit } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+const host = process.argv[2] || 'http://127.0.0.1:8787'
+const domain = new URL(host)
+if (
+  host !== domain.origin ||
+  !(
+    ['127.0.0.1', 'localhost'].includes(domain.hostname) ||
+    (domain.protocol === 'https:' && /^rayro-atelier\.[a-z0-9-]+\.workers\.dev$/.test(domain.hostname))
+  )
+)
+  throw Error('Use an exact Rayro origin.')
+if (process.stdin.isTTY) throw Error('Pass the owner code via stdin.')
+const code = readFileSync(0, 'utf-8').trim()
+for (const engine of [chromium, webkit]) {
+  const phone = engine === webkit
+  const browser = await engine.launch(phone ? {} : { args: ['--enable-unsafe-swiftshader'] })
+  const page = await browser.newPage({
+    viewport: phone ? { width: 390, height: 844 } : { width: 1400, height: 940 },
+  })
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  page.setDefaultTimeout(20000)
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const canvas = page.locator('.stage canvas')
+  const pixels = () => canvas.evaluate((c) => c.toDataURL())
+  const image = async () => {
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.stage .warn').count(), 0)
+    return pixels()
+  }
+  const headers = { Origin: host, 'X-Rayro': 'studio' }
+  let docs = [],
+    delayed = 0
+  try {
+    const response = await page.request.post(host + '/api/login', {
+      headers,
+      data: { code },
+      maxRedirects: 0,
+    })
+    assert.equal(response.status(), 200)
+    const { template } = await response.json()
+    assert(/^\d+$/.test(template), 'Install the private library first')
+    await page.route(host + '/api/**', async (route) => {
+      const req = route.request(),
+        path = new URL(req.url()).pathname
+      if (path === '/api/projects') {
+        if (req.method() === 'GET') return route.fulfill({ json: docs })
+        const saved = { ...req.postDataJSON(), modified: Date.now() }
+        saved.version++
+        docs = [saved, ...docs.filter((x) => x.id !== saved.id)]
+        return route.fulfill({ json: saved })
+      }
+      if (req.method() !== 'GET') return route.abort()
+      if (path === '/api/file/template-mesh') {
+        delayed++
+        await delay(1450)
+      }
+      return route.continue()
+    })
+    await page.goto(host + '/#video')
+    await canvas.waitFor()
+    await page.waitForFunction(() => document.querySelector('.stage canvas')?.toDataURL().length > 22000)
+    const normal = await image()
+    assert.deepEqual(await page.locator('.torso .tabs button').allTextContents(), ['Normal', 'Woman', 'Girl'])
+    await button('Woman').click()
+    const woman = await image()
+    await button('Girl').click()
+    const girl = await image()
+    assert.equal(new Set([normal, woman, girl]).size, 3)
+    await page.getByTitle('Agrandir l’aperçu').click()
+    await page.locator('dialog[open] .stage canvas').waitFor()
+    assert.equal(await canvas.getAttribute('width'), '900')
+    await delay(240)
+    assert((await canvas.boundingBox()).height > (phone ? 530 : 740))
+    await page.keyboard.press('Escape')
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    assert(girl === (await image()), 'Resized preview changed the outfit')
+    await button('Normal').click()
+    assert(normal === (await image()), 'Reset did not restore Normal')
+    await page.getByTitle('Dupliquer la tenue').click()
+    await page.getByTitle('Supprimer la tenue').click()
+    assert.equal(await page.locator('.strip button[draggable]').count(), 1)
+    await page.getByTitle('Annuler', { exact: true }).click()
+    assert.equal(await page.locator('.strip button[draggable]').count(), 2)
+    await button('Enregistrer').click()
+    await page.locator('.projectTitle .positive').waitFor()
+    const doc = structuredClone(docs[0])
+    doc.id = crypto.randomUUID()
+    doc.name = 'Vérification de la lecture'
+    doc.data.clips.forEach((c) => {
+      c.duration = 0.8
+    })
+    doc.data.clips[1].items = [
+      {
+        id: 'sample',
+        name: 'Aperçu',
+        kind: 42,
+        mode: 'mask',
+        image: '',
+        texture: template,
+        slot: 'Visage',
+        y: 0,
+        z: 0,
+        scale: 1,
+        angle: 0,
+      },
+    ]
+    docs.unshift(doc)
+    await button('Projets').click()
+    await page.locator('dialog .doc .grow').getByText(doc.name, { exact: false }).first().click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.getByTitle('Lecture', { exact: true }).click()
+    await page.locator('.loadingFrame').waitFor()
+    const seek = page.getByLabel('Position de lecture')
+    const frozen = await seek.inputValue()
+    await delay(450)
+    assert.equal(await seek.inputValue(), frozen)
+    await page.locator('.loadingFrame').waitFor({ state: 'detached' })
+    assert.equal(delayed, 1)
+    assert(Number(await seek.inputValue()) < 1.4)
+    await page.getByTitle('Lecture', { exact: true }).waitFor()
+    assert.equal(Number(await seek.inputValue()), 1.6)
+    assert.equal(await page.locator('.stage .warn').count(), 0)
+    assert.deepEqual(errors, [])
+    console.log(
+      engine.name(),
+      '· 3 R6, agrandissement, suppression, annulation et lecture ralentie vérifiés.',
+    )
+  } finally {
+    await page.request.post(host + '/api/logout', { headers, data: {}, maxRedirects: 0 }).catch(() => {})
+    await browser.close()
+  }
+}

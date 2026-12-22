@@ -1,0 +1,976 @@
+import { fileId, validateFilm } from './project'
+import type { Order, Receipt } from '../shared/market'
+import { asProduct, estimate, fresh, listCreator, quote, readListing, submitOrder } from './market'
+import { archiveReady, runnable, terminal, candidate, matchingName, waitForId } from './queue'
+import { Media } from './media'
+import { DurableObject } from 'cloudflare:workers'
+import {
+  JAPAN,
+  PLACE,
+  UNIVERSE,
+  isId,
+  type Profile,
+  type Sale,
+  type Job,
+  type Step,
+  type Mask,
+  type Credential,
+} from '../shared/model'
+import { normalize } from '../shared/sales'
+import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale } from './vault'
+import {
+  check,
+  limited,
+  numeric,
+  Fault,
+  groupInfo,
+  catalogue,
+  product,
+  games,
+  images,
+  thumbnail3d,
+  blob3d,
+  salePage,
+  saleSchedule,
+  latest,
+} from './roblox'
+import { readAsset, wardrobe } from './library'
+import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
+
+type Env = {
+  STUDIO: DurableObjectNamespace<Studio>
+  ASSETS: Fetcher
+  ACCESS_HASH: string
+  VAULT_KEY: string
+} & Record<`SALES_${string}`, string>
+type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
+type StoreRow = { v: string }
+const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers })
+const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
+const allowed = ['assets', 'market', 'place']
+const ttl = 30 * 24 * 3600 * 1000
+function dueTime(value: unknown, now: number) {
+  if (value === undefined) return now
+  check(
+    typeof value === 'number' && Number.isSafeInteger(value) && value > now && value <= now + 366 * 86400000,
+    'Choisis une heure future dans les 366 prochains jours.',
+  )
+  return value
+}
+
+export default {
+  async fetch(req: Request, env: Env) {
+    const u = new URL(req.url)
+    if (!u.pathname.startsWith('/api/')) return env.ASSETS.fetch(req)
+    if (!['GET', 'POST'].includes(req.method)) return reply({ error: 'Méthode refusée.' }, 405)
+    if (
+      req.method === 'POST' &&
+      (req.headers.get('Origin') !== u.origin || req.headers.get('X-Rayro') !== 'studio')
+    )
+      return reply({ error: 'Origine refusée.' }, 403)
+    if (!env.ACCESS_HASH || !env.VAULT_KEY)
+      return reply({ error: 'Accès privé à configurer sur le serveur.' }, 503)
+    try {
+      const stub = env.STUDIO.get(env.STUDIO.idFromName('rayro-private-v1'))
+      return await stub.fetch(req)
+    } catch {
+      return reply({ error: 'Service temporairement indisponible.' }, 503)
+    }
+  },
+} satisfies ExportedHandler<Env>
+
+export class Studio extends DurableObject<Env> {
+  sql = this.ctx.storage.sql
+  media = new Media(this.ctx.storage)
+  vault = new Vault(this.env.VAULT_KEY)
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.sql.exec(
+      'CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS docs(g TEXT,id TEXT,v TEXT,PRIMARY KEY(g,id)); CREATE TABLE IF NOT EXISTS sales(g TEXT,id TEXT,t INTEGER,v TEXT,PRIMARY KEY(g,id)); CREATE INDEX IF NOT EXISTS sale_order ON sales(g,t DESC,id); CREATE TABLE IF NOT EXISTS sale_alias(g TEXT,alias TEXT,id TEXT,PRIMARY KEY(g,alias)); CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY,kind TEXT,data BLOB); CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, next INTEGER, v TEXT); CREATE INDEX IF NOT EXISTS scheduled ON jobs(next);',
+    )
+    if (!this.get('profiles'))
+      this.put('profiles', [
+        {
+          id: JAPAN,
+          name: 'japannn',
+          group: JAPAN,
+          groupName: 'japannn',
+          icon: '',
+          members: 0,
+          place: PLACE,
+          universe: UNIVERSE,
+          secrets: {},
+        },
+      ])
+  }
+  get<T>(k: string): T | undefined {
+    const row = this.sql.exec<StoreRow>('SELECT v FROM meta WHERE k=?', k).toArray()[0]
+    return row ? JSON.parse(row.v) : undefined
+  }
+  put(k: string, o: unknown) {
+    this.sql.exec('INSERT OR REPLACE INTO meta VALUES(?,?)', k, JSON.stringify(o))
+  }
+  profiles() {
+    return this.get<Account[]>('profiles')!
+  }
+  profile(id: string) {
+    const p = this.profiles().find((x) => x.id === id)
+    check(p, 'Ce profil n’existe plus.', 404)
+    return p
+  }
+  public(p: Account): Profile {
+    const { secrets, cursor, ...info } = p
+    return {
+      ...info,
+      keys: {
+        assets: !!secrets.assets,
+        place: !!secrets.place,
+        market: !!secrets.market,
+        sales: !!this.env[('SALES_' + p.group) as `SALES_${string}`],
+      },
+    }
+  }
+  save(p: Account) {
+    this.put('profiles', [p, ...this.profiles().filter((x) => x.id !== p.id)])
+  }
+  async secret(p: Account, k: Credential) {
+    check(p.secrets[k], 'Clé Open Cloud manquante. Ouvre Profils pour la renseigner.')
+    return this.vault.unseal(p.secrets[k]!, p.id + ':' + k)
+  }
+  async cached<T>(k: string, age: number, read: () => Promise<T>, force = false) {
+    const old = this.get<{ v: T; at: number }>('cache:' + k)
+    if (!force && old && old.at + age > Date.now()) return old.v
+    const v = await read()
+    this.put('cache:' + k, { v, at: Date.now() })
+    return v
+  }
+  async fetch(req: Request) {
+    try {
+      const res = await this.route(req)
+      res.headers.set('Cache-Control', 'private, no-store')
+      res.headers.set('X-Content-Type-Options', 'nosniff')
+      res.headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+      res.headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+      return res
+    } catch (e) {
+      if (e instanceof Fault) return reply({ error: e.message }, e.status, { 'Cache-Control': 'no-store' })
+      return reply({ error: 'L’opération a échoué. Vérifie les données et réessaie.' }, 500, {
+        'Cache-Control': 'no-store',
+      })
+    }
+  }
+  async requireOwner(req: Request) {
+    check(
+      await verifyCode(req.headers.get('X-Rayro-Owner') || '', this.env.ACCESS_HASH),
+      'Installation réservée au propriétaire.',
+      403,
+    )
+  }
+  async route(req: Request) {
+    const url = new URL(req.url),
+      q = url.searchParams
+    const path = url.pathname.slice(5),
+      post = req.method === 'POST'
+    const now = Date.now()
+    const cookie = url.protocol === 'https:' ? '__Host-rayro' : 'rayro_local'
+    const sid = req.headers
+      .get('cookie')
+      ?.split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(cookie + '='))
+      ?.slice(cookie.length + 1)
+    const cookieFor = (v: string, age: number) =>
+      cookie +
+      '=' +
+      v +
+      '; Max-Age=' +
+      age +
+      '; Path=/; HttpOnly; SameSite=Strict' +
+      (url.protocol === 'https:' ? '; Secure' : '')
+    const state = () => ({
+      profiles: this.profiles().map((x) => this.public(x)),
+      masks: this.get<Mask[]>('masks') || [],
+      template: this.get<string>('template') || '',
+    })
+    if (path === 'login' && post) {
+      const ip = await digest(req.headers.get('CF-Connecting-IP') || 'local')
+      const body = await jsonBody(req, 1024)
+      const master = await verifyCode(body.code, this.env.ACCESS_HASH)
+      const candidate =
+        typeof body.code === 'string' && /^pair-[a-zA-Z0-9_-]{43}$/.test(body.code)
+          ? await digest(this.env.ACCESS_HASH + body.code)
+          : ''
+      const secret = token(),
+        h = await digest(secret + this.env.ACCESS_HASH)
+      const throttle = this.get<{ at: number; n: number }>('attempt:' + ip)
+      const n = throttle && now < throttle.at + 300000 ? throttle.n : 0
+      check(n < 10, 'Trop d’essais. Attends cinq minutes.', 429)
+      // Consume in the same synchronous section as session creation. Two simultaneous scans can never both succeed.
+      const invitation = this.get<{ hash: string; expires: number }>('pair')
+      const paired =
+        candidate && invitation && invitation.expires > Date.now() && invitation.hash === candidate
+      if (!master && !paired) {
+        this.put('attempt:' + ip, { at: n ? throttle!.at : now, n: n + 1 })
+        throw new Fault(
+          candidate ? 'Ce QR code a déjà été utilisé ou a expiré.' : 'Code privé incorrect.',
+          401,
+        )
+      }
+      if (paired) this.put('pair', null)
+      if (n) this.sql.exec('DELETE FROM meta WHERE k=?', 'attempt:' + ip)
+      this.sql.exec('DELETE FROM sessions WHERE expires<?', now)
+      this.sql.exec('INSERT INTO sessions VALUES(?,?)', h, now + ttl)
+      return reply(state(), 200, { 'Set-Cookie': cookieFor(secret, ttl / 1000) })
+    }
+    const session = sid ? await digest(sid + this.env.ACCESS_HASH) : ''
+    check(
+      sid && this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, now).toArray().length,
+      'Connexion requise.',
+      401,
+    )
+    if (path === 'session' && !post) return reply(state())
+    if (path === 'pair') {
+      if (!post) {
+        const x = this.get<{ id: string; owner: string; expires: number }>('pair')
+        return reply({ valid: !!x && x.id === q.get('id') && x.owner === session && x.expires > Date.now() })
+      }
+      const data = await jsonBody(req, 1000)
+      if (data.cancel) {
+        const x = this.get<{ id: string; owner: string }>('pair')
+        if (x && x.id === data.cancel && x.owner === session) this.put('pair', null)
+        return reply({ ok: true })
+      }
+      const code = 'pair-' + token(),
+        hash = await digest(this.env.ACCESS_HASH + code),
+        id = crypto.randomUUID(),
+        expires = Date.now() + 120000
+      check(
+        this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray().length,
+        'Connexion requise.',
+        401,
+      )
+      this.put('pair', { hash, expires, id, owner: session })
+      return reply({ id, code, expires })
+    }
+    if (path === 'logout' && post) {
+      if (q.has('all') || this.get<{ owner: string }>('pair')?.owner === session) this.put('pair', null)
+      if (q.has('all')) this.sql.exec('DELETE FROM sessions')
+      else this.sql.exec('DELETE FROM sessions WHERE k=?', session)
+      return reply({ ok: true }, 200, { 'Set-Cookie': cookieFor('', 0) })
+    }
+    if (path === 'profile' && post) {
+      const b = await jsonBody(req, 36000)
+      const group = numeric(b.group)
+      const credentials = b.credentials || {}
+      check(typeof credentials === 'object' && !Array.isArray(credentials), 'Clés de profil invalides.')
+      check(
+        !('assets' in b) && !('market' in b) && (!b.place || isId(b.place)),
+        'Recharge la page avant de renseigner la clé Open Cloud.',
+      )
+      const info = await groupInfo(group)
+      const fields: Partial<Record<Credential, string>> = {}
+      for (const k of allowed as Credential[]) {
+        if (credentials[k] === null) fields[k] = ''
+        if (credentials[k]) {
+          const s = limited(credentials[k], 10000, 16)
+          check(
+            !/[\s;]|ROBLOSECURITY|WARNING:-|DO-NOT-SHARE/i.test(s),
+            'Saisis uniquement une clé Open Cloud. Les cookies Roblox sont refusés.',
+          )
+          fields[k] = await this.vault.seal(s, group + ':' + k)
+        }
+      }
+      const prev = this.profiles().find((x) => x.id === group)
+      const p: Account = {
+        ...prev,
+        ...info,
+        id: group,
+        group,
+        name: limited(b.name || prev?.name || info.groupName, 60, 1),
+        place: numeric(b.place || prev?.place || PLACE),
+        universe: numeric(b.universe || prev?.universe || UNIVERSE),
+        secrets: { ...prev?.secrets, ...fields },
+        syncAuto: b.syncAuto ?? prev?.syncAuto ?? false,
+      }
+      if (!this.public(p).keys.sales) p.syncAuto = false
+      if (p.syncAuto && !prev?.syncAuto) p.syncAt = 0
+      if (prev && (p.place !== prev.place || p.universe !== prev.universe)) {
+        check(
+          !this.jobs().some(
+            (x) => x.profile === prev.id && !['archived', 'cancelled', 'draft'].includes(x.step),
+          ),
+          'Des préparations ciblent cette place. Termine-les avant de changer la destination.',
+          409,
+        )
+        this.put('probe:' + p.id, null)
+      }
+      this.save(p)
+      await this.schedule()
+      return reply(this.public(p))
+    }
+    if (path === 'library' && post) {
+      await this.requireOwner(req)
+      const b = await jsonBody(req, 90000)
+      check(b instanceof Object && Array.isArray(b.masks) && b.masks.length <= 300)
+      const masks = b.masks.map((x: Mask) => ({
+        id: x.id ? numeric(x.id) : '',
+        texture: numeric(x.texture),
+        name: limited(x.name, 100, 1),
+      }))
+      this.put('masks', masks)
+      this.put('template', numeric(b.template))
+      return reply({ count: masks.length })
+    }
+    if (path.startsWith('file/')) {
+      const id = path.slice(5)
+      check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
+      if (post) {
+        const kind = q.get('type') || 'image'
+        const data = await smallBody(req, 6_000_000)
+        if (!fileId.test(id)) {
+          await this.requireOwner(req)
+          check(kind === (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' ? 'rig' : 'image'))
+        }
+        if (kind === 'rig')
+          check(
+            id === 'r6-studio' &&
+              data.byteLength > 15000 &&
+              data.byteLength < 400000 &&
+              new DataView(data).getUint16(0) === 0x1f8b,
+            'Pack R6 invalide.',
+          )
+        else if (kind === 'mesh') geometry(data)
+        else if (kind === 'audio') check(data.byteLength > 16, 'Piste audio vide.')
+        else {
+          check(
+            kind === 'image' && data.byteLength > 32 && new DataView(data).getUint32(0) === 0x89504e47,
+            'Texture PNG attendue.',
+          )
+          const view = new DataView(data)
+          check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
+        }
+        check(
+          !fileId.test(id) || !this.sql.exec('SELECT id FROM blobs WHERE id=?', id).toArray().length,
+          'Fichier déjà enregistré.',
+          409,
+        )
+        this.media.save(id, kind, data)
+        return reply({ id })
+      }
+      return this.media.serve(id, req.headers.get('range'))
+    }
+    const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'wardrobe' && !post) {
+      const id = numeric(q.get('id') || ''),
+        type = q.get('type') || 'avatar'
+      check(type === 'avatar' || type === 'outfit')
+      return reply(await this.cached('wardrobe:' + type + ':' + id, 90000, () => wardrobe(type, id)))
+    }
+    if (path === 'asset' && !post) {
+      const id = numeric(q.get('id') || '')
+      return binary(
+        await readAsset(id, p.secrets.assets ? () => this.secret(p, 'assets') : undefined),
+        'application/octet-stream',
+      )
+    }
+    if (path === 'catalog' && !post) {
+      const v = await this.cached('catalog:' + p.group, 3600000, () => catalogue(p.group), q.has('force'))
+      return reply(v)
+    }
+    if (path === 'submitted' && !post) {
+      const id = numeric(q.get('id')!)
+      const item = await product(id).catch(async (e) => {
+        if (!p.secrets.market) throw e
+        return asProduct(await readListing(p.group, id, await this.secret(p, 'market')))
+      })
+      return reply(item)
+    }
+    if (path === 'item' && !post)
+      return reply(await this.cached('item:' + numeric(q.get('id')!), 3600000, () => product(q.get('id')!)))
+    if (path === '3d' && !post) {
+      const id = numeric(q.get('id')!)
+      const key = await this.secret(p, 'assets')
+      const doc = await this.cached(
+        '3d:' + p.id + ':' + id,
+        900000,
+        () => thumbnail3d(id, key),
+        q.has('force'),
+      )
+      for (const hash of [doc.obj, doc.mtl, ...doc.textures]) this.put('cdn:' + hash, now + 3600000)
+      return reply(doc)
+    }
+    if (path === 'part' && !post) {
+      const key = limited(q.get('key'), 150, 10)
+      check((this.get<number>('cdn:' + key) || 0) > now, 'Recharge la vue 3D.', 403)
+      return binary(await blob3d(key), 'application/octet-stream')
+    }
+    if (path === 'thumbs' && !post) {
+      const ids = [...new Set((q.get('ids') || '').split(',').map(numeric))]
+      check(ids.length <= 60)
+      return reply(await images(ids))
+    }
+    if (path === 'games' && !post) {
+      const ids = [...new Set((q.get('ids') || '').split(',').map(numeric))]
+      check(ids.length <= 25)
+      const known = this.get<Record<string, any>>('games') || {}
+      const missing = ids.filter((id) => !known[id] || known[id].at < now - 604800000)
+      if (missing.length) {
+        const list = await games(missing)
+        for (const game of list) known[game.place] = { ...game, at: now }
+        this.put('games', { ...(this.get('games') as object), ...known })
+      }
+      return reply(ids.map((x) => known[x]).filter(Boolean))
+    }
+    if (path === 'sales') {
+      if (post) {
+        const body = await jsonBody(req)
+        check(Array.isArray(body) && body.length <= 500)
+        let rows: Sale[]
+        try {
+          rows = body.map(normalize)
+        } catch {
+          throw new Fault('Vente invalide. Vérifie le fichier importé.')
+        }
+        return reply(await this.importSales(p, rows))
+      }
+      const offset = Number(q.get('offset') || 0)
+      check(Number.isSafeInteger(offset) && offset >= 0)
+      const rows = this.sql
+        .exec<StoreRow>(
+          'SELECT v FROM sales WHERE g=? ORDER BY t DESC,id LIMIT 2000 OFFSET ?',
+          p.group,
+          offset,
+        )
+        .toArray()
+      return reply(rows.map((x) => JSON.parse(x.v)))
+    }
+    if (path === 'sync' && post) {
+      const b = await jsonBody(req, 4096)
+      const result = await this.sync(p, limited(b.cursor || '', 1500))
+      return reply(result)
+    }
+    if (path === 'verify') {
+      const key = await this.secret(p, 'place')
+      const id = 'probe:' + p.id
+      if (post) {
+        const body = await jsonBody(req, 2048)
+        if (!body.inspect) return reply({ version: await latest(p, key) })
+        const prior = this.get<{ task: string; at: number; version: string }>(id)
+        if (prior && prior.at + 60000 > now) return reply({ version: prior.version, pending: true })
+        const checkJob: Job = {
+          id: crypto.randomUUID(),
+          group: p.group,
+          profile: p.id,
+          place: p.place,
+          universe: p.universe,
+          created: now,
+          due: now,
+          next: now,
+          name: 'Diagnostic',
+          description: '',
+          step: 'checking',
+        }
+        const nowTask = await startTask(checkJob, key, 'checking')
+        this.put(id, { ...nowTask, at: now })
+        return reply({ version: nowTask.version, pending: true })
+      }
+      const probe = this.get<{ task: string; at: number; version: string }>(id)
+      check(probe && probe.at + 600000 > now, 'Relance le diagnostic de la place.')
+      const result = await taskStatus(probe, key)
+      if (!result) return reply({ pending: true, version: probe.version })
+      return reply({
+        pending: false,
+        version: probe.version,
+        archiveCount: Number(result.oldCount),
+        nextZ: Number(result.nextZ),
+      })
+    }
+    if (path === 'listings' && !post) {
+      const key = await this.secret(p, 'market')
+      const recent = await this.cached(
+        'listings:' + p.group,
+        60000,
+        () => listCreator(p.group, key),
+        q.has('force'),
+      )
+      return reply(recent)
+    }
+    if (path === 'offer' && post) {
+      const b = await jsonBody(req, 7000)
+      const id = numeric(b.id),
+        key = await this.secret(p, 'market')
+      const ref = 'purchase:' + p.group + ':' + id
+      const permit = 'offer:' + p.group + ':' + session
+      const prior = this.get<Receipt>(ref)
+      if (prior && prior.state !== 'refused') return reply({ receipt: prior })
+      if (b.action === 'estimate') return reply({ estimate: await estimate(p.group, id, key) })
+      if (b.action === 'quote') {
+        const order = await quote(p.group, b, key)
+        this.put(permit, order)
+        return reply({ order })
+      }
+      check(b.action === 'publish' && b.confirm === true, 'Confirme la publication.')
+      const order = this.get<Order>(permit)
+      check(
+        order &&
+          order.id === id &&
+          order.group === p.group &&
+          order.ticket === b.ticket &&
+          b.acceptFee === order.fee &&
+          b.acceptPrice === order.price,
+        'Récapitulatif différent ou expiré. Vérifie la fiche.',
+        409,
+      )
+      check(
+        await verifyCode(b.access, this.env.ACCESS_HASH),
+        'Le code propriétaire Rayro est nécessaire pour publier.',
+        403,
+      )
+      await fresh(order, key)
+      // No await between the final authorization check and consuming the single-use offer.
+      const last = this.get<Receipt>(ref)
+      check(
+        (!last || last.state === 'refused') &&
+          this.get<Order>(permit)?.ticket === order.ticket &&
+          order.expires > Date.now(),
+        'Cette offre est déjà utilisée ou expirée.',
+        409,
+      )
+      check(
+        this.profile(p.id).secrets.market === p.secrets.market &&
+          this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()
+            .length,
+        'Connexion ou clé modifiée. Recommence.',
+        403,
+      )
+      const receipt: Receipt = { state: 'sending', order, at: Date.now() }
+      this.put(permit, null)
+      this.put(ref, receipt)
+      await this.ctx.storage.sync()
+      try {
+        receipt.state = await submitOrder(order, key)
+      } catch {
+        receipt.state = 'unknown'
+      }
+      this.put(ref, receipt)
+      this.put('cache:listings:' + p.group, null)
+      this.put('cache:catalog:' + p.group, null)
+      this.put('cache:item:' + id, null)
+      return reply({ receipt })
+    }
+    if (path === 'market' && post) {
+      const b = await jsonBody(req, 2048)
+      check(b.confirm === p.group)
+      return reply(await saleSchedule(numeric(b.id), p, await this.secret(p, 'market'), Number(b.start)))
+    }
+    if (path === 'projects') {
+      if (!post) {
+        const docs = this.sql
+          .exec<StoreRow>('SELECT v FROM docs WHERE g=?', p.group)
+          .toArray()
+          .map((x) => JSON.parse(x.v))
+        return reply(docs.sort((a, b) => b.modified - a.modified))
+      }
+      const b = await jsonBody(req, 1_400_000)
+      check(fileId.test(b.id))
+      const previous = this.sql
+        .exec<StoreRow>('SELECT v FROM docs WHERE g=? AND id=?', p.group, b.id)
+        .toArray()[0]
+      const version = previous ? JSON.parse(previous.v).version : 0
+      check(
+        (b.version || 0) === version,
+        'Ce montage a changé sur un autre appareil. Recharge ou enregistre une copie.',
+        409,
+      )
+      if (b.remove) {
+        this.sql.exec('DELETE FROM docs WHERE g=? AND id=?', p.group, b.id)
+        return reply({ ok: true })
+      }
+      validateFilm(b.data)
+      const doc = {
+        id: b.id,
+        name: limited(b.name, 70, 1),
+        version: version + 1,
+        modified: now,
+        data: b.data,
+      }
+      this.sql.exec('INSERT OR REPLACE INTO docs VALUES(?,?,?)', p.group, b.id, JSON.stringify(doc))
+      return reply(doc)
+    }
+    if (path === 'jobs') {
+      if (!post)
+        return reply(
+          this.jobs()
+            .filter((j) => j.group === p.group)
+            .sort((a, b) => b.created - a.created),
+        )
+      return reply(await this.changeJob(p, await jsonBody(req, 12000)))
+    }
+    throw new Fault('Adresse introuvable.', 404)
+  }
+
+  blob(id: string) {
+    return this.media.read(id)
+  }
+  async importSales(p: Account, raw: Sale[]) {
+    const data = await Promise.all(raw.map((s) => this.vault.anonymous(p.group, s)))
+    let added = 0,
+      updated = 0
+    this.ctx.storage.transactionSync(() => {
+      for (const row of data) {
+        let prev = this.sql
+          .exec<StoreRow>(
+            'SELECT v FROM sales WHERE g=? AND id=COALESCE((SELECT id FROM sale_alias WHERE g=? AND alias=?),?)',
+            p.group,
+            p.group,
+            row.id,
+            row.id,
+          )
+          .toArray()[0]
+        if (!prev && row.buyer) {
+          // The transaction feed can precede the CSV by several seconds.
+          const near = this.sql
+            .exec<StoreRow>(
+              'SELECT v FROM sales WHERE g=? AND t BETWEEN ? AND ?',
+              p.group,
+              row.at - 10000,
+              row.at + 10000,
+            )
+            .toArray()
+          const twin = near.find((x) => {
+            const old: Sale = JSON.parse(x.v)
+            return (
+              old.buyer === row.buyer &&
+              old.item === row.item &&
+              old.net === row.net &&
+              (old.at === row.at || (old.price === null) !== (row.price === null))
+            )
+          })
+          if (twin) {
+            prev = twin
+            this.sql.exec(
+              'INSERT OR REPLACE INTO sale_alias VALUES(?,?,?)',
+              p.group,
+              row.id,
+              JSON.parse(twin.v).id,
+            )
+          }
+        }
+        const old: Sale | undefined = prev ? JSON.parse(prev.v) : undefined
+        if (old) {
+          row.id = old.id
+          if (row.price === null && old.price !== null) row.at = old.at
+        }
+        const value = JSON.stringify(old ? mergeSale(old, row) : row)
+        if (prev?.v === value) continue
+        this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?)', p.group, row.id, row.at, value)
+        if (prev) updated++
+        else added++
+      }
+    })
+    return { added, updated, count: raw.length }
+  }
+  async sync(p: Account, cursor: string) {
+    const key = this.env[('SALES_' + p.group) as `SALES_${string}`] as string
+    const page = await salePage(p.group, key, cursor)
+    const result = await this.importSales(p, page.rows)
+    const current = this.profile(p.id)
+    current.syncAt = Date.now()
+    current.syncState = 'ok'
+    this.save(current)
+    return { ...result, cursor: page.cursor }
+  }
+  jobs() {
+    return this.sql
+      .exec<StoreRow>('SELECT v FROM jobs')
+      .toArray()
+      .map((x) => JSON.parse(x.v) as Job)
+  }
+  saveJob(job: Job) {
+    this.sql.exec(
+      'INSERT OR REPLACE INTO jobs VALUES(?,?,?)',
+      job.id,
+      terminal.includes(job.step) ? null : job.next,
+      JSON.stringify(job),
+    )
+  }
+  async changeJob(p: Account, b: any) {
+    check(typeof b.id === 'string' && fileId.test(b.id))
+    const now = Date.now()
+    let j = this.jobs().find((s) => s.id === b.id)
+    if (b.action === 'create') {
+      if (j) {
+        check(j.profile === p.id)
+        return j
+      }
+      const due = dueTime(b.due, now)
+      if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
+      if (b.texture) {
+        check(fileId.test(b.texture) && this.blob(b.texture).kind === 'image', 'Texture invalide.')
+        if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
+      } else numeric(b.image)
+      if (b.geometry) check(fileId.test(b.geometry) && this.blob(b.geometry).kind === 'mesh')
+      j = {
+        id: b.id,
+        profile: p.id,
+        group: p.group,
+        autoArchive: b.autoArchive !== false,
+        place: p.place,
+        universe: p.universe,
+        created: now,
+        due,
+        next: due,
+        step: b.draft ? 'draft' : 'scheduled',
+        name: limited(b.name, 50, 1),
+        description: limited(b.description || '', 1000),
+        texture: b.texture || undefined,
+        image: b.texture ? undefined : numeric(b.image),
+        geometry: b.geometry || undefined,
+        mesh: !b.geometry && b.mesh ? numeric(b.mesh) : undefined,
+      }
+    } else {
+      check(j && j.profile === p.id, 'Préparation introuvable.', 404)
+      if (b.action === 'launch') {
+        check(
+          j.step === 'draft' && p.secrets.place && (!j.texture || p.secrets.assets),
+          'Configure les clés du profil pour lancer le brouillon.',
+        )
+        check(j.place === p.place && j.universe === p.universe, 'Le profil cible une autre place.')
+        const due = dueTime(b.due, now)
+        j.next = j.due = due
+        j.step = 'scheduled'
+      } else if (b.action === 'cancel') {
+        check(j.step === 'draft' || j.step === 'scheduled' || j.step === 'error', 'Cet envoi est déjà parti.')
+        j.step = 'cancelled'
+      } else if (b.action === 'reschedule') {
+        check(j.step === 'scheduled' && b.due !== undefined, 'Ce masque n’est plus programmé.')
+        j.due = j.next = dueTime(b.due, now)
+      } else if (b.action === 'retry') {
+        check(j.step === 'error')
+        if (j.unsafeRetry)
+          check(b.confirm === true, 'Vérifie d’abord dans le Creator Hub si le fichier a déjà été créé.')
+        if (b.image && !j.image && !j.task) {
+          j.image = numeric(b.image)
+          j.op = undefined
+        }
+        if (b.mesh && j.image && j.geometry && !j.mesh && !j.task) j.mesh = numeric(b.mesh)
+        j.step = j.task && j.stage ? j.stage : j.op ? 'texture' : j.marketId ? 'archiving' : 'checking'
+        j.reason = undefined
+        j.next = now
+        j.tries = 0
+        j.started = undefined
+        j.unsafeRetry = false
+        j.resume = undefined
+      } else if (b.action === 'auto') {
+        check(j.step === 'ready' || j.step === 'draft' || j.step === 'scheduled')
+        j.autoArchive = !!b.autoArchive
+        j.nextCheck = j.autoArchive && j.step === 'ready' ? now : undefined
+        j.reason = undefined
+      } else if (b.action === 'archive') {
+        check(j.step === 'ready', 'La copie doit être prête avant l’archivage.')
+        check(b.confirm === true, 'Confirme la fiche avant archivage.')
+        const asset = numeric(b.marketId)
+        const x = await product(asset).catch(async (e) => {
+          if (!p.secrets.market) throw e
+          return asProduct(await readListing(p.group, asset, await this.secret(p, 'market')))
+        })
+        check(x.group === j.group && x.kind === 42, 'L’objet doit être un FaceAccessory de ce groupe.')
+        check(
+          matchingName(x.name, j.name) || b.acceptName === x.name,
+          'Nom Roblox différent. Vérifie la fiche avant de confirmer l’archivage.',
+        )
+        const all = this.jobs()
+        check(!all.some((other) => other.marketId === x.id), 'Cet objet est déjà associé.')
+        check(all.find((o) => o.id === b.id)?.step === 'ready', 'Archivage déjà lancé.', 409)
+        archiveReady(j, x.id, false, Date.now())
+      } else throw new Fault('Action inconnue.')
+    }
+    this.saveJob(j)
+    await this.schedule()
+    return j
+  }
+  async schedule() {
+    const jobs = this.jobs(),
+      next = runnable(jobs, this.get<string>('active'))
+    const work = this.profiles()
+      .filter((x) => x.syncAuto)
+      .map((x) => (x.syncAt || 0) + 900000)
+    if (next) work.push(next.next)
+    for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
+    if (!work.length) return this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
+  }
+
+  async seekSubmission(job: Job) {
+    const recheck = Date.now() + 15 * 60_000
+    try {
+      const p = this.profile(job.profile)
+      const visible = await this.cached('catalog:' + job.group, 300000, () => catalogue(job.group)).catch(
+        () => [],
+      )
+      const data = [...visible]
+      if (p.secrets.market) {
+        const key = await this.secret(p, 'market')
+        const recent = await this.cached('listings:' + job.group, 60000, () =>
+          listCreator(job.group, key),
+        ).catch(() => [])
+        for (const entry of recent) if (!data.some((x) => x.id === entry.id)) data.push(asProduct(entry))
+      }
+      const all = this.jobs()
+      const current = all.find((j) => j.id === job.id)
+      if (!current || current.step !== 'ready' || !current.autoArchive) return
+      const found = candidate(current, all, data)
+      if (found) {
+        archiveReady(current, found.id, true, Date.now())
+        this.saveJob(current)
+        return
+      }
+    } catch {
+      /* A temporary outage must not affect Studio or the pending copy. */
+    }
+    const current = this.jobs().find((j) => j.id === job.id)
+    if (current && current.step === 'ready' && current.autoArchive) {
+      current.nextCheck = recheck < (current.readyAt || 0) + 7 * 86400000 ? recheck : undefined
+      if (!current.nextCheck)
+        current.reason = 'La recherche automatique est terminée. Associe l’ID après soumission.'
+      this.saveJob(current)
+    }
+  }
+
+  async alarm() {
+    try {
+      const now = Date.now()
+      const jobs = this.jobs()
+      const current = runnable(jobs, this.get<string>('active'))
+      if (current && current.next <= now) {
+        this.put('active', current.id)
+        await this.advance(current)
+        if (terminal.includes(current.step)) this.put('active', null)
+      }
+      const waiting = jobs.find(
+        (j) => j.step === 'ready' && j.autoArchive && j.nextCheck && j.nextCheck <= now,
+      )
+      if (waiting) await this.seekSubmission(waiting)
+      const p = this.profiles().find((x) => x.syncAuto && (x.syncAt || 0) + 900000 <= now)
+      if (p) {
+        try {
+          let cursor = p.cursor || ''
+          for (let n = 0; n < 5; n++) {
+            const result = await this.sync(p, cursor)
+            cursor = !result.added || !result.cursor ? '' : result.cursor
+            if (!cursor) break
+          }
+          this.save({ ...this.profile(p.id), cursor })
+        } catch (e) {
+          this.save({
+            ...this.profile(p.id),
+            cursor: '',
+            syncAt: Date.now(),
+            syncState: e instanceof Fault ? e.message : 'Erreur de synchronisation.',
+          })
+        }
+      }
+    } finally {
+      await this.schedule()
+    }
+  }
+
+  async advance(j: Job) {
+    const p = this.profile(j.profile)
+    const now = Date.now()
+    if (j.step === 'scheduled') j.step = 'checking'
+    j.started ??= now
+    this.saveJob(j)
+    try {
+      check(
+        j.universe === p.universe && j.place === p.place && j.group === p.group,
+        'Le profil cible une autre place. Vérifie le groupe et la destination.',
+      )
+      check(now - j.started < 15 * 60000, 'Roblox met plus de 15 minutes. Vérifie l’état avant de reprendre.')
+      if (j.unsafeRetry && !j.task && !j.op)
+        throw new Fault('Opération interrompue. Vérifie le Creator Hub avant de relancer.')
+      if (j.step === 'upload') {
+        const key = await this.secret(p, 'assets')
+        const image = this.blob(j.texture!).data
+        j.unsafeRetry = true
+        this.saveJob(j)
+        j.op = await upload(j, key, image)
+        j.step = 'texture'
+        j.unsafeRetry = false
+      } else if (j.step === 'texture') {
+        j.image = await textureStatus(j, await this.secret(p, 'assets'))
+        if (j.image) {
+          j.op = undefined
+          j.step = j.geometry && !j.mesh ? 'mesh' : 'assemble'
+        }
+      } else if (
+        j.step === 'checking' ||
+        j.step === 'mesh' ||
+        j.step === 'assemble' ||
+        j.step === 'archiving'
+      ) {
+        const stage = j.step
+        if (!j.task) {
+          const key = await this.secret(p, 'place')
+          // A second creation of a mesh is not idempotent. Persist the barrier before the request.
+          if (stage === 'mesh') {
+            j.unsafeRetry = true
+            this.saveJob(j)
+          }
+          Object.assign(
+            j,
+            await startTask(j, key, stage, stage === 'mesh' ? this.blob(j.geometry!).data : undefined),
+          )
+          j.unsafeRetry = false
+        } else {
+          check(j.stage === stage, 'Étape Roblox incompatible avec la file.')
+          const out = await taskStatus(j, await this.secret(p, 'place'))
+          if (out) {
+            if (stage === 'checking')
+              j.step = j.image ? (j.geometry && !j.mesh ? 'mesh' : 'assemble') : 'upload'
+            else if (stage === 'mesh') {
+              j.mesh = numeric(String(out.mesh))
+              j.step = 'assemble'
+            } else if (stage === 'archiving') {
+              if (out.unconfirmed && j.automatic) waitForId(j)
+              else {
+                check(Number.isFinite(out.z), 'Position de la copie non vérifiée.')
+                j.archiveZ = out.z
+                j.step = 'archived'
+              }
+            } else {
+              j.step = 'ready'
+              j.readyAt = Date.now()
+              if (j.autoArchive) j.nextCheck = j.readyAt + 120000
+            }
+            j.task = undefined
+            j.stage = undefined
+          }
+        }
+      }
+      j.tries = 0
+      j.next = Date.now() + (j.step === 'texture' || j.task ? 5000 : 1000)
+    } catch (e) {
+      if (e instanceof Fault && e.status === 429 && (j.tries || 0) < 4) {
+        j.unsafeRetry = false
+        j.tries = (j.tries || 0) + 1
+        j.next = Date.now() + 15000 * Math.pow(2, j.tries)
+      } else {
+        j.reason = e instanceof Fault ? e.message : 'Opération interrompue. Vérifie le Creator Hub.'
+        j.resume = j.step
+        j.step = 'error'
+        if (e instanceof Fault && e.status === 400) {
+          if (j.resume === 'mesh' && j.task) j.unsafeRetry = true
+          j.task = undefined
+          j.stage = undefined
+          if (j.resume === 'texture') {
+            j.op = undefined
+            j.unsafeRetry = true
+          }
+        }
+      }
+    }
+    this.saveJob(j)
+  }
+}

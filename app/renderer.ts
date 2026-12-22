@@ -1,0 +1,336 @@
+import * as T from 'three'
+import { avatar } from './r6'
+import { slate, details } from './captions'
+import { accessory } from './character'
+import { baseModel, disposeTree, loadImage, getBytes } from './mesh'
+import { fileUrl, textureUrl } from './state'
+import { position, total, size, priceFor, type Film, type Clip } from './film'
+type Frame = { box: T.Box3; actor: Awaited<ReturnType<typeof avatar>>; poster?: HTMLImageElement }
+const rad = (degrees: number) => (degrees * Math.PI) / 180
+function key(c: Clip) {
+  return JSON.stringify([
+    c.card,
+    c.picture,
+    c.skin,
+    c.pants,
+    c.top,
+    c.torso,
+    c.classicArms,
+    c.arms,
+    c.clothing,
+    c.face,
+    c.items,
+  ])
+}
+export class Renderer {
+  private gl: T.WebGLRenderer
+  private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.05, 60)
+  private scene = new T.Scene()
+  private outfit?: Frame
+  private activeKey = ''
+  private cache = new Map<string, Frame>()
+  private revision = 0
+  private width = 0
+  private height = 0
+  private ctx: CanvasRenderingContext2D
+  constructor(public canvas: HTMLCanvasElement) {
+    this.gl = new T.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    })
+    const key = new T.DirectionalLight(0xfffcf9, 1.35)
+    key.position.set(-4, 7, 9)
+    this.scene.add(new T.HemisphereLight(0xffffff, 0xeeeefb, 2.2), key)
+    this.ctx = canvas.getContext('2d', { alpha: false })!
+  }
+  resize(w: number, h: number) {
+    if (w === this.width && h === this.height) return
+    this.canvas.width = this.width = w
+    this.canvas.height = this.height = h
+    this.gl.setSize(w, h, false)
+  }
+  has(c: Clip) {
+    return this.cache.has(key(c))
+  }
+  async prepare(c: Clip) {
+    const stamp = key(c),
+      r = ++this.revision
+    if (stamp === this.activeKey && this.outfit) return
+    let frame = this.cache.get(stamp)
+    if (!frame) {
+      const mask = c.items.find((i) => i.mode === 'mask'),
+        texture = mask?.privateFile
+          ? fileUrl(mask.privateFile)
+          : mask?.texture
+            ? textureUrl(mask.texture)
+            : '',
+        card = c.items.find((x) => x.mode === 'poster')
+      const [model, img, poster] = await Promise.all([
+        texture ? (mask?.modelFile ? getBytes(fileUrl(mask.modelFile)) : baseModel()) : undefined,
+        texture ? loadImage(texture) : undefined,
+        c.card && c.picture ? loadImage(c.picture) : card ? loadImage(card.image) : undefined,
+      ])
+      if (r !== this.revision) return
+      const actor = await avatar(c, model, img)
+      try {
+        for (const item of c.items) {
+          if (item.mode === 'object') actor.parents[item.slot].add(await accessory(item))
+          if (item.mode === 'rigid' && item.mount) {
+            const anchor = actor.anchors.get(item.mount.anchor)
+            if (!anchor) throw Error('Cette attache n’existe pas sur le R6.')
+            const { mounted } = await import('./wardrobe')
+            anchor.add(await mounted(item))
+          }
+        }
+      } catch (e) {
+        disposeTree(actor.root)
+        throw e
+      }
+      if (r !== this.revision) {
+        disposeTree(actor.root)
+        return
+      }
+      frame = { actor, poster, box: new T.Box3().setFromObject(actor.root) }
+      this.cache.set(stamp, frame)
+    }
+    if (this.outfit) this.scene.remove(this.outfit.actor.root)
+    this.outfit = frame
+    this.activeKey = stamp
+    this.scene.add(frame.actor.root)
+    this.cache.delete(stamp)
+    this.cache.set(stamp, frame)
+    if (this.cache.size > 5) {
+      const first = this.cache.entries().next().value!
+      disposeTree(first[1].actor.root)
+      this.cache.delete(first[0])
+    }
+  }
+  render(c: Clip, f: number, t: number) {
+    if (!this.outfit) return
+    const { actor, poster, box } = this.outfit
+    const ctx = this.ctx,
+      w = this.width,
+      h = this.height,
+      u = Math.min(w, h)
+    ctx.save()
+    ctx.fillStyle = c.bg
+    ctx.fillRect(0, 0, w, h)
+    if (c.back !== 'solid') {
+      const g = ctx.createRadialGradient(w * 0.52, h * 0.39, 0, w * 0.5, h * 0.45, h * 0.68)
+      g.addColorStop(0, '#ffffffaa')
+      g.addColorStop(0.64, '#ffffff21')
+      g.addColorStop(1, '#2c234615')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, w, h)
+      if (c.back === 'grid') {
+        ctx.strokeStyle = '#ffffff60'
+        ctx.lineWidth = u / 360
+        ctx.beginPath()
+        for (let x = (w / 2) % (0.1 * u); x < w; x += 0.1 * u) {
+          ctx.moveTo(x, 0)
+          ctx.lineTo(x, h)
+        }
+        for (let y = (h / 2) % (0.1 * u); y < h; y += 0.1 * u) {
+          ctx.moveTo(0, y)
+          ctx.lineTo(w, y)
+        }
+        ctx.stroke()
+      }
+    }
+    if (c.card) {
+      slate(ctx, c, f, poster)
+    } else {
+      const progress = c.movement === 'in' ? f : c.movement === 'out' ? 1 - f : 0
+      const z = c.zoom * (1 + 0.24 * progress * progress * (3 - 2 * progress))
+      const [target, view] =
+        c.focus === 'face' ? [4.5, 2.38] : c.focus === 'bust' ? [3.78, 4.14] : [2.55, 6.65]
+      const body = c.focus === 'body'
+      const labels = !!(c.code?.trim() || (c.showPrice && priceFor(c) !== null) || c.text)
+      const span = box.max.y - box.min.y
+      const width = Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * 2
+      const center = body ? (box.min.y + box.max.y) * 0.5 : target + actor.waist
+      // Keep accessories away from captions, even on a wide frame or a tall hairstyle.
+      const minFrame = body ? Math.max(span / (labels ? 0.69 : 0.845), (width * h) / w / 0.88) : 0
+      const full = Math.max(view, (view * 0.705 * h) / w, minFrame) / z
+      const distance = 16,
+        halfWidth = (full * w) / h / 2
+      Object.assign(this.camera, { left: -halfWidth, right: halfWidth, top: full / 2, bottom: -full / 2 })
+      this.camera.updateProjectionMatrix()
+      this.camera.position.set(0, center + Math.sin(rad(c.tilt)) * distance, distance * Math.cos(rad(c.tilt)))
+      this.camera.lookAt(0, center, 0)
+      actor.pose(f, t, c)
+      if (c.focus === 'body' && c.back !== 'solid') {
+        const plane = new T.Vector3(0, 0, 0)
+        this.camera.updateMatrixWorld()
+        plane.project(this.camera)
+        ctx.save()
+        ctx.translate(w / 2, ((1 - plane.y) * h) / 2)
+        ctx.scale(h / full, (h / full) * 0.18)
+        const shadow = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 1.94)
+        shadow.addColorStop(0, '#26233f55')
+        shadow.addColorStop(0.55, '#25244127')
+        shadow.addColorStop(1, '#25244100')
+        ctx.fillStyle = shadow
+        ctx.fillRect(-2, -2, 4, 4)
+        ctx.restore()
+      }
+      this.gl.render(this.scene, this.camera)
+      ctx.drawImage(this.gl.domElement, 0, 0, w, h)
+      if (poster) {
+        const s = 0.26 * u,
+          x = w - 0.31 * u,
+          y = 0.06 * u
+        ctx.save()
+        ctx.fillStyle = '#fffe'
+        ctx.shadowColor = '#20203930'
+        ctx.shadowBlur = u * 0.035
+        ctx.beginPath()
+        ctx.roundRect(x, y, s, s, 0.04 * u)
+        ctx.fill()
+        ctx.shadowBlur = 0
+        ctx.drawImage(poster, x + 0.02 * u, y + 0.02 * u, s - 0.04 * u, s - 0.04 * u)
+        ctx.restore()
+      }
+      if (c.text) {
+        const x = w / 2,
+          y = h * { top: 0.115, center: 0.5, bottom: 0.887 }[c.textPos]
+        const fs = Math.min(u * 0.087, (w * 0.84) / Math.max(1, c.text.length * 0.59))
+        ctx.save()
+        ctx.font = '800 ' + fs + 'px Manrope, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.lineWidth = 0.095 * fs
+        ctx.lineJoin = 'round'
+        ctx.strokeStyle = '#12122499'
+        ctx.fillStyle = c.ink
+        ctx.shadowBlur = 0.12 * fs
+        ctx.shadowOffsetY = 0.05 * fs
+        ctx.shadowColor = '#0c0b2590'
+        ctx.strokeText(c.text, x, y, 0.88 * w)
+        ctx.fillText(c.text, x, y, 0.88 * w)
+        ctx.restore()
+      }
+      details(ctx, c)
+    }
+    const edge = Math.min(f, 1 - f) * c.duration
+    if (edge < 0.18 && c.transition !== 'cut') {
+      const a = 1 - edge / 0.18
+      ctx.fillStyle = c.transition === 'fade' ? '#100e1d' : '#fff'
+      if (c.transition === 'push') ctx.fillRect(f < 0.5 ? 0 : w * (1 - a), 0, a * w, h)
+      else {
+        ctx.globalAlpha = a
+        ctx.fillRect(0, 0, w, h)
+      }
+    }
+    ctx.restore()
+  }
+  async frame(film: Film, time: number) {
+    const { c, fraction } = position(film, time)
+    await this.prepare(c)
+    this.render(c, fraction, time)
+  }
+  release() {
+    this.revision++
+    for (const frame of this.cache.values()) disposeTree(frame.actor.root)
+    this.cache.clear()
+    this.gl.dispose()
+    this.gl.forceContextLoss()
+  }
+}
+
+async function mixAudio(f: Film) {
+  if (!f.audio) return
+  const buffer = await fetch(fileUrl(f.audio.file)).then((res) => {
+    if (!res.ok) throw Error('Piste audio indisponible.')
+    return res.arrayBuffer()
+  })
+  const ctx = new OfflineAudioContext(2, Math.round(total(f) * 48000), 48000)
+  const src = ctx.createBufferSource(),
+    gain = ctx.createGain()
+  src.buffer = await ctx.decodeAudioData(buffer)
+  src.loop = true
+  const fade = Math.min(total(f) / 2, f.audio.fade ?? 0.3)
+  gain.gain.value = f.audio.volume
+  if (fade > 0) {
+    gain.gain.setValueAtTime(0, 0)
+    gain.gain.linearRampToValueAtTime(f.audio.volume, fade)
+    gain.gain.setValueAtTime(f.audio.volume, total(f) - fade)
+    gain.gain.linearRampToValueAtTime(0, total(f))
+  }
+  src.connect(gain)
+  gain.connect(ctx.destination)
+  src.start(0, f.audio.offset % src.buffer.duration)
+  return ctx.startRendering()
+}
+export async function encode(
+  film: Film,
+  short: number,
+  fps: number,
+  publish: (n: number) => void,
+  signal: AbortSignal,
+) {
+  await document.fonts.ready
+  const media = await import('mediabunny')
+  const [width, height] = size(film.format, short)
+  const audio = await mixAudio(film)
+  const canMP4 =
+    (await media.canEncodeVideo('avc', { width, height })) &&
+    (!audio || (await media.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000 })))
+  const codec = canMP4 ? 'avc' : (await media.canEncodeVideo('vp9', { width, height })) ? 'vp9' : 'vp8'
+  if (
+    !canMP4 &&
+    (!(await media.canEncodeVideo(codec, { width, height })) ||
+      (audio && !(await media.canEncodeAudio('opus'))))
+  )
+    throw Error(
+      'Cet appareil ne prend pas en charge cet export. Essaie une résolution plus petite ou un autre navigateur.',
+    )
+  const renderer = new Renderer(document.createElement('canvas'))
+  renderer.resize(width, height)
+  const target = new media.BufferTarget()
+  const output = new media.Output({
+    format: canMP4 ? new media.Mp4OutputFormat({ fastStart: 'in-memory' }) : new media.WebMOutputFormat(),
+    target,
+  })
+  const video = new media.CanvasSource(renderer.canvas, {
+    codec,
+    bitrate: short >= 1080 ? 9500000 : 4800000,
+    keyFrameInterval: 1,
+  })
+  output.addVideoTrack(video, { frameRate: fps })
+  const sound = audio
+    ? new media.AudioBufferSource({ codec: canMP4 ? 'aac' : 'opus', bitrate: 160000 })
+    : undefined
+  if (sound) output.addAudioTrack(sound)
+  try {
+    await output.start()
+    const n = Math.ceil(total(film) * fps)
+    if (audio && sound) {
+      await sound.add(audio)
+      sound.close()
+    }
+    for (let i = 0; i < n; i++) {
+      signal.throwIfAborted()
+      await renderer.frame(film, i / fps)
+      await video.add(i / fps, 1 / fps)
+      if (i % 4 === 0) {
+        publish(i / n)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+    video.close()
+    await output.finalize()
+    publish(1)
+    return {
+      blob: new Blob([target.buffer!], { type: canMP4 ? 'video/mp4' : 'video/webm' }),
+      ext: canMP4 ? 'mp4' : 'webm',
+    }
+  } catch (e) {
+    await output.cancel().catch(() => {})
+    throw e
+  } finally {
+    renderer.release()
+  }
+}

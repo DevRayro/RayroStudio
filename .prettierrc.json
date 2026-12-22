@@ -1,0 +1,8 @@
+{
+  "semi": false,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "printWidth": 110,
+  "htmlWhitespaceSensitivity": "css",
+  "overrides": [{ "files": "*.webmanifest", "options": { "parser": "json" } }]
+}

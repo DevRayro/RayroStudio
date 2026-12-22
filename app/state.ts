@@ -1,0 +1,130 @@
+import { ref, computed } from 'vue'
+import { JAPAN, type Profile, type Product, type Mask, type Job } from '../shared/model'
+type Session = { profiles: Profile[]; masks: Mask[]; template: string }
+export const profiles = ref<Profile[]>([])
+export const current = ref(localStorage.getItem('rayro:profile') || JAPAN)
+export const profile = computed(() => profiles.value.find((x) => x.id === current.value)!)
+export const masks = ref<Mask[]>([])
+export const catalog = ref<Product[]>([]),
+  catalogLoading = ref(false),
+  catalogError = ref('')
+export const template = ref('')
+export const message = ref(''),
+  error = ref(false),
+  showProfile = ref(false)
+export const auth = ref(false),
+  loading = ref(true)
+export const pendingItem = ref('')
+export const pendingDesign = ref<Job>()
+export const screen = ref('analytics')
+export function navigate(next: string) {
+  location.hash = next
+  screen.value = next
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+export function editItem(id: string) {
+  pendingDesign.value = undefined
+  pendingItem.value = id
+  navigate('video')
+}
+export function editDesign(job: Job) {
+  pendingItem.value = ''
+  pendingDesign.value = job
+  navigate('video')
+}
+let notice = 0
+export function notify(x: any, bad = false) {
+  error.value = bad || x instanceof Error
+  message.value = x instanceof Error ? x.message : String(x)
+  clearTimeout(notice)
+  notice = window.setTimeout(() => (message.value = ''), error.value ? 7500 : 3800)
+}
+export async function api<T = any>(path: string, body?: unknown, p = current.value): Promise<T> {
+  const url = new URL('/api/' + path, location.origin)
+  url.searchParams.set('p', p)
+  const binary = body instanceof Blob || body instanceof ArrayBuffer
+  const payload = binary ? body : JSON.stringify(body)
+  const keepalive =
+    path === 'projects' &&
+    document.hidden &&
+    typeof payload === 'string' &&
+    new TextEncoder().encode(payload).length < 58000
+  const r = await fetch(url, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      'X-Rayro': 'studio',
+      'Content-Type': binary ? 'application/octet-stream' : 'application/json',
+    },
+    body: payload,
+    keepalive,
+    credentials: 'same-origin',
+    redirect: 'error',
+  })
+  if (!r.ok) {
+    if (r.status === 401) auth.value = false
+    const err: any = await r.json().catch(() => ({}))
+    throw Error(err.error || 'Connexion interrompue. Réessaie.')
+  }
+  return r.json()
+}
+export async function file(blob: Blob | ArrayBuffer, kind = 'image') {
+  const id = crypto.randomUUID()
+  await api('file/' + id + '?type=' + kind, blob)
+  return id
+}
+export function fileUrl(id: string) {
+  return '/api/file/' + id
+}
+export const textureUrl = (tex: string) => fileUrl('texture-' + tex)
+export async function loadCatalog(force = false) {
+  const pid = current.value
+  catalogLoading.value = true
+  catalogError.value = ''
+  try {
+    const list = await api<Product[]>('catalog' + (force ? '?force' : ''))
+    if (current.value === pid) catalog.value = list
+  } catch (e) {
+    if (current.value === pid) catalogError.value = (e as Error).message
+  } finally {
+    if (current.value === pid) catalogLoading.value = false
+  }
+}
+export function activate(id: string) {
+  const next = profiles.value.find((p) => p.id === id) || profiles.value[0]
+  if (current.value !== next.id) {
+    pendingItem.value = ''
+    pendingDesign.value = undefined
+  }
+  current.value = next.id
+  localStorage.setItem('rayro:profile', next.id)
+  catalog.value = []
+  void loadCatalog()
+}
+export async function enter(code?: string) {
+  loading.value = true
+  try {
+    const s = code ? await api<Session>('login', { code }) : await api<Session>('session')
+    profiles.value = s.profiles
+    masks.value = s.masks
+    template.value = s.template
+    auth.value = true
+    activate(current.value)
+  } catch (e) {
+    if (code || (e as Error).message !== 'Connexion requise.') notify(e)
+  } finally {
+    loading.value = false
+  }
+}
+export const fmt = (n: number, d = 0) => n.toLocaleString('fr-FR', { maximumFractionDigits: d })
+export const stamp = (n: number) =>
+  new Date(n).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+export const dtLocal = (at: number) =>
+  new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+export function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 120000)
+}

@@ -1,0 +1,24 @@
+-- All mutations in this check happen in a disconnected folder. The original place stays untouched.
+local source = workspace:FindFirstChild("template")
+local old = workspace:FindFirstChild("old")
+assert(source and source:IsA("Accessory"), "TEMPLATE_MISSING")
+assert(old and old:IsA("Folder"),"OLD_MISSING")
+local sandbox = Instance.new("Folder")
+source:Clone().Parent = sandbox
+old:Clone().Parent = sandbox
+local before = #sandbox.old:GetChildren()
+local test = {id="test-"..cfg.id, name="Rayro inspection", image="1", group=cfg.group, expectedMesh=cfg.expectedMesh}
+assert(prepare(sandbox,test).done,"COPY_MISSING")
+local copy=sandbox:FindFirstChild(test.name)
+assert(copy and copy.Handle.Mesh.TextureId=="rbxassetid://1","COPY_MISSING")
+assert(copy.ThumbnailConfiguration.ThumbnailCameraTarget.Value==copy.Handle,"CAMERA_MISSING")
+assert(copy.ThumbnailConfiguration.ThumbnailCameraValue.Value==source.ThumbnailConfiguration.ThumbnailCameraValue.Value,"CAMERA_MISSING")
+assert(prepare(sandbox,test).unchanged,"DUPLICATE")
+test.archive=true
+test.marketId="1"
+local archived=prepare(sandbox,test)
+assert(copy.Parent==sandbox.old and #sandbox.old:GetChildren()==before+1,"OLD_MISSING")
+assert(prepare(sandbox,test).unchanged,"DUPLICATE")
+local reference = source.Handle.Mesh.TextureId:match("%d+")
+sandbox:Destroy()
+return {done=true,original=reference,oldCount=before,nextZ=archived.z,version=game.PlaceVersion}

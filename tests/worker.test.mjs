@@ -1,0 +1,407 @@
+import { test, expect, beforeAll, afterAll } from 'vitest'
+import { Miniflare, convertV4MiniflareOptions, Response as Reply } from 'miniflare'
+import { build } from 'esbuild'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { clip } from '../app/film'
+import { JAPAN } from '../shared/model'
+
+// All fetches made by workerd terminate in this function, including alarm callbacks.
+// No browser, real account, Cloudflare subscription, or Roblox write required.
+const site = 'https://studio.example'
+const owner = randomBytes(32).toString('base64url')
+const assets = 'testing-asset-key-only',
+  place = 'testing-place-key-only',
+  market = 'testing-market-key-only'
+const requests = [],
+  tasks = new Map()
+const profile = {
+  group: JAPAN,
+  name: 'Tests',
+  universe: '21',
+  place: '32',
+  credentials: { assets, place, market },
+}
+let app,
+  session = '',
+  nextFailure = false,
+  fee = 125
+async function fake(req) {
+  const u = new URL(req.url),
+    key = req.headers.get('x-api-key')
+  const good = (value) => Reply.json(value)
+  const trace = { path: u.pathname, method: req.method, key, host: u.host }
+  requests.push(trace)
+  if (u.host === 'groups.roblox.com')
+    return good({ name: 'Tests', id: Number(u.pathname.split('/').pop()), memberCount: 7 })
+  if (u.host === 'thumbnails.roblox.com') return good({ data: [] })
+  if (u.host === 'economy.roblox.com' && u.pathname.endsWith('/details')) {
+    const id = u.pathname.split('/').at(-2)
+    return good({
+      Name: 'Mask',
+      AssetId: +id,
+      AssetTypeId: id === '333' ? 8 : 42,
+      Creator: { CreatorType: 'Group', CreatorTargetId: id === '222' ? 99 : Number(JAPAN) },
+      IsForSale: id === '444',
+      CollectibleItemId: '7996a319-257f-47b6-a391-a1a04d60030b',
+    })
+  }
+  if (u.host === 'users.roblox.com') return good({ name: 'Tester', id: 295, isBanned: false })
+  if (u.host === 'itemconfiguration.roblox.com' && key === market) {
+    const mask = (id) => ({
+      id,
+      name: 'Mask',
+      description: 'Original',
+      creator: { Group: { GroupId: id === '222' ? 86 : +JAPAN } },
+      marketplaceItemDetails: { assetDetails: { assetType: id === '333' ? 8 : 42 } },
+      moderationStatus: id === '111' ? 1 : 3,
+      saleStatus: id === '444' ? 0 : 1,
+      cannotBePublishedReason: 0,
+      isCollectible: id === '555',
+    })
+    if (u.pathname === '/v1/items/by-creator')
+      return good({ items: ['111', '222', '333', '444', '555', '666'].map(mask) })
+    if (u.pathname === '/v1/items' && u.searchParams.get('itemType') === '0')
+      return good({ item: mask(u.searchParams.get('itemId')) })
+    if (u.pathname === '/v1/collectibles/price-floor') return good({ priceFloorInRobux: 54 })
+    if (u.pathname === '/v1/collectibles/publishing-fees')
+      return good({ publishingFeeInRobux: fee, publishingFeeType: 2 })
+    if (u.pathname === '/v1/collectibles' && req.method === 'POST') {
+      trace.body = await req.json()
+      if (trace.body.targetId === 777) return new Reply('Unknown', { status: 503 })
+      return good({ status: 0 })
+    }
+  }
+  if (u.host === 'itemconfiguration.roblox.com' && req.method === 'PATCH' && key === market) {
+    trace.data = await req.json()
+    return good({})
+  }
+  if (u.host === 'apis.roblox.com') {
+    if (key === place && u.pathname === '/place-version-history-api/v1/32/history')
+      return good({ placeVersions: [{ version: '14' }, { version: '16' }, { version: '15' }] })
+    if (key === assets && u.pathname === '/assets/v1/assets' && req.method === 'POST') {
+      const form = await req.formData()
+      trace.form = JSON.parse(form.get('request'))
+      trace.size = form.get('fileContent').size
+      return good({ path: 'operations/image1' })
+    }
+    if (key === assets && u.pathname === '/assets/v1/operations/image1')
+      return good({ done: true, response: { assetType: 'Image', assetId: 981 } })
+    const base = 'universes/21/places/32/versions/16'
+    if (
+      key === place &&
+      u.pathname === '/cloud/v2/' + base + '/luau-execution-session-tasks' &&
+      req.method === 'POST'
+    ) {
+      const { script } = await req.json()
+      const path = base + '/luau-execution-sessions/now/tasks/' + (tasks.size + 1)
+      const config = JSON.parse(
+        Buffer.from(script.match(/buffer.fromstring\("([^"]+)"\)/)[1], 'base64').toString('utf8'),
+      )
+      trace.script = script
+      trace.config = config
+      const result = script.includes('local sandbox')
+        ? { oldCount: 66, nextZ: 11 }
+        : script.includes('CreateAssetAsync')
+          ? { mesh: '987' }
+          : config.archive
+            ? { z: 11 }
+            : { z: 2 }
+      tasks.set(
+        '/cloud/v2/' + path,
+        nextFailure
+          ? { state: 'FAILED', error: { message: 'TEMPLATE_MISSING' } }
+          : { state: 'COMPLETE', output: { results: [{ done: true, ...result }] } },
+      )
+      nextFailure = false
+      return good({ path })
+    }
+    if (key === place && tasks.has(u.pathname)) return good(tasks.get(u.pathname))
+  }
+  return new Reply('Blocked mock request', { status: 403 })
+}
+const send = (name, body, extra = {}, cookie = session) =>
+  app.dispatchFetch(site + '/api/' + name, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      origin: site,
+      'x-rayro': 'studio',
+      'Content-Type': body instanceof Uint8Array ? 'application/octet-stream' : 'application/json',
+      cookie,
+      ...extra,
+    },
+    body: body === undefined || body instanceof Uint8Array ? body : JSON.stringify(body),
+  })
+const json = async (...args) => {
+  const reply = await send(...args)
+  const value = await reply.json()
+  expect(reply.status, JSON.stringify(value.error)).toBe(200)
+  return value
+}
+const readCookie = (r) => r.headers.get('set-cookie').split(';')[0]
+beforeAll(async () => {
+  const bundle = await build({
+    entryPoints: ['worker/index.ts'],
+    bundle: true,
+    format: 'esm',
+    write: false,
+    external: ['cloudflare:workers'],
+    platform: 'browser',
+    loader: { '.luau': 'text' },
+  })
+  app = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: bundle.outputFiles[0].text,
+      compatibilityDate: '2026-09-01',
+      durableObjects: { STUDIO: { className: 'Studio', useSQLite: true } },
+      bindings: {
+        ACCESS_HASH: createHash('sha256').update(owner).digest('base64'),
+        VAULT_KEY: randomBytes(32).toString('base64'),
+      },
+      outboundService: fake,
+    }),
+  )
+  await app.ready
+  const login = await send('login', { code: owner })
+  expect(login.status).toBe(200)
+  session = readCookie(login)
+  expect(login.headers.get('set-cookie')).toMatch(/__Host-rayro=.*HttpOnly; SameSite=Strict; Secure/)
+}, 30000)
+afterAll(async () => {
+  await app?.dispose()
+})
+test('sessions, cross-origin rejection and private installation', async () => {
+  expect((await send('session', undefined, {}, '')).status).toBe(401)
+  expect((await send('file/r6-studio', undefined, {}, '')).status).toBe(401)
+  expect((await send('pair', {}, { origin: 'https://other.example' })).status).toBe(403)
+  expect((await send('pair', {}, { 'x-rayro': '' })).status).toBe(403)
+  expect((await send('library', { masks: [], template: '1' })).status).toBe(403)
+  expect(await json('library', { masks: [], template: '1' }, { 'X-Rayro-Owner': owner })).toEqual({
+    count: 0,
+  })
+  const old = await json('pair', {}),
+    fresh = await json('pair', {})
+  expect((await send('login', { code: old.code })).status).toBe(401)
+  const both = await Promise.all([send('login', { code: fresh.code }), send('login', { code: fresh.code })])
+  expect(both.map((r) => r.status).sort()).toEqual([200, 401])
+  const paired = readCookie(both.find((r) => r.ok))
+  expect((await send('session', undefined, {}, paired)).status).toBe(200)
+  await json('logout', {}, {}, paired)
+  expect((await send('session', undefined, {}, paired)).status).toBe(401)
+})
+test('profile secrets, scoping and dry inspection', async () => {
+  expect(
+    (await send('profile', { ...profile, credentials: { assets: '.ROBLOSECURITY=DO-NOT-SHARE' } })).status,
+  ).toBe(400)
+  const out = await json('profile', profile)
+  expect(out.group).toBe(JAPAN)
+  expect(out.place).toBe('32')
+  expect(out.keys).toMatchObject({ place: true, market: true, assets: true, sales: false })
+  for (const secret of [assets, market, place])
+    expect(JSON.stringify(await json('session'))).not.toContain(secret)
+  expect(await json('verify', { inspect: true })).toEqual({ version: '16', pending: true })
+  expect(await json('verify')).toMatchObject({ pending: false, nextZ: 11, archiveCount: 66 })
+  expect(requests.find((r) => r.script).script).not.toContain('SavePlaceAsync')
+})
+test('groups stay independent, overlapping reports enrich a pseudonym only once', async () => {
+  const t = Date.parse('2026-03-08T10:00:00Z')
+  const sale = {
+    name: 'Mask',
+    buyer: '1323456697',
+    item: '25152',
+    at: t,
+    net: 27,
+    source: 'Marketplace',
+    status: 'held',
+  }
+  expect(await json('sales', [sale, sale])).toMatchObject({ count: 2, added: 1 })
+  const other = { ...sale, at: t + 5000, price: 65, status: 'released', source: 'Jeu', location: '78' }
+  expect(await json('sales', [other])).toMatchObject({ added: 0, updated: 1 })
+  expect(await json('sales', [sale, other])).toMatchObject({ added: 0, updated: 0 })
+  const entries = await json('sales')
+  expect(entries).toHaveLength(1)
+  expect(entries[0]).toMatchObject({
+    price: 65,
+    status: 'released',
+    location: '78',
+    source: 'Jeu',
+    at: t + 5000,
+  })
+  expect(JSON.stringify(entries)).not.toContain(sale.buyer)
+  await json('profile', { group: '8' })
+  expect(await json('sales?p=8')).toEqual([])
+})
+test('file chunking across a row boundary, suffix ranges and immutability', async () => {
+  const id = randomUUID(),
+    raw = new Uint8Array(2_050_000)
+  raw.set(new TextEncoder().encode('RIFF'))
+  raw.set([17, 21, 34, 55], 799998)
+  raw.set([9, 8, 7], raw.length - 3)
+  await json('file/' + id + '?type=audio', raw)
+  const slice = await send('file/' + id, undefined, { range: 'bytes=799998-800001' })
+  expect(slice.status).toBe(206)
+  expect(slice.headers.get('Content-Type')).toBe('audio/wav')
+  expect(slice.headers.get('Content-Range')).toBe('bytes 799998-800001/2050000')
+  expect([...new Uint8Array(await slice.arrayBuffer())]).toEqual([17, 21, 34, 55])
+  const last = await send('file/' + id, undefined, { range: 'bytes=-3' })
+  expect([...new Uint8Array(await last.arrayBuffer())]).toEqual([9, 8, 7])
+  expect((await send('file/' + id, undefined, { range: 'bytes=3000000-' })).status).toBe(416)
+  expect((await send('file/' + id + '?type=audio', raw)).status).toBe(409)
+})
+test('optimistic updates and deletion of a cloud film', async () => {
+  const film = { id: randomUUID(), name: 'Portrait', data: { clips: [clip()], format: '9:16' } }
+  const saved = await json('projects', film)
+  expect(saved.version).toBe(1)
+  expect((await send('projects', film)).status).toBe(409)
+  expect((await json('projects'))[0].data).toEqual(film.data)
+  await json('projects', { id: film.id, version: 1, remove: true })
+  expect(await json('projects')).toEqual([])
+})
+test('no accidental release or scheduling another group or already on sale', async () => {
+  const start = Date.now() + 3600_000
+  for (const id of ['222', '333', '444'])
+    expect((await send('market', { confirm: JAPAN, id, start })).status).toBe(400)
+  expect((await send('market', { confirm: '8', id: '111', start })).status).toBe(400)
+  expect((await send('market', { confirm: JAPAN, id: '111', start: Date.now() })).status).toBe(400)
+  expect(requests.filter((r) => r.method === 'PATCH')).toHaveLength(0)
+  expect(await json('market', { confirm: JAPAN, id: '111', start })).toEqual({ name: 'Mask', start })
+  expect(requests.filter((r) => r.method === 'PATCH').map((r) => r.data)).toEqual([
+    { onSaleTime: new Date(start).toISOString() },
+  ])
+})
+const newJob = () => ({
+  id: randomUUID(),
+  action: 'create',
+  name: 'Mask',
+  image: '12',
+  description: 'Go',
+  autoArchive: false,
+})
+test('draft, idempotency, invalid schedule, changing a date, cancellation and ownership', async () => {
+  const job = { ...newJob(), draft: true }
+  expect((await json('jobs', job)).step).toBe('draft')
+  expect((await json('jobs', job)).step).toBe('draft')
+  const launch = { action: 'launch', id: job.id }
+  for (const due of [null, '', 0, Date.now() - 1, Date.now() + 400 * 86400_000])
+    expect((await send('jobs', { ...launch, due })).status).toBe(400)
+  expect((await send('jobs?p=8', launch)).status).toBe(404)
+  expect((await json('jobs', { ...launch, due: Date.now() + 60000 })).step).toBe('scheduled')
+  const due = Date.now() + 120000
+  expect((await json('jobs', { id: job.id, action: 'reschedule', due })).due).toBe(due)
+  expect((await json('jobs', { id: job.id, action: 'cancel' })).step).toBe('cancelled')
+})
+const lookup = async (id) => (await json('jobs')).find((j) => j.id === id)
+const until = async (id, step) => {
+  await expect.poll(async () => (await lookup(id)).step, { timeout: 48000, interval: 600 }).toBe(step)
+  return lookup(id)
+}
+test('real Durable Object alarms serialize preparation, only archive after confirmation, stop if the template is absent', async () => {
+  const id = randomUUID()
+  const tiny = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  )
+  await json('file/' + id, tiny)
+  const job = { ...newJob(), texture: id, image: undefined, due: Date.now() + 1500 }
+  const job2 = { ...newJob(), due: job.due + 500 }
+  await json('jobs', job)
+  await json('jobs', job2)
+  expect((await lookup(job.id)).step).toBe('scheduled')
+  expect(requests.some((r) => r.form)).toBe(false)
+  const ready = await until(job.id, 'ready')
+  expect(ready.image).toBe('981')
+  const upload = requests.find((r) => r.form)
+  expect(upload.form).toMatchObject({
+    assetType: 'Image',
+    displayName: 'Mask',
+    creationContext: { creator: { groupId: JAPAN } },
+  })
+  expect(upload.size).toBe(tiny.byteLength)
+  await until(job2.id, 'ready')
+  expect(
+    requests.filter((r) => r.config && [job.id, job2.id].includes(r.config.id)).map((r) => r.config.id),
+  ).toEqual([job.id, job.id, job2.id, job2.id])
+  expect(requests.filter((r) => r.config?.id === job.id).at(-1).script).toContain('SaveWithoutPublish=true')
+  expect((await send('jobs', { action: 'archive', id: job.id, marketId: '222', confirm: true })).status).toBe(
+    400,
+  )
+  expect((await send('jobs', { action: 'archive', id: job.id, marketId: '111' })).status).toBe(400)
+  await json('jobs', { action: 'archive', id: job.id, marketId: '111', confirm: true })
+  expect((await until(job.id, 'archived')).archiveZ).toBe(11)
+  const fail = { ...newJob(), texture: id, image: undefined }
+  nextFailure = true
+  await json('jobs', fail)
+  expect((await until(fail.id, 'error')).reason).toContain('template')
+  expect(requests.filter((r) => r.form)).toHaveLength(1)
+  expect(
+    requests.every((r) => !r.key || ['apis.roblox.com', 'itemconfiguration.roblox.com'].includes(r.host)),
+  ).toBe(true)
+}, 95000)
+
+test('paid publishing accepts only a matching, fresh, owner-confirmed quote once', async () => {
+  const listing = await json('listings')
+  expect(listing.filter((x) => x.canRelease).map((x) => x.id)).toEqual(['666'])
+  const charges = () => requests.filter((r) => r.path === '/v1/collectibles' && r.method === 'POST')
+  for (const id of ['111', '222', '333', '444', '555']) {
+    expect((await send('offer', { action: 'estimate', id })).status).toBe(400)
+  }
+  const id = '666',
+    start = Date.now() + 7200000
+  const draft = {
+    action: 'quote',
+    payer: '295',
+    price: 61,
+    regional: true,
+    start,
+    id,
+    name: 'First sale',
+    description: 'Text',
+  }
+  expect((await json('offer', { action: 'estimate', id })).estimate).toMatchObject({ fee: 125, floor: 54 })
+  expect((await send('offer', { ...draft, price: 1 })).status).toBe(400)
+  expect((await send('offer', { ...draft, start: '' })).status).toBe(400)
+  const { order } = await json('offer', draft)
+  expect(order).toMatchObject({ price: 61, fee: 125, username: 'Tester' })
+  const purchase = {
+    action: 'publish',
+    access: owner,
+    confirm: true,
+    ticket: order.ticket,
+    id,
+    acceptFee: 125,
+    acceptPrice: 61,
+  }
+  expect((await send('offer', { ...purchase, confirm: false })).status).toBe(400)
+  expect((await send('offer', { ...purchase, access: 'wrong' })).status).toBe(403)
+  expect((await send('offer', { ...purchase, acceptFee: 124 })).status).toBe(409)
+  expect((await send('offer', { ...purchase, ticket: randomUUID() })).status).toBe(409)
+  fee = 128
+  expect((await send('offer', purchase)).status).toBe(409)
+  expect(charges()).toHaveLength(0)
+  fee = 125
+  const results = await Promise.all([send('offer', purchase), send('offer', purchase)])
+  expect(results.some((r) => r.status === 200)).toBe(true)
+  expect(charges()).toHaveLength(1)
+  expect(charges()[0].body).toMatchObject({
+    idempotencyToken: order.ticket,
+    priceInRobux: 61,
+    targetId: 666,
+    targetType: 0,
+    publishingType: 2,
+    agreedPublishingFee: 125,
+    creatorGroupId: Number(JAPAN),
+    publisherUserId: 295,
+    onSaleTime: new Date(start).toISOString(),
+  })
+  expect(JSON.stringify(charges()[0])).not.toContain(owner)
+  expect((await json('offer', purchase)).receipt.state).toBe('accepted')
+  expect(charges()).toHaveLength(1)
+  const other = (await json('offer', { ...draft, start: null, id: '777' })).order
+  const second = { ...purchase, id: '777', ticket: other.ticket }
+  expect((await json('offer', second)).receipt.state).toBe('unknown')
+  expect((await json('offer', second)).receipt.state).toBe('unknown')
+  expect(charges()).toHaveLength(2)
+  expect(charges()[1].body).not.toHaveProperty('onSaleTime')
+})

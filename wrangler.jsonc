@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rayro-atelier",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "STUDIO", "class_name": "Studio" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Studio"] }],
+  "rules": [{ "type": "Text", "globs": ["**/*.luau"], "fallthrough": true }],
+}

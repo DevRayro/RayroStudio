@@ -1,0 +1,1018 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import {
+  Clapperboard,
+  Clock,
+  Box,
+  Send,
+  CalendarClock,
+  CloudUpload,
+  LoaderCircle,
+  ArrowUpRight,
+  Copy,
+  Check,
+  Archive,
+  Images,
+  Settings2,
+  Plus,
+  ChevronRight,
+  RotateCcw,
+  FileBox,
+  RefreshCw,
+  X,
+  ArrowRight,
+  Store,
+  ImagePlus,
+  Trash2,
+  Pencil,
+  Eye,
+} from '@lucide/vue'
+import { robloxId, MESH, type Step, type Job, type Mask, type Product } from '../shared/model'
+import {
+  api,
+  profile,
+  masks,
+  template,
+  file,
+  textureUrl,
+  fileUrl,
+  showProfile,
+  notify,
+  dtLocal,
+  stamp,
+  catalog,
+  editDesign,
+} from './state'
+import { parseModel, png } from './mesh'
+import Viewer from './Viewer.vue'
+import Marketplace from './Marketplace.vue'
+import Modal from './Modal.vue'
+
+const group = profile.value
+const autoArchive = ref(true),
+  marketVisible = ref(false),
+  marketTarget = ref<Job>()
+const name = ref(''),
+  description = ref(''),
+  schedule = ref(false),
+  date = ref(dtLocal(Date.now() + 3600000))
+const blob = shallowRef<Blob>(),
+  preview = ref(''),
+  filename = ref(''),
+  texture = ref(''),
+  imageId = ref('')
+const model = shallowRef<ArrayBuffer>(),
+  meshname = ref(''),
+  meshId = ref('')
+const showOptions = ref(false),
+  busy = ref(false),
+  drag = ref(false),
+  jobs = ref<Job[]>([]),
+  showLibrary = ref(false),
+  search = ref('')
+const view = ref('new'),
+  showPast = ref(false),
+  action = ref(''),
+  target = ref<Job>(),
+  err = ref(''),
+  historyBusy = ref(false)
+const itemId = ref(''),
+  verified = ref<Product>(),
+  targetDate = ref(''),
+  recover = ref(''),
+  confirm = ref(false)
+const remoteTexture = ref(''),
+  actualImage = ref(''),
+  remoteModel = shallowRef<ArrayBuffer>()
+const loadingTexture = ref(false),
+  loadingMesh = ref(false),
+  imageError = ref(''),
+  meshError = ref('')
+const checking = computed(() => loadingTexture.value || loadingMesh.value)
+const previewError = computed(() => imageError.value || meshError.value)
+const stableSrc = computed(
+  () => preview.value || remoteTexture.value || textureUrl(texture.value || template.value),
+)
+const available = computed(
+  () => !!(profile.value.keys.place && (profile.value.keys.assets || texture.value || actualImage.value)),
+)
+const ready = computed(
+  () =>
+    !!name.value.trim() &&
+    !!(blob.value || texture.value || actualImage.value) &&
+    !busy.value &&
+    !checking.value &&
+    !previewError.value,
+)
+watch(
+  imageId,
+  (raw, _, cleanup) => {
+    let cancelled = false,
+      objectURL = ''
+    actualImage.value = remoteTexture.value = imageError.value = ''
+    loadingTexture.value = false
+    if (!raw) return
+    const id = robloxId(raw)
+    if (!id) {
+      imageError.value = 'Lien ou ID d’image invalide.'
+      return
+    }
+    const installed = masks.value.find((m) => m.id === id || m.texture === id)
+    if (installed || id === template.value) {
+      actualImage.value = installed?.texture || id
+      remoteTexture.value = textureUrl(actualImage.value)
+      return
+    }
+    loadingTexture.value = true
+    const start = window.setTimeout(async () => {
+      try {
+        const { resolveTexture } = await import('./asset-preview')
+        const data = await resolveTexture(id)
+        objectURL = data.src
+        if (cancelled) {
+          URL.revokeObjectURL(objectURL)
+          return
+        }
+        remoteTexture.value = data.src
+        actualImage.value = data.id
+      } catch (e) {
+        if (!cancelled) imageError.value = (e as Error).message
+      } finally {
+        if (!cancelled) loadingTexture.value = false
+      }
+    }, 350)
+    cleanup(() => {
+      cancelled = true
+      clearTimeout(start)
+      if (objectURL) URL.revokeObjectURL(objectURL)
+    })
+  },
+  { flush: 'sync' },
+)
+watch(
+  meshId,
+  (raw, _, cleanup) => {
+    let cancelled = false
+    remoteModel.value = undefined
+    loadingMesh.value = false
+    meshError.value = ''
+    if (!raw) return
+    const id = robloxId(raw)
+    if (!id) {
+      meshError.value = 'Lien ou ID de maillage invalide.'
+      return
+    }
+    if (id === MESH) return
+    loadingMesh.value = true
+    const start = window.setTimeout(async () => {
+      try {
+        const { resolveGeometry } = await import('./asset-preview')
+        const shape = await resolveGeometry(id)
+        if (!cancelled) remoteModel.value = shape
+      } catch (e) {
+        if (!cancelled) meshError.value = (e as Error).message
+      } finally {
+        if (!cancelled) loadingMesh.value = false
+      }
+    }, 350)
+    cleanup(() => {
+      cancelled = true
+      clearTimeout(start)
+    })
+  },
+  { flush: 'sync' },
+)
+const nowDate = () => dtLocal(Date.now() + 60000)
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const list = computed(() =>
+  masks.value.filter((x) => x.name.toLowerCase().includes(search.value.toLowerCase())),
+)
+const visible = computed(() =>
+  jobs.value.filter((x) => showPast.value || !['cancelled', 'archived'].includes(x.step)),
+)
+const ongoing = computed(() => jobs.value.filter((x) => !['cancelled', 'archived'].includes(x.step)).length)
+const states: Record<Step, string> = {
+  draft: 'Brouillon',
+  scheduled: 'Programmé',
+  checking: 'Vérification du modèle',
+  upload: 'Envoi de l’image',
+  texture: 'Traitement de l’image',
+  mesh: 'Envoi du maillage',
+  assemble: 'Copie dans UGC',
+  ready: 'À soumettre dans Studio',
+  archiving: 'Archivage en cours',
+  archived: 'Dans old',
+  error: 'À vérifier',
+  cancelled: 'Annulé',
+}
+let timer = 0,
+  live = true
+async function refresh() {
+  if (historyBusy.value) return
+  historyBusy.value = true
+  try {
+    jobs.value = await api<Job[]>('jobs', undefined, group.id)
+  } catch (e) {
+    notify(e)
+  } finally {
+    historyBusy.value = false
+  }
+}
+onMounted(() => {
+  void refresh()
+  timer = window.setInterval(() => {
+    if (
+      live &&
+      !document.hidden &&
+      jobs.value.some(
+        (x) =>
+          !['ready', 'error', 'draft', 'cancelled', 'archived'].includes(x.step) ||
+          (x.nextCheck && Date.now() >= x.nextCheck),
+      )
+    )
+      void refresh()
+  }, 7000)
+})
+onActivated(() => {
+  live = true
+  void refresh()
+})
+onDeactivated(() => (live = false))
+onUnmounted(() => {
+  clearInterval(timer)
+  if (preview.value) URL.revokeObjectURL(preview.value)
+})
+function clearTexture() {
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  texture.value = imageId.value = filename.value = preview.value = ''
+  blob.value = undefined
+}
+function resetModel() {
+  model.value = undefined
+  meshname.value = meshId.value = ''
+}
+async function useFile(input?: File) {
+  drag.value = false
+  if (!input || busy.value) return
+  busy.value = true
+  try {
+    const data = await png(input)
+    clearTexture()
+    blob.value = data
+    preview.value = URL.createObjectURL(data)
+    filename.value = input.name
+    if (!name.value) name.value = input.name.replace(/\.[^.]+$/, '').slice(0, 50)
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function loadMesh(f?: File) {
+  if (!f) return
+  busy.value = true
+  try {
+    model.value = await parseModel(f)
+    meshname.value = f.name
+    meshId.value = ''
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+}
+function selectMask(m: Mask) {
+  clearTexture()
+  texture.value = m.texture
+  filename.value = m.name
+  if (!name.value) name.value = m.name
+  showLibrary.value = false
+}
+async function submit(draft: boolean) {
+  if (!ready.value) return
+  if (!draft && !available.value) {
+    showProfile.value = true
+    return
+  }
+  busy.value = true
+  try {
+    const due = schedule.value && !draft ? Date.parse(date.value) : undefined
+    if (schedule.value && !draft && (!due || due <= Date.now())) throw Error('Choisis une heure future.')
+    const image = texture.value || actualImage.value
+    if (!blob.value && !image) throw Error('ID d’image Roblox invalide.')
+    if (meshId.value && !robloxId(meshId.value)) throw Error('ID de maillage Roblox invalide.')
+    const tex = blob.value ? await file(blob.value) : undefined
+    const geometry = model.value ? await file(model.value, 'mesh') : undefined
+    await api(
+      'jobs',
+      {
+        action: 'create',
+        draft,
+        autoArchive: autoArchive.value,
+        id: crypto.randomUUID(),
+        name: name.value,
+        description: description.value,
+        due,
+        image,
+        texture: tex,
+        geometry,
+        mesh: robloxId(meshId.value),
+      },
+      group.id,
+    )
+    clearTexture()
+    resetModel()
+    name.value = description.value = ''
+    schedule.value = false
+    await refresh()
+    view.value = 'jobs'
+    notify(
+      draft
+        ? 'Brouillon enregistré dans le cloud.'
+        : due
+          ? 'Préparation programmée.'
+          : 'Préparation envoyée au serveur.',
+    )
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function toggleArchive(j: Job) {
+  try {
+    await api('jobs', { id: j.id, action: 'auto', autoArchive: !j.nextCheck }, group.id)
+    await refresh()
+  } catch (e) {
+    notify(e)
+  }
+}
+function open(mode: string, j?: Job) {
+  target.value = j
+  itemId.value = ''
+  verified.value = undefined
+  err.value = recover.value = ''
+  confirm.value = false
+  targetDate.value = dtLocal(j && j.due > Date.now() ? j.due : Date.now() + 3600000)
+  action.value = mode
+}
+async function verify() {
+  const id = robloxId(itemId.value)
+  if (!id) {
+    err.value = 'Indique un ID ou un lien de catalogue.'
+    return
+  }
+  busy.value = true
+  err.value = ''
+  try {
+    const x = await api<Product>(
+      (action.value === 'archive' ? 'submitted' : 'item') + '?id=' + id,
+      undefined,
+      group.id,
+    )
+    if (x.kind !== 42 || x.group !== group.group)
+      throw Error('Sélectionne un accessoire de visage du groupe ' + group.groupName + '.')
+    if (action.value === 'market' && x.onSale !== false)
+      throw Error('Roblox doit confirmer que l’accessoire est hors vente.')
+    if (id === robloxId(itemId.value)) verified.value = x
+  } catch (e) {
+    err.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
+async function act() {
+  busy.value = true
+  err.value = ''
+  try {
+    const planned =
+      action.value === 'reschedule' ||
+      action.value === 'market' ||
+      (action.value === 'launch' && schedule.value)
+    if (planned && !(Date.parse(targetDate.value) > Date.now())) throw Error('Choisis une heure future.')
+    if (action.value === 'retry' && recover.value && !robloxId(recover.value))
+      throw Error('L’identifiant de récupération est invalide.')
+    if (action.value === 'market') {
+      if (!confirm.value || !verified.value) throw Error('Vérifie la fiche et confirme la programmation.')
+      await api('market', {
+        confirm: group.group,
+        id: verified.value.id,
+        start: Date.parse(targetDate.value),
+      })
+      notify('Demande de programmation acceptée par Roblox.')
+    } else {
+      const data = {
+        id: target.value!.id,
+        action: action.value,
+        marketId: verified.value?.id,
+        acceptName: verified.value?.name,
+        confirm: confirm.value,
+        image: !target.value?.image ? robloxId(recover.value) : undefined,
+        mesh: target.value?.image ? robloxId(recover.value) : undefined,
+        due: targetDate.value ? Date.parse(targetDate.value) : undefined,
+      }
+      if (action.value === 'launch' && !schedule.value) data.due = undefined
+      await api('jobs', data, group.id)
+      await refresh()
+      notify('File mise à jour.')
+    }
+    action.value = ''
+  } catch (e) {
+    err.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
+async function copy(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    notify('Copié.')
+  } catch {
+    notify('Sélectionne le texte pour le copier.', true)
+  }
+}
+async function reuse(j: Job) {
+  try {
+    const image = j.texture ? await fetch(fileUrl(j.texture)).then((r) => r.blob()) : undefined
+    resetModel()
+    clearTexture()
+    if (image) {
+      blob.value = image
+      preview.value = URL.createObjectURL(image)
+      filename.value = j.name + '.png'
+    } else if (j.image) {
+      if (masks.value.some((x) => x.texture === j.image)) texture.value = j.image
+      else {
+        showOptions.value = true
+        imageId.value = j.image
+      }
+    }
+    if (j.geometry) {
+      model.value = await fetch(fileUrl(j.geometry)).then((r) => r.arrayBuffer())
+      meshname.value = 'Maillage personnalisé'
+      showOptions.value = true
+    }
+    meshId.value = j.mesh && !j.geometry ? j.mesh : ''
+    name.value = j.name
+    description.value = j.description
+    autoArchive.value = j.autoArchive !== false
+    view.value = 'new'
+  } catch (e) {
+    notify(e)
+  }
+}
+function thumb(j: Job) {
+  return j.texture
+    ? fileUrl(j.texture)
+    : masks.value.some((m) => m.texture === j.image)
+      ? textureUrl(j.image!)
+      : ''
+}
+const titles: Record<string, string> = {
+  launch: 'Lancer ce brouillon',
+  market: 'Programmer la remise en vente',
+  archive: 'Archiver après soumission',
+  cancel: 'Annuler la préparation',
+  reschedule: 'Modifier la date',
+  retry: 'Reprendre la préparation',
+}
+watch(itemId, () => {
+  verified.value = undefined
+  confirm.value = false
+})
+</script>
+<template>
+  <div class="workshop">
+    <div class="heading">
+      <div>
+        <h1>Atelier UGC</h1>
+        <p>Masques · Accessoires de visage pour {{ group.groupName }}</p>
+      </div>
+      <div class="row">
+        <button
+          @click="
+            () => {
+              marketTarget = undefined
+              marketVisible = true
+            }
+          "
+        >
+          <Store /> Mise en vente
+        </button>
+        <button class="primary" @click="view = view === 'new' ? 'jobs' : 'new'">
+          <CalendarClock v-if="view === 'new'" /><Plus v-else />{{
+            view === 'new' ? 'File d’envoi' + (ongoing ? ' (' + ongoing + ')' : '') : 'Nouveau masque'
+          }}
+        </button>
+      </div>
+    </div>
+    <div v-if="view === 'new'" class="workspace">
+      <section class="card pad stack left">
+        <div class="row between">
+          <div class="row">
+            <span class="symbol"><Box /></span>
+            <div>
+              <h2>{{ name || 'Modèle de la place UGC' }}</h2>
+              <small>{{
+                meshname || (remoteModel ? 'Mesh · ' + robloxId(meshId) : 'template · Handle · Mesh')
+              }}</small>
+            </div>
+          </div>
+          <span v-if="!checking && !previewError" class="tag good"
+            ><Check /> {{ model || remoteModel ? 'Importé' : 'Chargé' }}</span
+          >
+        </div>
+        <div v-if="checking || previewError" class="waiting-preview">
+          <LoaderCircle v-if="checking" class="spin" /><Box v-else />
+          <p>{{ checking ? 'Chargement depuis Roblox…' : previewError }}</p>
+          <button
+            v-if="!checking"
+            @click="
+              () => {
+                imageError && (imageId = '')
+                meshError && (meshId = '')
+              }
+            "
+          >
+            Retirer les ID en erreur
+          </button>
+        </div>
+        <Viewer v-else :src="stableSrc" :model="model || remoteModel" />
+        <div class="row between">
+          <small>Fais glisser le masque pour le tourner.</small
+          ><button class="plain" @click="showLibrary = true">
+            <Images /> Bibliothèque ({{ masks.length }})
+          </button>
+        </div>
+        <div class="row filebox">
+          <img v-if="!imageId || actualImage" :src="stableSrc" alt="" class="thumb" />
+          <div class="grow">
+            <b>{{
+              filename ||
+              (actualImage ? 'Image ' + actualImage : imageId ? 'Texture Roblox' : 'Texture du modèle')
+            }}</b><small>{{
+              filename || actualImage
+                ? 'Appliquée à l’aperçu'
+                : imageError ||
+                  (imageId ? 'Vérification de l’image…' : 'Ajoute une texture ou choisis un masque.')
+            }}</small>
+          </div>
+          <button v-if="filename || imageId" class="icon" @click="clearTexture" title="Retirer la texture">
+            <X />
+          </button>
+        </div>
+        <details :open="showOptions" @toggle="showOptions = ($event.target as HTMLDetailsElement).open">
+          <summary class="row"><Settings2 /> Autre modèle ou ID Roblox <ChevronRight class="end" /></summary>
+          <div class="stack tight">
+            <label class="drop"
+              ><FileBox /><strong>{{ meshname || 'Importer un OBJ ou GLB avec UV' }}</strong
+              ><small>4 000 triangles maximum · ajusté à la taille du masque</small>
+              <input
+                type="file"
+                accept=".glb,.obj"
+                @change="loadMesh(($event.target as HTMLInputElement).files?.[0])"
+              />
+            </label>
+            <button v-if="model" @click="resetModel"><RotateCcw /> Rétablir le maillage du modèle</button>
+            <label v-else>ID du maillage<input v-model.trim="meshId" :placeholder="MESH" /></label>
+            <label v-if="!blob && !texture"
+              >ID de l’image existante<input
+                placeholder="ID ou lien · Image, Decal ou masque du groupe"
+                v-model.trim="imageId"
+            /></label>
+            <small v-if="remoteModel"
+              >Aperçu cadré sur le maillage. Dans Studio, sa taille d’origine sera conservée.</small
+            ><small v-if="actualImage && robloxId(imageId) !== actualImage"
+              >Texture résolue automatiquement · {{ actualImage }}</small
+            >
+          </div>
+        </details>
+      </section>
+      <form class="stack card pad" @submit.prevent="submit(false)">
+        <h2>Nouvel accessoire</h2>
+        <label
+          class="drop"
+          :class="{ over: drag }"
+          @dragover.prevent="drag = true"
+          @dragleave.prevent="drag = false"
+          @drop.prevent="useFile($event.dataTransfer?.files[0])"
+        >
+          <ImagePlus /><strong>{{ filename ? 'Changer la texture' : 'Ajouter une texture' }}</strong
+          ><small>PNG, JPG ou WebP · jusqu’à 1 024 px après conversion</small>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            @change="
+              ($event) => {
+                useFile(($event.target as HTMLInputElement).files?.[0])
+                ;($event.target as HTMLInputElement).value = ''
+              }
+            "
+          />
+        </label>
+        <label
+          ><span class="row between"
+            >Nom de l’accessoire <small>{{ name.length }}/50</small></span
+          ><input placeholder="Nom affiché sur Roblox" v-model="name" maxlength="50" required
+        /></label>
+        <label
+          ><span class="row between"
+            >Description <small>{{ description.length }}/1 000</small></span
+          ><textarea rows="3" placeholder="Décris ton masque…" v-model="description" maxlength="1000" />
+        </label>
+        <button type="button" class="groupchoice" @click="showProfile = true">
+          <img v-if="group.icon" class="thumb" :src="group.icon" />
+          <div class="grow">
+            <small>Groupe Roblox</small><b>{{ group.groupName }}</b>
+          </div>
+          <span class="tag gray">FaceAccessory</span><ChevronRight />
+        </button>
+        <div class="stack tight">
+          <h3>Préparer dans la place</h3>
+          <div class="tabs timing">
+            <button type="button" :class="{ active: !schedule }" @click="schedule = false">
+              <Send />Maintenant</button
+            ><button type="button" :class="{ active: schedule }" @click="schedule = true">
+              <Clock />Programmer
+            </button>
+          </div>
+          <label v-if="schedule"
+            >Date et heure · {{ zone }}<input type="datetime-local" v-model="date" :min="nowDate()" required
+          /></label>
+        </div>
+        <label class="row"
+          ><input type="checkbox" v-model="autoArchive" />Archiver dans old après détection de la fiche</label
+        >
+        <p class="note">
+          Le serveur teste <b>template</b>, envoie la texture et sauvegarde la copie dans UGC. La première
+          soumission et les éventuels frais se valident dans Studio.
+          <span v-if="autoArchive"
+            >Après vérification de la fiche et de la texture, la copie rejoint <b>old</b> à +3 studs.</span
+          >
+        </p>
+        <div class="row actions">
+          <button type="button" :disabled="!ready" @click="submit(true)">Brouillon</button>
+          <button v-if="available" class="primary grow" :disabled="!ready">
+            <LoaderCircle v-if="busy" class="spin" /><CloudUpload v-else />{{
+              schedule ? 'Programmer' : 'Préparer dans UGC'
+            }}
+          </button>
+          <button v-else type="button" class="primary grow" @click="showProfile = true">
+            <Settings2 /> Connecter Roblox
+          </button>
+        </div>
+      </form>
+    </div>
+    <section v-else class="stack">
+      <div class="row between wraprow">
+        <div class="row">
+          <h2>File d’envoi</h2>
+          <button class="icon" title="Actualiser" @click="refresh">
+            <RefreshCw :class="{ spin: historyBusy }" />
+          </button>
+        </div>
+        <label class="row"
+          ><input type="checkbox" v-model="showPast" /> Voir les archives et annulations</label
+        >
+      </div>
+      <div v-if="!visible.length" class="empty card">
+        <CalendarClock />
+        <h2>Aucun masque en attente</h2>
+        <p>Retrouve ici les brouillons, les préparations planifiées et les copies à soumettre.</p>
+        <button @click="view = 'new'"><Plus />Créer un masque</button>
+      </div>
+      <div class="card pad stack" v-for="j in visible" :key="j.id">
+        <div class="row between wraprow">
+          <div class="row grow">
+            <img v-if="thumb(j)" :src="thumb(j)" class="swatch" />
+            <div class="grow">
+              <h2>{{ j.name }}</h2>
+              <small>{{ stamp(j.due) }} · {{ group.groupName }} · FaceAccessory</small>
+            </div>
+          </div>
+          <span
+            class="tag"
+            :class="{ attention: j.step === 'error', good: j.step === 'archived' || j.step === 'ready' }"
+            >{{ states[j.step] }}</span
+          >
+        </div>
+        <div v-if="j.step === 'ready'" class="note">
+          Dans la place UGC, sélectionne « {{ j.name }} » puis
+          <b>Save to Roblox → Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais
+          et la miniature, <span v-if="!j.nextCheck">puis associe l’ID obtenu pour ranger cette copie.</span
+          ><span v-else>puis laisse la recherche automatique vérifier la fiche.</span>
+        </div>
+        <p v-if="j.reason && ['error', 'ready'].includes(j.step)" class="warn">{{ j.reason }}</p>
+        <div v-if="j.step === 'ready'" class="row between wraprow">
+          <small>{{
+            j.nextCheck
+              ? 'Recherche pendant 7 jours · prochain contrôle ' + stamp(j.nextCheck)
+              : 'Association manuelle de l’ID'
+          }}</small><button @click="toggleArchive(j)">
+            {{ j.nextCheck ? 'Arrêter la recherche' : 'Détecter automatiquement' }}
+          </button>
+        </div>
+        <p v-if="j.step === 'archived'" class="positive">
+          Workspace.old · Z = {{ j.archiveZ?.toFixed(2) }} ·
+          <a target="_blank" rel="noopener" :href="'https://www.roblox.com/catalog/' + j.marketId"
+            >Fiche Roblox <ArrowUpRight
+          /></a>
+        </p>
+        <div class="row wraprow">
+          <button
+            v-if="j.step === 'draft'"
+            class="primary"
+            @click="
+              () => {
+                schedule = false
+                open('launch', j)
+              }
+            "
+          >
+            <Send /> Lancer
+          </button>
+          <button v-if="j.step === 'ready'" class="primary" @click="open('archive', j)">
+            <Archive /> Archiver à +3 studs
+          </button>
+          <button v-if="j.step === 'scheduled'" @click="open('reschedule', j)"><Clock /> Reprogrammer</button>
+          <button v-if="j.step === 'error'" @click="open('retry', j)"><RotateCcw /> Reprendre</button>
+          <button
+            class="primary"
+            v-if="j.step === 'archived' && j.marketId"
+            @click="
+              () => {
+                marketTarget = j
+                marketVisible = true
+              }
+            "
+          >
+            <Store />Mise en vente
+          </button>
+          <button v-if="j.step !== 'cancelled'" @click="editDesign(j)">
+            <Clapperboard />Créer une vidéo
+          </button>
+          <button @click="reuse(j)"><Copy /> Dupliquer</button>
+          <button class="ghost" @click="copy(j.name)"><Copy /> Nom</button>
+          <button class="ghost" v-if="j.description" @click="copy(j.description)">
+            <Copy /> Description
+          </button>
+          <button class="ghost" v-if="j.image" @click="copy(j.image)"><Copy /> Image {{ j.image }}</button>
+          <button
+            class="ghost danger"
+            v-if="['scheduled', 'error', 'draft'].includes(j.step)"
+            @click="open('cancel', j)"
+          >
+            <Trash2 /> Retirer
+          </button>
+        </div>
+      </div>
+    </section>
+    <Marketplace
+      v-if="marketVisible"
+      :job="marketTarget"
+      @close="marketVisible = false"
+      @schedule="
+        () => {
+          marketVisible = false
+          open('market')
+          itemId = marketTarget?.marketId || ''
+        }
+      "
+    />
+    <Modal title="Masques de la place UGC" wide v-if="showLibrary" @close="showLibrary = false">
+      <div class="stack">
+        <input type="search" v-model="search" placeholder="Rechercher un masque…" />
+        <div class="library">
+          <button v-for="m in list" :key="m.texture" @click="selectMask(m)">
+            <img
+              loading="lazy"
+              :src="catalog.find((x) => x.id === m.id)?.image || textureUrl(m.texture)"
+              alt=""
+            /><span>{{ m.name }}</span>
+          </button>
+        </div>
+      </div>
+    </Modal>
+    <Modal v-if="action" :title="titles[action]" @close="!busy && (action = '')">
+      <div class="stack">
+        <b>{{ target?.name || group.groupName }}</b>
+        <p v-if="action === 'cancel'">
+          Cette entrée passera dans les annulations. Les images déjà envoyées à Roblox seront conservées.
+        </p>
+        <p v-if="action === 'archive'">
+          Confirme le lien de l’accessoire que tu viens de soumettre. Le serveur déplacera la copie
+          correspondante dans <b>old</b>, à 3 studs à droite du dernier masque.
+        </p>
+        <p class="note" v-if="action === 'market'">
+          Cette action envoie à Roblox une date de vente pour un accessoire déjà publié et hors vente. Elle ne
+          paie aucun frais de première publication.
+        </p>
+        <div v-if="['archive', 'market'].includes(action)" class="stack tight">
+          <label
+            >Lien ou ID de l’accessoire sur Roblox<input
+              v-model.trim="itemId"
+              placeholder="https://www.roblox.com/catalog/…"
+          /></label>
+          <button v-if="!verified" @click="verify" :disabled="busy || !itemId">Vérifier l’accessoire</button>
+          <div v-else class="row">
+            <img :src="verified.image" class="swatch" />
+            <div>
+              <b>{{ verified.name }}</b><small>{{ verified.creator }} · {{ verified.id }}</small>
+            </div>
+          </div>
+          <label class="row" v-if="verified"
+            ><input type="checkbox" v-model="confirm" /> Je confirme que c’est le bon accessoire.</label
+          >
+        </div>
+        <label class="row" v-if="action === 'launch'"
+          ><input type="checkbox" v-model="schedule" /> Programmer pour plus tard</label
+        >
+        <label v-if="action === 'market' || action === 'reschedule' || (action === 'launch' && schedule)"
+          >Date et heure · {{ zone }}<input type="datetime-local" :min="nowDate()" v-model="targetDate"
+        /></label>
+        <div v-if="action === 'retry' && target?.unsafeRetry" class="stack">
+          <label
+            >{{ target.image ? 'ID du maillage' : 'ID de l’image' }} déjà créé, si disponible<input
+              v-model="recover"
+              inputmode="numeric"
+          /></label>
+          <label class="row"
+            ><input v-model="confirm" type="checkbox" /> J’ai vérifié le Creator Hub avant de relancer.</label
+          >
+        </div>
+        <p class="warn" v-if="err">{{ err }}</p>
+        <button
+          v-if="
+            (action === 'market' && !profile.keys.market) ||
+            (action === 'launch' && (!profile.keys.place || (target?.texture && !profile.keys.assets)))
+          "
+          class="primary"
+          @click="
+            () => {
+              action = ''
+              showProfile = true
+            }
+          "
+        >
+          Configurer les accès
+        </button>
+        <button
+          v-else
+          class="primary"
+          @click="act"
+          :disabled="
+            busy ||
+            ((['archive', 'market'].includes(action) || (action === 'retry' && target?.unsafeRetry)) &&
+              !confirm)
+          "
+        >
+          <LoaderCircle class="spin" v-if="busy" /><Check v-else />{{ titles[action] }}
+        </button>
+      </div>
+    </Modal>
+  </div>
+</template>
+<style scoped>
+.waiting-preview {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 310px;
+  border-radius: 14px;
+  background: #f5f4fc;
+  padding: 28px;
+  text-align: center;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 22px;
+  align-items: start;
+}
+.symbol {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--light);
+  color: var(--purple);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.symbol svg {
+  width: 22px;
+  height: 22px;
+}
+.left h2,
+.left b,
+.swatch + h2,
+.workshop h2 {
+  overflow-wrap: anywhere;
+}
+.left .plain {
+  color: var(--purple);
+}
+.groupchoice,
+.filebox {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  background: #f7f8fb;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.filebox img {
+  width: 50px;
+  height: 50px;
+}
+.swatch {
+  width: 62px;
+  height: 62px;
+  border-radius: 14px;
+}
+.timing {
+  width: 100%;
+}
+.timing button {
+  flex: 1;
+  min-height: 37px;
+  font-size: 13px;
+}
+.timing button.active {
+  color: var(--purple);
+}
+.timing svg {
+  width: 16px;
+}
+.actions button {
+  min-height: 46px;
+}
+summary {
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 650;
+  list-style: none;
+  padding: 6px 0;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+details[open] summary {
+  margin-bottom: 12px;
+}
+details[open] .end {
+  transform: rotate(90deg);
+}
+.end {
+  margin-left: auto;
+}
+.library {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 12px;
+}
+.library button {
+  flex-direction: column;
+  justify-content: flex-start;
+  font-size: 12px;
+  padding: 8px;
+}
+.library img {
+  border-radius: 9px;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #f5f6fa;
+}
+@media (max-width: 850px) {
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .workspace > section,
+  .workspace > form {
+    width: 100%;
+  }
+  .left .row.between {
+    flex-wrap: wrap;
+  }
+  .left .row.between .row {
+    max-width: 100%;
+  }
+  .left .tag {
+    display: none;
+  }
+  .workspace .left {
+    gap: 12px;
+  }
+  .library {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .workshop .row.grow {
+    flex-basis: 100%;
+  }
+}
+</style>
