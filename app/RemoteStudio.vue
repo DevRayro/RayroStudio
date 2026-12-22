@@ -27,6 +27,7 @@ import {
   Play,
 } from '@lucide/vue'
 import { api, fileUrl, stamp, template, textureUrl } from './state'
+import { Gesture, limitZoom, remotePoint, imagePoint, localScroll } from './studioGesture'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 type Status = {
@@ -144,9 +145,11 @@ let alive = true,
   progressTimer = 0,
   timeout = 0,
   failures = 0
+const touches = new Gesture()
+let scrolling = 0
 let busy = false,
   awaiting = '',
-  down: { x: number; y: number; t: number } | undefined,
+  pendingContext = '',
   lastWheel = 0
 function clearFrame() {
   if (link.value) URL.revokeObjectURL(link.value)
@@ -161,7 +164,9 @@ function disconnect() {
   clearTimeout(heartbeat)
   clearFrame()
   number.value = 0
-  down = undefined
+  touches.clear()
+  cancelAnimationFrame(scrolling)
+  pendingContext = ''
   menu.value = false
   busy = false
   awaiting = ''
@@ -177,26 +182,35 @@ function measure() {
     fit.value = Math.floor(Math.min(v.clientWidth, (img.naturalWidth * v.clientHeight) / img.naturalHeight))
   }
 }
+function frameContext() {
+  return [state.value, frame.value?.naturalWidth, frame.value?.naturalHeight, info.value?.ticket].join('/')
+}
+function scrollFrame(x: number, y: number) {
+  cancelAnimationFrame(scrolling)
+  scrolling = requestAnimationFrame(() => view.value?.scrollTo(x, y))
+}
 function resize(scale: number) {
-  const scene = view.value,
-    prev = zoom.value
-  zoom.value = Math.max(1, Math.min(4, Math.round(scale * 2) / 2))
-  if (scene) {
-    const x = (scene.scrollLeft + scene.clientWidth / 2) / scene.scrollWidth
-    const y = (scene.scrollTop + scene.clientHeight / 2) / scene.scrollHeight
-    requestAnimationFrame(() => {
-      if (zoom.value !== prev)
-        scene.scrollTo(
-          x * scene.scrollWidth - scene.clientWidth / 2,
-          y * scene.scrollHeight - scene.clientHeight / 2,
-        )
-    })
-  }
+  const img = frame.value,
+    scene = view.value
+  const factor = limitZoom(scale)
+  if (!img || !scene || !img.naturalWidth || !fit.value || zoom.value === factor) return
+  const rect = scene.getBoundingClientRect()
+  const origin = imagePoint(rect, img.getBoundingClientRect(), {
+    x: rect.x + scene.clientWidth / 2,
+    y: rect.y + scene.clientHeight / 2,
+  })
+  zoom.value = factor
+  const width = fit.value * factor
+  const { x, y } = localScroll(origin, width, (width * img.naturalHeight) / img.naturalWidth)
+  scrollFrame(x, y)
 }
 function send(cmd = 'view') {
   if (!socket || socket.readyState !== WebSocket.OPEN || document.hidden || closing.value) return
   if (busy) {
-    if (cmd !== 'view' && !awaiting) awaiting = cmd
+    if (cmd !== 'view' && !awaiting) {
+      awaiting = cmd
+      pendingContext = frameContext()
+    }
     return
   }
   clearTimeout(heartbeat)
@@ -207,7 +221,7 @@ function send(cmd = 'view') {
 function next(changed = false) {
   clearTimeout(timeout)
   busy = false
-  const next = awaiting
+  const next = pendingContext === frameContext() ? awaiting : ''
   awaiting = ''
   if (next) send(next)
   else heartbeat = window.setTimeout(() => send(), changed ? 190 : 540)
@@ -255,32 +269,56 @@ function visibility() {
   if (document.hidden) disconnect()
   else if (active.value) void refresh()
 }
+const coords = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY })
 function gesture(e: PointerEvent) {
-  if (e.button !== 0 || !e.isPrimary) {
-    down = undefined
-    return
+  const scene = view.value,
+    img = frame.value
+  if (e.button !== 0 || !scene || !img?.naturalWidth || !connected.value) return
+  if (img.hasPointerCapture(e.pointerId) === false) {
+    try {
+      img.setPointerCapture(e.pointerId)
+    } catch {
+      /* The pointer has already ended. */
+    }
   }
-  down = { x: e.clientX, y: e.clientY, t: Date.now() }
+  touches.begin(
+    e.pointerId,
+    coords(e),
+    frameContext(),
+    Date.now(),
+    { x: scene.scrollLeft, y: scene.scrollTop },
+    scene.getBoundingClientRect(),
+    img.getBoundingClientRect(),
+    zoom.value,
+  )
+}
+function drag(e: PointerEvent) {
+  const scene = view.value,
+    img = frame.value
+  if (!scene || !img?.naturalHeight || !connected.value) return
+  const delta = touches.move(
+    e.pointerId,
+    coords(e),
+    scene.getBoundingClientRect(),
+    fit.value,
+    img.naturalWidth / img.naturalHeight,
+  )
+  if (!delta) return
+  if ('zoom' in delta && delta.zoom) zoom.value = delta.zoom
+  menu.value = false
+  scrollFrame(delta.x, delta.y)
 }
 function pointer(e: PointerEvent) {
-  const start = down
-  down = undefined
-  if (!start || e.button !== 0 || Math.hypot(start.x - e.clientX, start.y - e.clientY) > 9) return
-  commandAt(menu.value || Date.now() - start.t > 470 ? 'menu' : 'tap', e)
+  const cmd = touches.end(e.pointerId, coords(e), frameContext(), Date.now())
+  if (!cmd || e.button !== 0) return
+  commandAt(menu.value ? 'menu' : cmd, e)
   menu.value = false
 }
 function commandAt(cmd: string, e: MouseEvent) {
   const img = frame.value
   if (!img || !connected.value) return
-  const r = img.getBoundingClientRect()
-  if (r.width && r.height)
-    send(
-      cmd +
-        ' ' +
-        Math.floor(((e.clientX - r.left) * img.naturalWidth) / r.width) +
-        ' ' +
-        Math.floor(((e.clientY - r.top) * img.naturalHeight) / r.height),
-    )
+  const point = remotePoint(img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight, coords(e))
+  if (point) send(cmd + ' ' + point.x + ' ' + point.y)
 }
 function wheel(e: WheelEvent) {
   if (!e.deltaY || zoom.value > 1 || Date.now() - lastWheel < 130) return
@@ -288,8 +326,15 @@ function wheel(e: WheelEvent) {
   commandAt(e.deltaY < 0 ? 'wheelUp' : 'wheelDown', e)
 }
 function wheelAtCenter(cmd: string) {
-  const img = frame.value
-  if (img) send(cmd + ' ' + Math.round(img.naturalWidth / 2) + ' ' + Math.round(img.naturalHeight / 2))
+  const img = frame.value,
+    scene = view.value
+  if (!img || !scene || !connected.value) return
+  const r = scene.getBoundingClientRect()
+  const point = remotePoint(img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight, {
+    x: r.x + scene.clientWidth / 2,
+    y: r.y + scene.clientHeight / 2,
+  })
+  if (point) send(cmd + ' ' + point.x + ' ' + point.y)
 }
 function accept(status: Status) {
   if (!alive) return
@@ -373,6 +418,7 @@ onMounted(() => {
   }, 1000)
 })
 watch(view, (node, old) => {
+  touches.clear()
   if (old) observer?.unobserve(old)
   if (node) observer?.observe(node)
 })
@@ -541,6 +587,11 @@ onBeforeUnmount(() => {
       </header>
       <div v-if="help" class="tips">
         <h3>Ouvrir et envoyer le masque</h3>
+        <p>
+          Écarte deux doigts pour agrandir Studio et fais glisser l’image pour te déplacer. Touche le
+          pourcentage pour tout voir. Un appui long ouvre le menu du clic droit. Les flèches font défiler la
+          fenêtre sous le centre de l’image.
+        </p>
         <ol>
           <li>
             Sur ton téléphone connecté, ouvre Roblox, puis <b>Plus → Connexion rapide</b>. Saisis le code
@@ -622,11 +673,13 @@ onBeforeUnmount(() => {
               :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
               @load="measure"
               @pointerdown="gesture"
+              @pointermove="drag"
               @pointerup="pointer"
-              @pointercancel="down = undefined"
+              @pointercancel="touches.clear()"
               @contextmenu.prevent="
                 (e) => {
-                  if (e.button === 2) commandAt('menu', e)
+                  if (e.button === 2 && !('pointerType' in e && e.pointerType === 'touch'))
+                    commandAt('menu', e)
                 }
               "
               @wheel.passive="wheel"
@@ -654,8 +707,11 @@ onBeforeUnmount(() => {
           <button class="icon" title="Zoom arrière" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
             <ZoomOut />
           </button>
-          <button class="icon" title="Agrandir" :disabled="zoom >= 4" @click="resize(zoom + 0.5)">
+          <button class="icon" title="Agrandir" :disabled="zoom >= 5" @click="resize(zoom + 0.5)">
             <ZoomIn />
+          </button>
+          <button class="center" title="Recentrer la fenêtre" @click="resize(1)">
+            {{ Math.round(100 * zoom) }} %
           </button>
           <button class="icon" title="Plein écran" @click="expanded = !expanded">
             <Minimize v-if="expanded" /><Maximize v-else />
@@ -917,7 +973,7 @@ onBeforeUnmount(() => {
   max-width: none;
   display: block;
   cursor: crosshair;
-  touch-action: pan-x pan-y pinch-zoom;
+  touch-action: none;
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
 }
@@ -944,6 +1000,18 @@ onBeforeUnmount(() => {
 }
 .toolbar button {
   white-space: nowrap;
+}
+.toolbar .center {
+  font-variant-numeric: tabular-nums;
+  min-width: 57px;
+  padding-inline: 5px;
+}
+@media (pointer: coarse) {
+  .desk .toolbar button {
+    min-width: 40px;
+    min-height: 40px;
+    flex-shrink: 0;
+  }
 }
 @media (max-width: 760px), (max-height: 520px) {
   .remote.active {
