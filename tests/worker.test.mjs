@@ -1607,3 +1607,45 @@ test('long absences keep only a service installation receipt, never exposed in a
     await server.dispose()
   }
 }, 12000)
+test('a calendar open on a second device cannot overwrite a more recent change, even after moving back to the same date', async () => {
+  const server = await testServer()
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const other = readCookie(await send('login', { code: owner }, {}, '', server))
+    const call = (name, body) => json(name, body, {}, c, server)
+    await call('profile', ugcProfile)
+    const due = Date.now() + 3600_000
+    const original = await call('jobs', { ...newJob(), draft: true })
+    const id = original.id
+    expect(original.revision).toBe(1)
+    const first = await call('jobs', { action: 'launch', id, due, expectedRevision: original.revision })
+    const second = await call('jobs', {
+      action: 'reschedule',
+      id,
+      due: due + 3600_000,
+      expectedRevision: first.revision,
+    })
+    const last = await call('jobs', { action: 'reschedule', id, due, expectedRevision: second.revision })
+    expect(last.revision).toBe(4)
+    for (const action of ['cancel', 'reschedule', 'launch']) {
+      const attempt = await send(
+        'jobs',
+        { action, id, due: due + 1800_000, expectedRevision: first.revision },
+        {},
+        other,
+        server,
+      )
+      expect(attempt.status).toBe(409)
+    }
+    expect((await call('jobs')).find((j) => j.id === id)).toMatchObject({
+      step: 'scheduled',
+      due,
+      revision: last.revision,
+    })
+    expect((await call('jobs', { id, action: 'cancel', expectedRevision: last.revision })).step).toBe(
+      'cancelled',
+    )
+  } finally {
+    await server.dispose()
+  }
+})

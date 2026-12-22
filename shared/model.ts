@@ -114,6 +114,7 @@ export type JobMilestone = {
   version?: string
 }
 export type Job = {
+  revision?: number
   history?: JobMilestone[]
   saving?: WriteStage
   uncertain?: boolean

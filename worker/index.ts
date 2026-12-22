@@ -1233,6 +1233,7 @@ export class Studio extends DurableObject<Env> {
       .map((x) => JSON.parse(x.v) as Job)
   }
   saveJob(job: Job) {
+    job.revision = (job.revision || 0) + 1
     const previous = job.history?.at(-1)?.step
     milestone(job)
     this.sql.exec(
@@ -1420,6 +1421,7 @@ export class Studio extends DurableObject<Env> {
         (row.current === 'draft' || row.current === 'scheduled') &&
           j.step === row.current &&
           j.due === row.due &&
+          (row.expectedRevision === undefined || row.expectedRevision === (j.revision || 0)) &&
           !j.started &&
           !j.task &&
           !j.op &&
@@ -1468,6 +1470,12 @@ export class Studio extends DurableObject<Env> {
       j = this.newJob(p, b, now, jobs)
     } else {
       check(j && j.profile === p.id, 'Préparation introuvable.', 404)
+      if (['launch', 'reschedule', 'cancel'].includes(b.action))
+        check(
+          b.expectedRevision === undefined || b.expectedRevision === (j.revision || 0),
+          'La préparation a changé. Ferme cette fenêtre et vérifie la nouvelle date dans la file.',
+          409,
+        )
       if (b.action === 'launch') {
         if (j.geometry && !j.mesh) check(p.secrets.mesh, meshAccess)
         check(
@@ -1509,7 +1517,10 @@ export class Studio extends DurableObject<Env> {
         check(j.step === 'draft' || j.step === 'scheduled' || j.step === 'error', 'Cet envoi est déjà parti.')
         j.step = 'cancelled'
       } else if (b.action === 'reschedule') {
-        check(j.step === 'scheduled' && b.due !== undefined, 'Ce masque n’est plus programmé.')
+        check(
+          j.step === 'scheduled' && !j.started && !j.task && !j.op && b.due !== undefined,
+          'Ce masque n’est plus programmé.',
+        )
         j.due = j.next = dueTime(b.due, now)
       } else if (b.action === 'retry') {
         check(j.step === 'error')

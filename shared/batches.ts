@@ -26,7 +26,13 @@ export type BatchPlan = {
   place: string
   universe: string
   action: 'draft' | 'now' | 'later'
-  items: { id: string; current: 'scheduled' | 'draft'; due: number; next?: number }[]
+  items: {
+    id: string
+    current: 'scheduled' | 'draft'
+    due: number
+    next?: number
+    expectedRevision?: number
+  }[]
 }
 export const paceOptions: { value: StepTime; label: string }[] = [
   { value: 'together', label: 'À la suite' },

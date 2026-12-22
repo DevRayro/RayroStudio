@@ -82,7 +82,7 @@ async function apply() {
           (!next || !Number.isSafeInteger(next) || next <= now || next > now + 366 * 86400000)
         )
           throw Error('Chaque date doit exister et se situer dans les 366 prochains jours.')
-        return { id: j.id, current: j.step, due: j.due, next }
+        return { id: j.id, current: j.step, due: j.due, next, expectedRevision: j.revision || 0 }
       })
       const { id, place, universe } = props.profile
       stored.value = {

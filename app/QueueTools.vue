@@ -14,12 +14,19 @@ import {
 } from './queue'
 import { download, notify, stamp, editBatch, jobThumbnail } from './state'
 import PlanBatch from './PlanBatch.vue'
+import Planning from './Planning.vue'
 import { deviceZone, zoneStamp } from '../shared/time'
 
 const filter = defineModel<QueueFilter>({ required: true })
 const props = defineProps<{ jobs: Job[]; profile: Profile; list: ReturnType<typeof selectJobs> }>()
-const emit = defineEmits<{ reload: []; done: [rows: Job[]] }>()
+const emit = defineEmits<{
+  reload: []
+  done: [rows: Job[]]
+  reschedule: [job: Job, zone: string]
+  choose: [day: string, zone: string]
+}>()
 const planning = ref(false)
+const calendar = ref(false)
 const states = computed(() =>
   (Object.keys(queueLabels) as QueueGroup[]).filter((s) => props.list.counts[s] || s === filter.value.state),
 )
@@ -113,10 +120,21 @@ function reload() {
         <small>Prochaine préparation · {{ zone }}</small>
         <b>{{ zoneStamp(list.next.due, zone, true) }} · {{ list.next.name }}</b>
       </div>
+      <button class="reveal" :aria-expanded="calendar" @click="calendar = !calendar">
+        <CalendarClock />{{ calendar ? 'Masquer le planning' : 'Voir le planning' }}
+      </button>
       <button title="Exporter les préparations affichées au format iCalendar" @click="exportCalendar">
         <CalendarPlus />Calendrier (.ics)
       </button>
     </div>
+    <Planning
+      v-if="calendar && future.length"
+      :jobs="future"
+      :preferred="zone"
+      :filtered="!!(filter.batch || filter.query)"
+      @reschedule="(j, z) => emit('reschedule', j, z)"
+      @choose="(d, z) => emit('choose', d, z)"
+    />
     <div class="batch stack tight" v-if="batch.length">
       <div class="row between">
         <b><Layers3 /> Série de {{ batch.length }} masque{{ batch.length > 1 ? 's' : '' }}</b>
@@ -186,6 +204,9 @@ function reload() {
   flex-basis: 160px;
   overflow-wrap: anywhere;
 }
+.next .reveal {
+  color: #553bd0;
+}
 .batch b svg {
   color: var(--purple);
   margin-right: 5px;
@@ -213,6 +234,11 @@ function reload() {
   .next button {
     font-size: 12px;
     padding-inline: 8px;
+    flex-grow: 1;
+    justify-content: center;
+  }
+  .next .grow {
+    flex-basis: 100%;
   }
 }
 @media (max-width: 374px) {

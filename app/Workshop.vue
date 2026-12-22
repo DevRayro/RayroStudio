@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ScheduleField from './ScheduleField.vue'
+import { prepareOn } from './planning'
 import { deviceZone, localInput, occurrences, zoneStamp } from '../shared/time'
 
 import { computed, ref, shallowRef, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
@@ -623,13 +624,28 @@ async function toggleArchive(j: Job) {
     notify(e)
   }
 }
-function open(mode: string, j?: Job) {
+function startOn(day: string, selection: string) {
+  if (pending.value || busy.value) {
+    view.value = 'new'
+    windowTop()
+    notify('Vérifie l’envoi en cours avant de choisir une autre date.')
+    return
+  }
+  zone.value = selection
+  second.value = false
+  date.value = prepareOn(day, selection)
+  schedule.value = true
+  view.value = 'new'
+  windowTop()
+  notify('Date choisie · ' + day.split('-').reverse().join('/') + '. Vérifie l’heure dans le formulaire.')
+}
+function open(mode: string, j?: Job, selection?: string) {
   target.value = j
   itemId.value = ''
   verified.value = undefined
   err.value = recover.value = ''
   confirm.value = false
-  targetZone.value = groupZone.value
+  targetZone.value = selection || groupZone.value
   const proposed = j && j.due > Date.now() ? j.due : Date.now() + 3600000
   targetDate.value = localInput(proposed, targetZone.value)
   targetSecond.value =
@@ -685,6 +701,9 @@ async function act() {
       const data = {
         id: target.value!.id,
         action: action.value,
+        expectedRevision: ['launch', 'cancel', 'reschedule'].includes(action.value)
+          ? target.value?.revision || 0
+          : undefined,
         version: target.value?.verifiedVersion,
         marketId: verified.value?.id,
         acceptName: verified.value?.name,
@@ -703,6 +722,7 @@ async function act() {
     action.value = ''
   } catch (e) {
     err.value = (e as Error).message
+    if ((e as { status?: number }).status === 409) await refresh()
   } finally {
     busy.value = false
   }
@@ -1077,6 +1097,8 @@ watch(itemId, () => {
         v-model="filters"
         @reload="refresh"
         @done="planned"
+        @reschedule="(j, z) => open('reschedule', j, z)"
+        @choose="startOn"
       />
       <div
         v-if="!visible.length && (filters.query || filters.state !== 'all' || filters.batch)"
