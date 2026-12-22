@@ -124,7 +124,7 @@ export async function catalogue(group: string) {
 export async function product(id: string): Promise<Product> {
   const [x, m] = await Promise.all([
     remote('https://economy.roblox.com/v2/assets/' + numeric(id) + '/details', {}, 'Objet du catalogue'),
-    images([id]),
+    images([id]).catch(() => ({}) as Record<string, string>),
   ])
   check(String(x.AssetId) === id && x.Name, 'Objet indisponible.')
   return {

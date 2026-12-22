@@ -93,6 +93,7 @@ import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
+import Finder from './Finder.vue'
 import type { MaskShot } from './sequence'
 
 const group = profile.value
@@ -612,7 +613,12 @@ function baseItem(p: Picked, kind: EditItem['mode']): EditItem {
     angle: 0,
   }
 }
-async function applyTo(c: Clip, p: Picked, method: string) {
+async function checkWearable(p: Product) {
+  if (!editing || profile.value.id !== group.id) throw Error('Profil modifié. Rouvre la recherche.')
+  const probe = JSON.parse(JSON.stringify(current.value)) as Clip
+  await applyTo(probe, allItems.value.find((x) => x.id === p.id) || p, 'auto', true)
+}
+async function applyTo(c: Clip, p: Picked, method: string, previewOnly = false) {
   const torso = torsoById.get(p.id)
   if (torso && method !== 'poster') {
     c.torso = torso
@@ -623,7 +629,11 @@ async function applyTo(c: Clip, p: Picked, method: string) {
     throw Error('Ce torse ne fait pas partie des modèles R6 disponibles.')
   const layer = r6Layer[p.kind]
   if (layer && method !== 'poster') {
-    const { clothing } = await import('./wardrobe')
+    const { clothing, clothingPng } = await import('./wardrobe')
+    if (previewOnly) {
+      await clothingPng(p)
+      return
+    }
     const entry = await clothing(p)
     if (layer === 'face') {
       c.face = entry
@@ -662,7 +672,7 @@ async function applyTo(c: Clip, p: Picked, method: string) {
   if (items.length >= 24) throw Error('Il y a déjà 24 objets sur cette tenue.')
   c.items = [...items, entry]
 }
-async function importItem(chosen?: Picked) {
+async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
   if (adding.value) return
   if (current.value.card) {
     notify('Choisis une tenue dans la timeline pour équiper un objet.', true)
@@ -674,7 +684,7 @@ async function importItem(chosen?: Picked) {
   editorErr.value = ''
   failures.value = []
   const target = current.value,
-    method = mode.value
+    method = forceEquip ? 'auto' : mode.value
   const next = JSON.parse(JSON.stringify(target)) as Clip
   const original = JSON.stringify(target)
   const problems: string[] = []
@@ -690,7 +700,13 @@ async function importItem(chosen?: Picked) {
     }
   }
   try {
-    if (chosen) await addItem(chosen)
+    if (Array.isArray(chosen)) {
+      for (const piece of chosen) {
+        if (!editing || profile.value.id !== group.id)
+          throw Error('Ajout interrompu après le changement de page.')
+        await addItem(allItems.value.find((x) => x.id === piece.id) || piece)
+      }
+    } else if (chosen) await addItem(chosen)
     else
       for (const input of sources(link.value)) {
         if (!editing || profile.value.id !== group.id)
@@ -754,7 +770,7 @@ async function importItem(chosen?: Picked) {
     if (count) {
       Object.assign(target, next)
       selectedObject.value = ''
-      if (!problems.length) link.value = ''
+      if (!chosen && !problems.length) link.value = ''
       remember()
       if (innerWidth <= 860 && !problems.length)
         document.querySelector('.monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -1210,7 +1226,7 @@ onUnmounted(() => {
             v-model="link"
             ref="linkField"
             aria-label="Lien ou ID Roblox"
-            placeholder="Liens, ID ou profil Roblox"
+            placeholder="Liens, ID ou @pseudo"
             maxlength="4096"
             :disabled="adding"
             @input="editorErr = ''"
@@ -1260,9 +1276,22 @@ onUnmounted(() => {
             Tenues
           </button>
         </div>
+        <button
+          v-if="source === 'catalog'"
+          class="finder"
+          :disabled="adding || !!current.card"
+          @click="
+            () => {
+              pause()
+              modal = 'finder'
+            }
+          "
+        >
+          <Search />Rechercher sur Roblox
+        </button>
         <div class="searchBox" v-if="source === 'catalog'">
           <Search /><input
-            placeholder="Chercher un objet…"
+            placeholder="Filtrer ma collection…"
             v-model="search"
             type="search"
             aria-label="Chercher un objet"
@@ -1922,6 +1951,19 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+    <Finder
+      v-if="modal === 'finder'"
+      :verify="checkWearable"
+      :initial="search"
+      @close="close"
+      @pick="
+        (items) => {
+          close()
+          mode = 'auto'
+          importItem(items, true)
+        }
+      "
+    />
     <MaskSeries
       v-if="modal === 'series'"
       :initial="initialSeries"
@@ -2055,6 +2097,15 @@ onUnmounted(() => {
 }
 .library .url button {
   padding: 10px;
+}
+.library .finder {
+  color: var(--purple);
+  background: var(--light);
+  border-color: transparent;
+  min-height: 39px;
+}
+.library .finder:hover {
+  border-color: #b9abfa;
 }
 .issues {
   overflow-y: auto;

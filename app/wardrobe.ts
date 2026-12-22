@@ -40,12 +40,15 @@ async function image(id: string) {
     URL.revokeObjectURL(src)
   }
 }
-export async function clothing(p: Product) {
+export async function clothingPng(p: Product) {
   const id = imageReference(model(await source(p.id)), p.kind)
   const raw = await source(id)
   const type = new DataView(raw).getUint16(0)
   const fileType = type === 0x8950 ? 'image/png' : type === 0xffd8 ? 'image/jpeg' : 'image/webp'
-  const img = await png(new File([raw], 'Roblox', { type: fileType }))
+  return png(new File([raw], 'Roblox', { type: fileType }))
+}
+export async function clothing(p: Product) {
+  const img = await clothingPng(p)
   return { file: await file(img), name: p.name, id: p.id, price: p.price, thumb: p.image }
 }
 

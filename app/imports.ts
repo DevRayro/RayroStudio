@@ -1,11 +1,17 @@
 import { robloxId, isId } from '../shared/model'
-export type Source = { type: 'avatar' | 'outfit' | 'item'; id: string }
+import { validUsername } from '../shared/finder'
+export type Source = { type: 'avatar' | 'outfit' | 'item' | 'username'; id: string }
 export function sources(input: string): Source[] {
   const results: Source[] = []
   for (const s of input
     .trim()
     .split(/[\s,;]+/)
     .filter(Boolean)) {
+    if (s.startsWith('@') && validUsername(s.slice(1))) {
+      if (!results.some((x) => x.type === 'username' && x.id.toLowerCase() === s.slice(1).toLowerCase()))
+        results.push({ type: 'username', id: s.slice(1) })
+      continue
+    }
     const shortcut = s.match(/^(avatar|outfit):(\d+)$/i)
     const user =
       shortcut?.[1].toLowerCase() === 'avatar'

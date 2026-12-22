@@ -261,6 +261,7 @@ select {
 .searchLine select,
 .plan select,
 .lotGrid select,
+.discovery select,
 .builder select {
   appearance: none;
   -webkit-appearance: none;

@@ -53,6 +53,7 @@ import {
   latest,
 } from './roblox'
 import { readAsset, wardrobe } from './library'
+import { namedAvatar, searchItems } from './finder'
 import { texturePng } from './texture'
 import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
 
@@ -594,7 +595,16 @@ export class Studio extends DurableObject<Env> {
       }
       return reply(this.desktopStatus(p, session))
     }
+    if (path === 'finder' && post) return reply(await searchItems(await jsonBody(req, 1800)))
     if (path === 'wardrobe' && !post) {
+      if (q.get('type') === 'username') {
+        const username = limited(q.get('id'), 20, 2)
+        return reply(
+          await this.cached('wardrobe:username:' + username.toLowerCase(), 90000, () =>
+            namedAvatar(username),
+          ),
+        )
+      }
       const id = numeric(q.get('id') || ''),
         type = q.get('type') || 'avatar'
       check(type === 'avatar' || type === 'outfit')
