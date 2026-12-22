@@ -3,6 +3,8 @@ import { fileId, validateFilm } from './project'
 import {
   control,
   duration,
+  placement,
+  preparationLimit,
   forward,
   sealLabel,
   allowance,
@@ -1504,6 +1506,7 @@ export class Studio extends DurableObject<Env> {
     const owned = active?.session === session && active.profile === p.id
     const { remaining, limit, next, minutes } = allowance(this.get<Usage[]>('desktop-history'), now)
     return {
+      serverTime: now,
       supported:
         !!this.env.STUDIO_REMOTE &&
         !!p.secrets.place &&
@@ -1522,6 +1525,9 @@ export class Studio extends DurableObject<Env> {
       ticket: owned ? active.id : undefined,
       stage: owned ? active.step : undefined,
       started: owned ? active.started : undefined,
+      queueUntil:
+        owned && active.phase === 'preparing' && !active.allocatedAt ? active.queueUntil : undefined,
+      allocatedAt: owned ? active.allocatedAt : undefined,
       failed: !active && this.get<string>('desktop-error') === session,
     }
   }
@@ -1542,11 +1548,14 @@ export class Studio extends DurableObject<Env> {
     })
     await this.schedule()
     try {
-      await control(this.env.STUDIO_REMOTE, remote.id)
+      const stopped = await control(this.env.STUDIO_REMOTE, remote.id)
       if (this.get<Desk>('desktop')?.id === remote.id) {
+        const now = Date.now()
+        const allocatedAt =
+          remote.allocatedAt ?? stopped.allocatedAt ?? (stopped.unassigned ? now : undefined)
         this.put(
           'desktop-history',
-          allowance(this.get<Usage[]>('desktop-history'), Date.now(), remote.started).entries,
+          allowance(this.get<Usage[]>('desktop-history'), now, remote.started, allocatedAt).entries,
         )
         this.put('desktop', null)
       }
@@ -1558,15 +1567,22 @@ export class Studio extends DurableObject<Env> {
   async receiveDesktop(row: Desk, result: RemoteResult) {
     const current = this.get<Desk>('desktop')
     if (current?.id !== row.id || current.phase !== 'preparing') return
+    if (current.until <= Date.now()) {
+      this.put('desktop-error', row.session)
+      await this.closeDesktop(current)
+      return
+    }
     if (result.phase === 'ready' && result.expires * 1000 > Date.now()) {
       const sealed = await this.vault.seal(JSON.stringify(result), sealLabel(row))
       const latest = this.get<Desk>('desktop')
-      if (latest?.id === row.id && latest.phase === 'preparing')
+      if (latest?.id === row.id && latest.phase === 'preparing' && latest.until > Date.now())
         this.put('desktop', {
-          ...row,
+          ...latest,
           phase: 'open',
           step: undefined,
           poll: undefined,
+          allocatedAt: result.allocatedAt ?? latest.allocatedAt,
+          queueUntil: undefined,
           sealed,
           until: Math.min(Date.now() + duration, result.expires * 1000),
         })
@@ -1576,7 +1592,16 @@ export class Studio extends DurableObject<Env> {
       result.phase === 'install' ||
       result.phase === 'launch'
     ) {
-      this.put('desktop', { ...row, step: result.phase, poll: Date.now() + 2000 })
+      const allocatedAt = result.allocatedAt ?? current.allocatedAt
+      this.put('desktop', {
+        ...current,
+        step: result.phase,
+        allocatedAt,
+        queueUntil: allocatedAt
+          ? undefined
+          : Math.min(current.started + placement + 30_000, result.expires * 1000),
+        poll: Date.now() + 2000,
+      })
     } else {
       this.put('desktop-error', row.session)
       await this.closeDesktop(row)
@@ -1587,7 +1612,11 @@ export class Studio extends DurableObject<Env> {
     const t = Date.now()
     const status = this.desktopStatus(p, session)
     check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
-    check(status.phase === 'off', 'Une session est déjà ouverte. Reprends-la sur ton appareil.', 409)
+    check(
+      status.phase === 'off' && !this.get<Desk>('desktop'),
+      'Une session est déjà ouverte ou en cours de fermeture.',
+      409,
+    )
     check(
       status.remaining >= status.minutes,
       'Crédit de temps insuffisant pour ouvrir une nouvelle session.',
@@ -1638,7 +1667,7 @@ export class Studio extends DurableObject<Env> {
     )
     check(
       this.sql
-        .exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, t + duration + 210000)
+        .exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, t + duration + preparationLimit)
         .toArray().length,
       'Reconnecte cet appareil avant de démarrer Studio.',
       401,
@@ -1651,7 +1680,8 @@ export class Studio extends DurableObject<Env> {
       items,
       started: t,
       phase: 'preparing',
-      until: t + 210000,
+      until: t + preparationLimit,
+      queueUntil: t + placement,
     }
     // Nothing may yield between checking the one-session lock and acquiring it.
     this.put('desktop', row)

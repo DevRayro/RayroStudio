@@ -1,5 +1,13 @@
 import { it, expect } from 'vitest'
-import { Gesture, remotePoint, limitZoom, imagePoint, localScroll } from '../app/studioGesture'
+import {
+  addressed,
+  magnify,
+  Gesture,
+  remotePoint,
+  limitZoom,
+  imagePoint,
+  localScroll,
+} from '../app/studioGesture'
 const scene = { x: 0, y: 100, width: 390, height: 600 }
 const image = { x: 0, y: 205, width: 390, height: 390 }
 const center = { x: 195, y: 400 }
@@ -44,4 +52,35 @@ it('never sends a tap after returning from a pan, cancellation or window change'
   expect(g.end(1, center, 'login', 1690)).toBe('menu')
   open(g)
   expect(g.end(1, center, 'login', 9000)).toBeUndefined()
+})
+
+it('prevents commands from targeting a window that has not been painted or is no longer visible', () => {
+  expect(addressed('view', 0, undefined)).toBe('view')
+  expect(addressed('browser', 0, undefined)).toBe('browser')
+  expect(addressed('open', 0, undefined)).toBe('open')
+  expect(addressed('tap 5 5', 0, 0)).toBe('')
+  expect(addressed('menu 8 9', 11, 10)).toBe('')
+  expect(addressed('description 4', 11, undefined)).toBe('')
+  expect(addressed('description 4', 11, 11)).toBe('@11 description 4')
+  expect(addressed('enter', 11, 11)).toBe('@11 enter')
+  expect(addressed('tap 2 3', undefined, undefined)).toBe('tap 2 3')
+})
+it('can enlarge a small Windows dialog with a single local command and a six percent margin', () => {
+  const box = magnify([600, 300, 720, 660], 1920, 1080, 390, 390, 600)!
+  expect(box.zoom).toBe(2.51)
+  expect(box.x).toBeCloseTo(294.45)
+  expect(box.y).toBeCloseTo(21.2)
+  expect(magnify([0, 0, 1920, 1080], 1920, 1080, 390, 390, 600)).toBeUndefined()
+  expect(magnify([0, 0, 140, 110], 1920, 1080, 390, 390, 600)).toEqual({ zoom: 5, x: 0, y: 0 })
+  for (const invalid of [
+    undefined,
+    [],
+    [0, 0, 0, 24],
+    [0, 0, 20, 20],
+    [-2, 1, 160, 50],
+    [1000, 0, 1200, 900],
+    [0, 0, 400, 0.5],
+  ]) {
+    expect(magnify(invalid, 1920, 1080, 390, 390, 600)).toBeUndefined()
+  }
 })

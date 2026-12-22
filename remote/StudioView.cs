@@ -33,7 +33,13 @@ public sealed class StudioView {
     DateTime lastText = DateTime.MinValue;
     DateTime lastTap = DateTime.MinValue;
     bool selected;
+    string marker;
+    int launches;
     Rectangle last;
+    Rectangle lastDialog;
+    IntPtr lastWindow;
+    int generation;
+    bool stale;
     byte[] prior;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -82,15 +88,17 @@ public sealed class StudioView {
         if ((DateTime.UtcNow - lastOpen).TotalSeconds < 22) return;
         lastOpen = DateTime.UtcNow;
         selected = false;
+        // A prior successful launch must never mark a failed re-open as ready.
+        marker = Home + "status-" + (++launches).ToString() + ".log";
         Process.Start(new ProcessStartInfo {
             FileName = executable, WorkingDirectory = Home, UseShellExecute = false,
-            Arguments = @"--task RunScript --localPlaceFile C:\Rayro\atelier.rbxlx --runScriptFile C:\Rayro\select.luau --outputFile C:\Rayro\status.log"
+            Arguments = @"--task RunScript --localPlaceFile C:\Rayro\atelier.rbxlx --runScriptFile C:\Rayro\select.luau --outputFile " + marker
         }).Dispose();
     }
     bool IsSelected() {
         if (!selected) {
             try {
-                using (var file = File.Open(Home + "status.log", FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var file = File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 using (var reader = new StreamReader(file)) {
                     string line;
                     while ((line = reader.ReadLine()) != null)
@@ -112,9 +120,29 @@ public sealed class StudioView {
         }
     }
 
+    static Rectangle Dialog(IntPtr window) {
+        Rect r;
+        if (window == IntPtr.Zero || IsIconic(window) || !GetWindowRect(window, out r)) return Rectangle.Empty;
+        return Rectangle.Intersect(Screen.PrimaryScreen.Bounds, Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom));
+    }
+    // Targets are tied to the exact foreground window and its last position.
+    // No OS window identifiers or window titles are exposed to the phone.
+    bool Current(HashSet<int> ids) {
+        return !last.IsEmpty && lastWindow != IntPtr.Zero && lastWindow == GetForegroundWindow()
+            && Belongs(lastWindow, ids) && !lastDialog.IsEmpty && lastDialog == Dialog(lastWindow);
+    }
+    void Forget() {
+        last = Rectangle.Empty;
+        lastDialog = Rectangle.Empty;
+        lastWindow = IntPtr.Zero;
+    }
     // Only draw the visible parts of windows owned by the verified executable.
     // Do not display the surrounding Windows desktop even during startup.
     byte[] Frame(HashSet<int> ids) {
+        var top = GetForegroundWindow();
+        if (!Belongs(top,ids)) return null;
+        var front = Dialog(top);
+        if (front.IsEmpty) return null;
         var screen = Screen.PrimaryScreen.Bounds;
         var area = Rectangle.Empty;
         using (var visible = new Region()) using (var hidden = new Region()) {
@@ -149,10 +177,13 @@ public sealed class StudioView {
                     if (r.Width > 0 && r.Height > 0)
                         g.CopyFromScreen(r.Left,r.Top,r.Left-area.Left,r.Top-area.Top,r.Size);
                 }
-                if (!Belongs(GetForegroundWindow(), ids)) return null;
+                if (GetForegroundWindow() != top || front != Dialog(top)) return null;
                 using (var output = new MemoryStream()) using (var opts = new EncoderParameters(1)) {
                     opts.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 76L);
                     bmp.Save(output, jpeg, opts);
+                    if (area != last || top != lastWindow || front != lastDialog) generation++;
+                    lastWindow = top;
+                    lastDialog = front;
                     last = area;
                     return output.ToArray();
                 }
@@ -184,7 +215,13 @@ public sealed class StudioView {
             }
             return;
         }
-        if (last.IsEmpty || !Belongs(GetForegroundWindow(), ids)) return;
+        // Each command carries the generation of the image that the user
+        // actually saw. A click on a closed or moved dialog is discarded.
+        int split = msg.IndexOf(' ');
+        int target;
+        if (split < 2 || msg[0] != '@' || !Int32.TryParse(msg.Substring(1,split-1), out target) ||
+            target != generation || !Current(ids)) { stale = true; return; }
+        msg = msg.Substring(split+1);
         // A button can paste one of the prepared values. Only accept an
         // explicit number for a multi-mask workspace. Never accept text.
         int index = 0;
@@ -213,7 +250,7 @@ public sealed class StudioView {
                 if (String.IsNullOrEmpty(text)) return;
                 Clipboard.SetText(text);
                 try {
-                    if (Belongs(GetForegroundWindow(), ids)) SendKeys.SendWait("^a^v");
+                    if (Current(ids)) SendKeys.SendWait("^a^v");
                     Thread.Sleep(180);
                 } finally { Clipboard.Clear(); }
                 return;
@@ -226,7 +263,7 @@ public sealed class StudioView {
         if (!Belongs(WindowFromPoint(point), ids)) return;
         SetCursorPos(point.X,point.Y);
         Thread.Sleep(20);
-        if (!Belongs(WindowFromPoint(point), ids) || !Belongs(GetForegroundWindow(),ids)) return;
+        if (!Belongs(WindowFromPoint(point), ids) || !Current(ids)) { stale = true; return; }
         if ((DateTime.UtcNow - lastTap).TotalMilliseconds < 90) return;
         lastTap = DateTime.UtcNow;
         switch (a[0]) {
@@ -251,7 +288,7 @@ public sealed class StudioView {
     }
     void Stream(WebSocket socket) {
         prior = null;
-        last = Rectangle.Empty;
+        Forget();
         var storage = new ArraySegment<byte>(new byte[80]);
         while (socket.State == WebSocketState.Open && DateTime.UtcNow < ends) {
             WebSocketReceiveResult result;
@@ -271,16 +308,23 @@ public sealed class StudioView {
                 ids.UnionWith(edge);
                 ids.UnionWith(Processes(keyboard));
             }
+            stale = false;
             if (cmd != "view") {
                 Input(cmd,ids);
                 Thread.Sleep(98);
             }
+            int before = generation;
             var frame = Frame(ids);
-            bool updated = frame != null && (prior == null || prior.Length != frame.Length || !prior.SequenceEqual(frame));
+            if (frame == null) Forget();
+            bool updated = frame != null && (before != generation || stale || prior == null || prior.Length != frame.Length || !prior.SequenceEqual(frame));
             bool edgeActive = Belongs(GetForegroundWindow(), edge);
             string state = edgeActive ? (inBrowser ? "browser" : "signin") :
                 frame == null ? (ids.Count == 0 ? "starting" : "waiting") : IsSelected() ? "ready" : "visible";
-            var control = json.Serialize(new { state = state, image = updated });
+            var dialog = Rectangle.Intersect(last, lastDialog);
+            int[] panel = dialog.Width < 64 || dialog.Height < 48 ? null :
+                new int[] { dialog.Left - last.Left, dialog.Top - last.Top, dialog.Width, dialog.Height };
+            var control = json.Serialize(new { state = state, image = updated, context = frame == null ? 0 : generation,
+                panel = panel, stale = stale });
             Send(socket, System.Text.Encoding.ASCII.GetBytes(control), WebSocketMessageType.Text);
             if (updated) Send(socket, frame, WebSocketMessageType.Binary);
             prior = frame;

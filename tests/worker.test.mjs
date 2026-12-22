@@ -51,11 +51,12 @@ async function fake(req) {
     remoteCalls.push(command)
     if (command.action === 'stop') return good({ stopped: true })
     if (command.action === 'start')
-      return good({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 720 })
+      return good({ phase: 'waiting', expires: Math.floor(Date.now() / 1000) + 360 })
     await new Promise((resolve) => setTimeout(resolve, 35))
     return good({
       url: 'https://test.w.modal.host',
       token: remoteAccess,
+      allocatedAt: Math.floor(Date.now() / 1000) - 1,
       expires: Math.floor(Date.now() / 1000) + 719,
     })
   }
@@ -310,15 +311,22 @@ test('disposable Studio is bound to the initiating browser, validates the file a
   ])
   expect(both.map((r) => r.status).sort()).toEqual([200, 409])
   expect(await json('desktop')).toMatchObject({ phase: 'preparing', stage: 'waiting' })
+  const pendingDesk = await json('desktop')
+  expect(pendingDesk.queueUntil - pendingDesk.serverTime).toBeGreaterThan(350000)
+  expect(pendingDesk.until - pendingDesk.started).toBeGreaterThan(360000)
   await new Promise((resolve) => setTimeout(resolve, 2200))
   expect((await json('desktop', undefined, {}, second)).phase).toBe('occupied')
   expect(remoteCalls).toHaveLength(1)
   const status = await json('desktop')
   expect(status.phase).toBe('open')
+  expect(status.queueUntil).toBeUndefined()
+  expect(status.allocatedAt).toBeLessThan(status.serverTime)
+  expect(status.until - status.serverTime).toBeLessThanOrEqual(720000)
   expect(JSON.stringify(status)).not.toContain(remoteAccess)
   expect(JSON.stringify(status)).not.toContain(remoteSigning)
   expect(await json('desktop', undefined, {}, second)).toMatchObject({ phase: 'occupied' })
   expect((await json('desktop', undefined, {}, second)).ticket).toBeUndefined()
+  expect((await json('desktop', undefined, {}, second)).allocatedAt).toBeUndefined()
   expect((await send('desktop/socket')).status).toBe(403)
   expect(
     (await send('desktop/socket', undefined, { origin: 'https://unrelated.example', upgrade: 'websocket' }))

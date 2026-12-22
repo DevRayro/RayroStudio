@@ -19,7 +19,7 @@ app = modal.App(APP)
 data = modal.Dict.from_name("rayro-studio-once", create_if_missing=True)
 # Only source files are mounted. The Windows guests never get the control secret.
 image = modal.Image.debian_slim(python_version="3.11")
-for file in ("guest.py", "install.ps1", "start.ps1", "StudioView.cs", "select.luau", "plugin.luau", "atelier.rbxlx"):
+for file in ("guest.py", "windows_lifecycle.py", "install.ps1", "start.ps1", "StudioView.cs", "select.luau", "plugin.luau", "atelier.rbxlx"):
     image = image.add_local_file(root / file, "/opt/studio/" + file)
 
 
@@ -31,9 +31,12 @@ def authorized(headers, body):
     return hmac.compare_digest(expected.hexdigest().encode(), headers.get(b"x-rayro-signature", b""))
 
 
-def report(sid, phase, expires):
+def report(sid, phase, expires, allocated_at=None):
     """No connection secret, profile data or accessory in the progress table."""
-    data.put("stage:" + sid, {"phase": phase, "expires": expires})
+    status = {"phase": phase, "expires": expires}
+    if allocated_at is not None:
+        status["allocatedAt"] = allocated_at
+    data.put("stage:" + sid, status)
     print("Windows:", phase, flush=True)
 
 
@@ -41,20 +44,23 @@ def closed(sid):
     return bool(data.get("closed:" + sid, False))
 
 
-@app.function(image=image, min_containers=0, max_containers=1, timeout=360,
+@app.function(image=image, min_containers=0, max_containers=1, timeout=615,
               scaledown_window=8, memory=384, cpu=0.25)
 def provision(command, requested):
     sys.path.insert(0, "/opt/studio")
     from guest import files, run, LIMIT
+    from windows_lifecycle import allocated, window_times, INSTALL_SECONDS, QUEUE_SECONDS
 
     sid = command["session"]
     name = "studio-" + sid
-    deadline = requested + LIMIT
+    deadline = requested + QUEUE_SECONDS
+    started = None
+    cutoff = deadline
     box = None
     ready = False
 
     def cancelled():
-        return closed(sid) or time.time() > requested + 195
+        return closed(sid) or time.time() >= cutoff
 
     try:
         if cancelled():
@@ -73,23 +79,33 @@ def provision(command, requested):
             timeout=LIMIT,
             include_oidc_identity_token=False,
         )
+        # A newly created Sandbox may have an ID while still waiting for EU
+        # capacity. Do not send files, start the installer or spend the user's
+        # twelve minutes before the VM is assigned and running.
+        state = allocated(box, requested, lambda: closed(sid),
+                          lambda: report(sid, "windows", deadline))
+        if state is None:
+            return
+        started, deadline = window_times(state, LIMIT, requested)
+        cutoff = min(started + INSTALL_SECONDS, deadline)
         if cancelled():
             return
-        deadline = int(time.time()) + LIMIT
-        report(sid, "windows", deadline)
+        report(sid, "windows", deadline, started)
         prepare = box.exec("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                            "New-Item -ItemType Directory -Force -Path C:/Rayro | Out-Null", timeout=35)
         if prepare.wait() != 0 or cancelled():
             return
-        report(sid, "install", deadline)
+        report(sid, "install", deadline, started)
         process = run(box, payload)
         for line in process.stdout:
             if "Studio signature confirmed" in line:
-                report(sid, "launch", deadline)
+                if cancelled():
+                    return
+                report(sid, "launch", deadline, started)
             if "Studio view ready" in line:
                 if cancelled():
                     return
-                report(sid, "ready", deadline)
+                report(sid, "ready", deadline, started)
                 ready = not closed(sid)
                 return
     except Exception as exc:
@@ -101,11 +117,12 @@ def provision(command, requested):
                     box.terminate(wait=True)
                 except modal.exception.NotFoundError:
                     pass
-            report(sid, "closed" if closed(sid) else "failed", deadline)
+            report(sid, "closed" if closed(sid) else "failed", deadline, started)
 
 
 def execute(command):
     from guest import files, session_id, LIMIT
+    from windows_lifecycle import QUEUE_SECONDS
     sid = command.get("session")
     if not session_id(sid):
         return 400, {}
@@ -115,11 +132,13 @@ def execute(command):
         # Set the tombstone first, including if the background request hasn't
         # received its VM yet. Provision checks again immediately after creation.
         data.put("closed:" + sid, True)
+        status = data.get("stage:" + sid, {}) or {}
         try:
             modal.Sandbox.from_name(APP, name).terminate(wait=True)
         except modal.exception.NotFoundError:
             pass
-        return 200, {"stopped": True}
+        return 200, {"stopped": True, "allocatedAt": status.get("allocatedAt"),
+                     "unassigned": status.get("phase") == "waiting"}
     if action == "status":
         state = data.get("stage:" + sid, None)
         if closed(sid) or not state or state["expires"] < time.time():
@@ -142,7 +161,7 @@ def execute(command):
     except (ValueError, KeyError, TypeError):
         return 400, {}
     requested = int(time.time())
-    initial = {"phase": "waiting", "expires": requested + LIMIT}
+    initial = {"phase": "waiting", "expires": requested + QUEUE_SECONDS}
     if closed(sid) or not data.put("stage:" + sid, initial, skip_if_exists=True):
         return 409, {}
     provision.spawn(command, requested)

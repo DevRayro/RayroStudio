@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import {
   Monitor,
+  Scan,
   Power,
   ZoomIn,
   ZoomOut,
@@ -27,7 +28,7 @@ import {
   Play,
 } from '@lucide/vue'
 import { api, fileUrl, stamp, template, textureUrl } from './state'
-import { Gesture, limitZoom, remotePoint, imagePoint, localScroll } from './studioGesture'
+import { Gesture, limitZoom, remotePoint, imagePoint, localScroll, addressed, magnify } from './studioGesture'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 type Status = {
@@ -43,6 +44,9 @@ type Status = {
   minutes: number
   next?: number
   started?: number
+  serverTime?: number
+  allocatedAt?: number
+  queueUntil?: number
   failed?: boolean
   stage?: 'waiting' | 'windows' | 'install' | 'launch'
 }
@@ -62,6 +66,7 @@ const info = ref<Status>(),
   launching = ref(false),
   closing = ref(false),
   trouble = ref('')
+let clockDelta = 0
 const now = ref(Date.now()),
   help = ref(false),
   link = ref(''),
@@ -133,7 +138,11 @@ const canStart = computed(
       : job.value?.step === 'ready' && job.value.inspection?.bytes),
 )
 const left = computed(() => Math.max(0, Math.ceil(((info.value?.until || 0) - now.value) / 1000)))
-const countdown = computed(() => Math.floor(left.value / 60) + ':' + String(left.value % 60).padStart(2, '0'))
+const clockText = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+const countdown = computed(() => clockText(left.value))
+const queueWait = computed(() =>
+  clockText(Math.max(0, Math.ceil(((info.value?.queueUntil || 0) - now.value) / 1000))),
+)
 const browser = computed(() => state.value === 'browser' || state.value === 'signin')
 const connected = computed(() => active.value && !!link.value && !connection.value)
 const progress = computed(() => launching.value || info.value?.phase === 'preparing')
@@ -146,6 +155,11 @@ let alive = true,
   timeout = 0,
   failures = 0
 const touches = new Gesture()
+const panel = ref<number[]>()
+const staleUntil = ref(0)
+const generation = ref<number>()
+const painted = ref<number>()
+const framing = ref<ReturnType<typeof magnify>>()
 let scrolling = 0
 let busy = false,
   awaiting = '',
@@ -154,6 +168,12 @@ let busy = false,
 function clearFrame() {
   if (link.value) URL.revokeObjectURL(link.value)
   link.value = ''
+  painted.value = undefined
+  panel.value = undefined
+  framing.value = undefined
+  touches.clear()
+  awaiting = ''
+  menu.value = false
 }
 function disconnect() {
   const old = socket
@@ -163,6 +183,8 @@ function disconnect() {
   clearTimeout(timeout)
   clearTimeout(heartbeat)
   clearFrame()
+  generation.value = undefined
+  staleUntil.value = 0
   number.value = 0
   touches.clear()
   cancelAnimationFrame(scrolling)
@@ -180,10 +202,38 @@ function measure() {
     img = frame.value
   if (v && img?.naturalWidth && img.naturalHeight) {
     fit.value = Math.floor(Math.min(v.clientWidth, (img.naturalWidth * v.clientHeight) / img.naturalHeight))
+    framing.value = magnify(
+      panel.value,
+      img.naturalWidth,
+      img.naturalHeight,
+      fit.value,
+      v.clientWidth,
+      v.clientHeight,
+    )
   }
 }
+function displayed() {
+  const image = frame.value
+  if (!image?.complete || image.src !== link.value) return
+  measure()
+  painted.value = generation.value
+}
+function centerPanel() {
+  const target = framing.value
+  if (!target || generation.value !== painted.value) return
+  touches.clear()
+  zoom.value = target.zoom
+  scrollFrame(target.x, target.y)
+}
 function frameContext() {
-  return [state.value, frame.value?.naturalWidth, frame.value?.naturalHeight, info.value?.ticket].join('/')
+  return [
+    state.value,
+    generation.value,
+    painted.value,
+    frame.value?.naturalWidth,
+    frame.value?.naturalHeight,
+    info.value?.ticket,
+  ].join('/')
 }
 function scrollFrame(x: number, y: number) {
   cancelAnimationFrame(scrolling)
@@ -206,6 +256,11 @@ function resize(scale: number) {
 }
 function send(cmd = 'view') {
   if (!socket || socket.readyState !== WebSocket.OPEN || document.hidden || closing.value) return
+  const wire = addressed(cmd, generation.value, painted.value)
+  if (!wire) {
+    staleUntil.value = now.value + 3200
+    return
+  }
   if (busy) {
     if (cmd !== 'view' && !awaiting) {
       awaiting = cmd
@@ -215,7 +270,7 @@ function send(cmd = 'view') {
   }
   clearTimeout(heartbeat)
   busy = true
-  socket.send(cmd)
+  socket.send(wire)
   timeout = window.setTimeout(() => socket?.close(), 11000)
 }
 function next(changed = false) {
@@ -244,8 +299,19 @@ function connect() {
     connection.value = ''
     if (typeof e.data === 'string') {
       const status = JSON.parse(e.data)
+      if (status.stale) staleUntil.value = now.value + 3200
+      if (status.context !== generation.value) {
+        touches.clear()
+        menu.value = false
+        if (awaiting) staleUntil.value = now.value + 3200
+        awaiting = ''
+        framing.value = undefined
+        generation.value = status.context
+        if (zoom.value !== 1) resize(1)
+      }
+      panel.value = status.panel
       state.value = status.state
-      if (['signin', 'starting', 'waiting'].includes(status.state)) clearFrame()
+      if (status.context === 0 || ['signin', 'starting', 'waiting'].includes(status.state)) clearFrame()
       if (!status.image) next()
       return
     }
@@ -273,7 +339,14 @@ const coords = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY })
 function gesture(e: PointerEvent) {
   const scene = view.value,
     img = frame.value
-  if (e.button !== 0 || !scene || !img?.naturalWidth || !connected.value) return
+  if (
+    e.button !== 0 ||
+    !scene ||
+    !img?.naturalWidth ||
+    !connected.value ||
+    painted.value !== generation.value
+  )
+    return
   if (img.hasPointerCapture(e.pointerId) === false) {
     try {
       img.setPointerCapture(e.pointerId)
@@ -338,6 +411,10 @@ function wheelAtCenter(cmd: string) {
 }
 function accept(status: Status) {
   if (!alive) return
+  if (status.serverTime && Number.isSafeInteger(status.serverTime)) {
+    clockDelta = status.serverTime - Date.now()
+    now.value = status.serverTime
+  }
   info.value = status
   if (status.failed)
     trouble.value =
@@ -407,7 +484,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
   void refresh()
   timer = window.setInterval(() => {
-    now.value = Date.now()
+    now.value = Date.now() + clockDelta
     if (active.value && !left.value) {
       disconnect()
       info.value = undefined
@@ -464,19 +541,32 @@ onBeforeUnmount(() => {
           ></span>
         </div>
         <p>
-          <template v-if="info?.started && now - info.started > 60000"
+          <template v-if="info?.queueUntil && !info.allocatedAt">
+            {{
+              queueWait === '0:00'
+                ? 'Vérification de la disponibilité de Windows…'
+                : 'Attente maximale restante · ' + queueWait
+            }}
+            Les {{ info.minutes }} minutes de la machine commencent à l’ouverture de Windows, installation
+            comprise.
+          </template>
+          <template v-else-if="info?.allocatedAt"
+            >Windows est prêt. L’installation de Studio a commencé. Tu peux reprendre ici sur ce même
+            appareil.</template
+          >
+          <template v-else-if="info?.started && now - info.started > 60000"
             >Le démarrage est plus long que prévu. La demande s’arrêtera dans {{ countdown }} si la machine
             reste indisponible.</template
           >
           <template v-else
-            >Compte environ une minute. Tu peux reprendre ici depuis le même appareil.</template
+            >Le délai dépend des machines disponibles. Tu peux reprendre ici depuis le même
+            appareil.</template
           >
         </p>
         <button v-if="info?.ticket" @click="stop">Arrêter la session</button>
       </div>
       <div v-else-if="info?.phase === 'occupied'" class="note">
-        Une session est déjà ouverte sur un autre appareil. Elle se terminera dans {{ countdown }} au plus
-        tard.
+        Une session est déjà réservée sur un autre appareil. Reprends-la sur l’appareil qui l’a ouverte.
       </div>
       <template v-else-if="info">
         <div class="row hero">
@@ -541,8 +631,9 @@ onBeforeUnmount(() => {
             <div>
               <b>Windows privé pendant {{ info.minutes }} min</b>
               <p>
-                Installation comprise. Ton Mac peut rester éteint. La machine est détruite à la fermeture ou à
-                la fin du temps.
+                L’attente d’une machine peut durer jusqu’à six minutes. L’installation est comprise dans les
+                {{ info.minutes }} minutes de Windows. La machine est détruite à la fermeture ou à la fin du
+                temps.
               </p>
             </div>
             <LockKeyhole />
@@ -567,7 +658,8 @@ onBeforeUnmount(() => {
           </button>
           <small class="muted"
             >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
-            du crédit Modal. Termine la session pour récupérer les minutes inutilisées.</small
+            du crédit Modal. Termine la session pour récupérer les minutes inutilisées. Une minute minimum par
+            lancement.</small
           >
         </template>
       </template>
@@ -590,7 +682,9 @@ onBeforeUnmount(() => {
         <p>
           Écarte deux doigts pour agrandir Studio et fais glisser l’image pour te déplacer. Touche le
           pourcentage pour tout voir. Un appui long ouvre le menu du clic droit. Les flèches font défiler la
-          fenêtre sous le centre de l’image.
+          fenêtre sous le centre de l’image. Le bouton <b>Cadrer</b> agrandit la boîte de dialogue active
+          lorsqu’elle est plus petite que la fenêtre. Si la fenêtre change, un geste commencé sur l’ancienne
+          est ignoré.
         </p>
         <ol>
           <li>
@@ -634,6 +728,9 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="strip" role="status">
           <span v-if="trouble">{{ trouble }}</span>
+          <span v-else-if="staleUntil > now"
+            >La fenêtre a changé. Le geste a été ignoré. Vérifie la nouvelle fenêtre avant de réessayer.</span
+          >
           <span v-else-if="state === 'browser'"
             >Vérifie roblox.com dans la barre d’adresse. Utilise « Email Me a One-Time Code ».</span
           >
@@ -671,7 +768,7 @@ onBeforeUnmount(() => {
               alt="Fenêtre privée de Roblox Studio"
               draggable="false"
               :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
-              @load="measure"
+              @load="displayed"
               @pointerdown="gesture"
               @pointermove="drag"
               @pointerup="pointer"
@@ -712,6 +809,9 @@ onBeforeUnmount(() => {
           </button>
           <button class="center" title="Recentrer la fenêtre" @click="resize(1)">
             {{ Math.round(100 * zoom) }} %
+          </button>
+          <button v-if="framing" title="Cadrer la boîte de dialogue" @click="centerPanel">
+            <Scan />Cadrer
           </button>
           <button class="icon" title="Plein écran" @click="expanded = !expanded">
             <Minimize v-if="expanded" /><Maximize v-else />

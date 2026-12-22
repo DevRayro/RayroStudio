@@ -95,3 +95,43 @@ export class Gesture {
     return t - start.t >= 490 ? 'menu' : 'tap'
   }
 }
+
+// The guest issues a new sequence number on window, size, position or crop
+// changes. Control commands do not click or type into an application.
+export function addressed(cmd: string, context: number | undefined, painted: number | undefined) {
+  if (['view', 'open', 'browser', 'focus', 'keyboard'].includes(cmd)) return cmd
+  // A session started on a previous deployment may not advertise this protocol yet.
+  if (context === undefined) return cmd
+  if (!Number.isSafeInteger(context) || context < 1 || painted !== context) return ''
+  return '@' + context + ' ' + cmd
+}
+export function magnify(
+  rect: unknown,
+  width: number,
+  height: number,
+  fit: number,
+  screenW: number,
+  screenH: number,
+) {
+  if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isSafeInteger)) return
+  const [x, y, w, h] = rect
+  if (!(
+    fit > 0 &&
+    width > 0 &&
+    height > 0 &&
+    screenW > 0 &&
+    screenH > 0 &&
+    x >= 0 &&
+    y >= 0 &&
+    w >= 48 &&
+    h >= 32 &&
+    x + w <= width &&
+    y + h <= height
+  ))
+    return
+  const scale = limitZoom((0.94 * Math.min(screenW / w, screenH / h) * width) / fit)
+  if (scale <= 1.05) return
+  const center = { x: (x + w / 2) / width, y: (y + h / 2) / height, localX: screenW / 2, localY: screenH / 2 }
+  const scroll = localScroll(center, fit * scale, (fit * scale * height) / width)
+  return { zoom: scale, ...scroll }
+}
