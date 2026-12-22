@@ -29,7 +29,13 @@ export type EditItem = {
   z: number
   angle: number
 }
-export type Clip = {
+export type Framing = {
+  focus: 'body' | 'face' | 'bust'
+  zoom: number
+  angle: number
+  tilt: number
+}
+export type Clip = Framing & {
   card?: 'intro' | 'outro'
   picture?: string
   subtitle?: string
@@ -51,16 +57,14 @@ export type Clip = {
   face?: Garment
   bg: string
   back: 'gradient' | 'solid' | 'grid'
-  angle: number
   turns: number
-  zoom: number
-  tilt: number
-  focus: 'body' | 'face' | 'bust'
   text: string
   ink: string
   textPos: 'top' | 'bottom' | 'center'
   transition: 'cut' | 'flash' | 'fade' | 'push'
-  movement: 'still' | 'in' | 'out'
+  movement: 'still' | 'in' | 'out' | 'path'
+  destination?: Framing & { ease: 'smooth' | 'linear' }
+  segment?: [number, number]
 }
 export type Film = {
   format: Format

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { framingAt, motionTime } from '../shared/motion'
 import { avatar } from './r6'
 import { slate, details } from './captions'
 import { accessory } from './character'
@@ -107,7 +108,7 @@ export class Renderer {
       this.cache.delete(first[0])
     }
   }
-  render(c: Clip, f: number, t: number) {
+  render(c: Clip, f: number, t: number, showFraming = false) {
     if (!this.outfit) return
     const { actor, poster, box } = this.outfit
     const ctx = this.ctx,
@@ -139,33 +140,38 @@ export class Renderer {
         ctx.stroke()
       }
     }
+    const { progress, elapsed, edge } = motionTime(c, f)
     if (c.card) {
-      slate(ctx, c, f, poster)
+      slate(ctx, c, elapsed / c.duration, poster)
     } else {
-      const progress = c.movement === 'in' ? f : c.movement === 'out' ? 1 - f : 0
-      const z = c.zoom * (1 + 0.24 * progress * progress * (3 - 2 * progress))
-      const [target, view] =
-        c.focus === 'face' ? [4.5, 2.38] : c.focus === 'bust' ? [3.78, 4.14] : [2.55, 6.65]
-      const body = c.focus === 'body'
-      const labels = !!(c.code?.trim() || (c.showPrice && priceFor(c) !== null) || c.text)
-      const span = box.max.y - box.min.y
-      const width = Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * 2
-      const center = body ? (box.min.y + box.max.y) * 0.5 : target + actor.waist
-      // Keep accessories away from captions, even on a wide frame or a tall hairstyle.
-      const minFrame = body ? Math.max(span / (labels ? 0.69 : 0.845), (width * h) / w / 0.88) : 0
-      const full = Math.max(view, (view * 0.705 * h) / w, minFrame) / z
+      const {
+        center,
+        full,
+        shadow: weight,
+        angle,
+        tilt,
+      } = framingAt(c, progress, {
+        width: w,
+        height: h,
+        floor: box.min.y,
+        top: box.max.y,
+        waist: actor.waist,
+        span: Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * 2,
+        labels: !!(c.code?.trim() || (c.showPrice && priceFor(c) !== null) || c.text),
+      })
       const distance = 16,
         halfWidth = (full * w) / h / 2
       Object.assign(this.camera, { left: -halfWidth, right: halfWidth, top: full / 2, bottom: -full / 2 })
       this.camera.updateProjectionMatrix()
-      this.camera.position.set(0, center + Math.sin(rad(c.tilt)) * distance, distance * Math.cos(rad(c.tilt)))
+      this.camera.position.set(0, center + Math.sin(rad(tilt)) * distance, distance * Math.cos(rad(tilt)))
       this.camera.lookAt(0, center, 0)
-      actor.pose(f, t, c)
-      if (c.focus === 'body' && c.back !== 'solid') {
+      actor.pose(progress, t, c, angle)
+      if (weight > 0 && c.back !== 'solid') {
         const plane = new T.Vector3(0, 0, 0)
         this.camera.updateMatrixWorld()
         plane.project(this.camera)
         ctx.save()
+        ctx.globalAlpha *= weight
         ctx.translate(w / 2, ((1 - plane.y) * h) / 2)
         ctx.scale(h / full, (h / full) * 0.18)
         const shadow = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 1.94)
@@ -214,11 +220,10 @@ export class Renderer {
       }
       details(ctx, c)
     }
-    const edge = Math.min(f, 1 - f) * c.duration
-    if (edge < 0.18 && c.transition !== 'cut') {
+    if (!showFraming && edge < 0.18 && c.transition !== 'cut') {
       const a = 1 - edge / 0.18
       ctx.fillStyle = c.transition === 'fade' ? '#100e1d' : '#fff'
-      if (c.transition === 'push') ctx.fillRect(f < 0.5 ? 0 : w * (1 - a), 0, a * w, h)
+      if (c.transition === 'push') ctx.fillRect(progress < 0.5 ? 0 : w * (1 - a), 0, a * w, h)
       else {
         ctx.globalAlpha = a
         ctx.fillRect(0, 0, w, h)

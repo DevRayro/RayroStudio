@@ -62,6 +62,14 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(command("@81 description 6", 81, 6), ("description", 6))
         self.assertEqual(command("@81 back", 81, 6), ("back",))
 
+    def test_single_manual_mask_caption(self):
+        title="Rayro · Masque 1 / 1".encode()
+        selected = Window(6, "studio", 200, 40, 100, 220, caption(title, 1))
+        self.assertEqual(View((self.editor, selected), 1).mask, 1)
+        self.assertEqual(View((self.editor, selected, self.browser), 3, True).mask, 0)
+        self.assertEqual(caption(title, 2), 0)
+        self.assertEqual(caption(title + b" ", 1), 0)
+
     def test_caption_never_transmits_window_names(self):
         for i in range(1, 7):
             label = f"Rayro · Masque {i} / 6".encode()

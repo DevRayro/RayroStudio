@@ -172,14 +172,12 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     pic.rotation.y = Math.PI
     anchors.get('FaceCenterAttachment')!.add(pic)
   } else part(parts.head, 'head', skin)
-  function pose(frac: number, t: number, c: Clip) {
+  function pose(frac: number, t: number, c: Clip, angle = c.angle) {
     const phase = t * Math.PI * 2,
       walk = c.pose === 'walk' ? Math.sin(phase * 1.35) : 0
     const breath = c.pose === 'static' ? 0 : Math.sin(phase * 0.55)
     root.rotation.y =
-      (c.angle * Math.PI) / 180 +
-      (c.turns + (c.pose === 'spin' ? 1 : 0)) * frac * 2 * Math.PI +
-      breath * 0.017
+      (angle * Math.PI) / 180 + (c.turns + (c.pose === 'spin' ? 1 : 0)) * frac * 2 * Math.PI + breath * 0.017
     root.position.y = c.pose === 'float' ? 0.2 + 0.19 * breath : Math.abs(walk) * 0.075
     body.rotation.y = walk * 0.084
     joints.head.rotation.set(0.025 * breath, -walk * 0.085, 0.027 * breath)

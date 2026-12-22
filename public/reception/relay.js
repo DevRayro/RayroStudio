@@ -109,8 +109,8 @@ const notifications = {
   error: 'Une préparation UGC demande ton attention.',
   video: 'Un MP4 est disponible pendant 24 h dans Mes exports.',
   videoError: 'Un export MP4 demande ton attention.',
-  desktop: 'Ton bureau Windows est disponible. Reprends Studio sur cet appareil.',
-  desktopError: 'Le bureau Windows n’a pas pu démarrer. Ouvre Studio distant pour réessayer.',
+  desktop: 'Ta session Studio est prête. Reprends-la sur cet appareil.',
+  desktopError: 'Studio n’a pas pu démarrer. Ouvre Studio distant pour réessayer.',
 }
 function safeNotice(data) {
   return typeof data?.kind === 'string' &&

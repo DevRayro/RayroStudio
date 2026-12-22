@@ -102,6 +102,8 @@ import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
+import CameraControls from './CameraControls.vue'
+import { divideShot, copyCamera } from '../shared/motion'
 import CloudVideos from './CloudVideos.vue'
 import { useCloudVideo } from './cloudVideo'
 import { videoProblem, exportLimit } from '../shared/renders'
@@ -132,6 +134,12 @@ const stage = ref<HTMLCanvasElement>(),
   failure = ref(''),
   buffering = ref(false)
 const expanded = ref(false)
+const cameraEdge = ref<'start' | 'end' | null>(null)
+const previewClip = ref(false)
+let previewUntil = 0
+const cameraPoint = computed(() =>
+  cameraEdge.value === 'end' && current.value.destination ? current.value.destination : current.value,
+)
 const previewDialog = ref<HTMLDialogElement>()
 const expandButton = ref<HTMLButtonElement>()
 async function togglePreview() {
@@ -194,11 +202,6 @@ const colors = [
   ['pants', 'Bas'],
   ['skin', 'Tête'],
   ['arms', 'Bras'],
-] as const
-const frames = [
-  ['body', 'Entier'],
-  ['bust', 'Buste'],
-  ['face', 'Visage'],
 ] as const
 const options = [
   ['cut', 'Coupe'],
@@ -365,8 +368,17 @@ async function repaint() {
     const pos = position(project.value, time.value)
     await renderer.prepare(pos.c)
     if (rev !== revision) return
-    const preview = !playing.value && pos.fraction * pos.c.duration < 0.01 && pos.c.transition !== 'cut'
-    renderer.render(pos.c, preview ? Math.min(0.5, 0.52 / pos.c.duration) : pos.fraction, time.value)
+    const edge = !playing.value && cameraEdge.value
+    const initial = !playing.value && pos.fraction * pos.c.duration < 0.01
+    const previewTitle = initial && pos.c.card && pos.c.transition !== 'cut'
+    const fraction = edge
+      ? edge === 'end'
+        ? 1
+        : 0
+      : previewTitle
+        ? Math.min(0.5, 0.52 / pos.c.duration)
+        : pos.fraction
+    renderer.render(pos.c, fraction, time.value, !!edge || (initial && !pos.c.card))
     failure.value = ''
   } catch (e) {
     if (rev === revision) {
@@ -376,6 +388,7 @@ async function repaint() {
   }
 }
 function pause() {
+  previewClip.value = false
   playRun++
   buffering.value = false
   playing.value = false
@@ -400,6 +413,10 @@ async function tick(t: number) {
   }
   lastRefresh = t
   time.value = Math.min(length.value, Math.max(0, (t - startTime) / 1000))
+  if (previewClip.value && time.value >= previewUntil) {
+    showCamera('end')
+    return
+  }
   const pos = position(project.value, time.value)
   index.value = pos.index
   const mix = project.value.audio
@@ -435,6 +452,8 @@ function play() {
     pause()
     return
   }
+  if (cameraEdge.value === 'end') choose(index.value)
+  cameraEdge.value = null
   if (time.value >= length.value - 0.01) {
     time.value = 0
     index.value = 0
@@ -446,6 +465,7 @@ function play() {
 }
 function seek(t: number) {
   pause()
+  cameraEdge.value = null
   time.value = Math.max(0, Math.min(t, length.value))
   index.value = position(project.value, time.value).index
   audioSync()
@@ -454,6 +474,40 @@ function seek(t: number) {
 function choose(i: number) {
   selectedObject.value = ''
   seek(project.value.clips.slice(0, i).reduce((a, c) => a + c.duration, 0) + 0.001)
+}
+function showCamera(edge: 'start' | 'end') {
+  pause()
+  cameraEdge.value = edge
+  const start = project.value.clips.slice(0, index.value).reduce((s, c) => s + c.duration, 0)
+  time.value = start + (edge === 'end' ? current.value.duration - 0.0001 : 0)
+  audioSync()
+  void repaint()
+}
+function previewMotion() {
+  if (previewClip.value) {
+    pause()
+    return
+  }
+  showCamera('start')
+  previewUntil = time.value + current.value.duration
+  play()
+  previewClip.value = true
+}
+function resetCamera() {
+  if (current.value.card) return
+  remember()
+  const c = current.value
+  Object.assign(c, { angle: 0, zoom: 1, tilt: 0, focus: 'body', turns: 0, movement: 'still' })
+  delete c.destination
+  delete c.segment
+  showCamera('start')
+  remember()
+}
+function applyCameras() {
+  remember()
+  for (const c of project.value.clips) copyCamera(c, current.value)
+  remember()
+  notify('Cadrage appliqué à toutes les tenues.')
 }
 function add(c?: Clip) {
   if (project.value.clips.length >= 60) {
@@ -495,10 +549,13 @@ function split() {
     return
   }
   remember()
-  const rest: Clip = JSON.parse(JSON.stringify(c))
-  rest.id = crypto.randomUUID()
-  rest.duration = +(c.duration * (1 - fraction)).toFixed(2)
-  c.duration = +(c.duration - rest.duration).toFixed(2)
+  let rest: Clip
+  try {
+    rest = divideShot(c, fraction)
+  } catch (e) {
+    notify(e)
+    return
+  }
   project.value.clips.splice(index.value + 1, 0, rest)
   choose(index.value + 1)
   remember()
@@ -507,12 +564,13 @@ function down(e: PointerEvent) {
   pause()
   stage.value!.setPointerCapture(e.pointerId)
   dragOrigin = e.clientX
-  dragAngle = current.value.angle
+  if (current.value.destination && !cameraEdge.value) showCamera('start')
+  dragAngle = cameraPoint.value.angle
 }
 function turn(e: PointerEvent) {
   if (!stage.value?.hasPointerCapture(e.pointerId)) return
   const deg = dragAngle + (e.clientX - dragOrigin) * 1.1
-  current.value.angle = Math.round(((((deg + 180) % 360) + 360) % 360) - 180)
+  cameraPoint.value.angle = Math.round(((((deg + 180) % 360) + 360) % 360) - 180)
 }
 function preset(n: number) {
   const { name, ...data } = looks[n]
@@ -521,6 +579,7 @@ function preset(n: number) {
 function openPanel(p: string) {
   mobile.value = p
   if (p !== 'library') panel.value = p
+  if (p === 'camera' && !current.value.card && !playing.value && !cameraEdge.value) showCamera('start')
   if (innerWidth <= 860)
     nextTick(() =>
       document.querySelector('.mobiletools')?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
@@ -1489,14 +1548,8 @@ onUnmounted(() => {
               <button
                 class="icon"
                 title="Réinitialiser la caméra"
-                @click="
-                  () => {
-                    current.angle = 0
-                    current.zoom = 1
-                    current.tilt = 0
-                    current.focus = 'body'
-                  }
-                "
+                :disabled="!!current.card"
+                @click="resetCamera"
               >
                 <RotateCcw />
               </button>
@@ -1538,7 +1591,8 @@ onUnmounted(() => {
               @input="seek(+($event.target as HTMLInputElement).value)"
             />
             <span
-              >{{ seconds(time) }} <small>/ {{ seconds(length) }}</small></span
+              >{{ seconds(cameraEdge === 'end' ? time + 0.0001 : time) }}
+              <small>/ {{ seconds(length) }}</small></span
             >
           </div>
           <audio
@@ -1767,80 +1821,16 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <div class="stack" v-else-if="panel === 'camera'">
-          <h3>Cadrage</h3>
-          <div class="tabs wideTabs">
-            <button
-              v-for="f in frames"
-              :key="f[0]"
-              :class="{ active: current.focus === f[0] }"
-              @click="current.focus = f[0]"
-            >
-              {{ f[1] }}
-            </button>
-          </div>
-          <label
-            >Zoom · {{ current.zoom.toFixed(2) }}×<input
-              type="range"
-              min="0.5"
-              max="1.75"
-              step=".01"
-              v-model.number="current.zoom"
-          /></label>
-          <label
-            >Angle de départ · {{ current.angle }}°<input
-              type="range"
-              min="-180"
-              max="180"
-              v-model.number="current.angle"
-          /></label>
-          <label
-            >Inclinaison · {{ current.tilt }}°<input
-              type="range"
-              min="-30"
-              max="30"
-              v-model.number="current.tilt"
-          /></label>
-          <label
-            >Tours par tenue · {{ current.turns
-            }}<input type="range" min="-2" max="2" step=".25" v-model.number="current.turns"
-          /></label>
-          <label
-            >Mouvement<select v-model="current.movement">
-              <option value="still">Fixe</option>
-              <option value="in">Zoom avant</option>
-              <option value="out">Zoom arrière</option>
-            </select></label
-          >
-          <div class="row">
-            <label class="grow"
-              >Arrière-plan<select v-model="current.back">
-                <option value="gradient">Dégradé</option>
-                <option value="solid">Uni</option>
-                <option value="grid">Grille</option>
-              </select></label
-            >
-            <label>Couleur<input type="color" v-model="current.bg" /></label>
-          </div>
-          <button
-            @click="
-              project.clips.forEach((c) =>
-                Object.assign(c, {
-                  focus: current.focus,
-                  zoom: current.zoom,
-                  tilt: current.tilt,
-                  angle: current.angle,
-                  turns: current.turns,
-                  back: current.back,
-                  bg: current.bg,
-                  movement: current.movement,
-                }),
-              )
-            "
-          >
-            Appliquer à toutes les tenues
-          </button>
-        </div>
+        <CameraControls
+          v-else-if="panel === 'camera'"
+          :clip="current"
+          :edge="cameraEdge"
+          :preview="previewClip"
+          @mark="remember"
+          @show="showCamera"
+          @play="previewMotion"
+          @copy="applyCameras"
+        />
         <div class="stack" v-else-if="panel === 'text'">
           <div class="fields">
             <label
@@ -2039,7 +2029,14 @@ onUnmounted(() => {
             <span class="grow truncate"
               >{{ c.title
               }}<small
-                >{{ c.duration }} s · {{ c.card ? 'Titre' : angles.find((a) => a[0] === c.pose)?.[1] }}</small
+                >{{ c.duration }} s ·
+                {{
+                  c.card
+                    ? 'Titre'
+                    : c.movement === 'path'
+                      ? 'Trajet'
+                      : angles.find((a) => a[0] === c.pose)?.[1]
+                }}</small
               ></span
             >
             <i
@@ -2065,7 +2062,7 @@ onUnmounted(() => {
               max="12"
               step=".1"
               v-model.number="current.duration"
-              @input="choose(index)"
+              @input="cameraEdge === 'end' ? showCamera('end') : choose(index)"
             /><b>{{ current.duration }} s</b></label
           >
           <button class="icon" title="Scinder ici" @click="split"><Scissors /></button>

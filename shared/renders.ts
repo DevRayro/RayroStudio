@@ -1,3 +1,4 @@
+import { motionTime } from './motion'
 import type { Clip, Film } from '../app/film'
 
 export type ExportPlan = { film: Film; quality: number; fps: number }
@@ -31,10 +32,9 @@ export const videoDuration = 90
 export const activeExport = (v: VideoJob) => v.phase !== 'ready' && v.phase !== 'error'
 
 export function frozen(c: Clip, fraction: number) {
-  const steady = c.card
-    ? fraction * c.duration >= 0.52
-    : c.pose === 'static' && !c.turns && c.movement === 'still'
-  return steady && (c.transition === 'cut' || Math.min(fraction, 1 - fraction) * c.duration >= 0.18)
+  const { elapsed, edge } = motionTime(c, fraction)
+  const steady = c.card ? elapsed >= 0.52 : c.pose === 'static' && !c.turns && c.movement === 'still'
+  return steady && (c.transition === 'cut' || edge >= 0.18)
 }
 
 // Count actual animation work including the first frame of a held shot.

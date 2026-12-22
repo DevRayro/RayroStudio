@@ -138,11 +138,12 @@ class Surface:
         classes = win.get_wm_class() or ()
         if path == WINE and "robloxstudiobeta.exe" in classes and any(
                 p.pid == pid and p.poll() is None for p in self.clients):
+            # The panel can also be the only indication of success when
+            # one mask was opened with Plugins instead of the CLI.
             number = 0
-            if self.count > 1:
-                result = win.get_property(self.atoms["_NET_WM_NAME"], self.atoms["UTF8_STRING"], 0, 10)
-                if result and result.bytes_after == 0:
-                    number = caption(result.value, self.count)
+            result = win.get_property(self.atoms["_NET_WM_NAME"], self.atoms["UTF8_STRING"], 0, 10)
+            if result and result.bytes_after == 0:
+                number = caption(result.value, self.count)
             return "studio", number
         if path == BROWSER and "firefox-esr" in classes:
             return "browser", 0

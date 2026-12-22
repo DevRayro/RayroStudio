@@ -64,9 +64,32 @@ export function validateFilm(value: unknown): asserts value is Film {
     check(
       ['classic', 'girl', 'woman', 'robloxGirl'].includes(c.torso) &&
         ['body', 'face', 'bust'].includes(c.focus) &&
-        ['still', 'in', 'out'].includes(c.movement),
+        ['still', 'in', 'out', 'path'].includes(c.movement),
       reason,
     )
+    if (c.movement === 'path' || c.destination !== undefined) {
+      const end = c.destination
+      check(
+        end &&
+          !c.card &&
+          c.movement === 'path' &&
+          ['body', 'face', 'bust'].includes(end.focus) &&
+          ['smooth', 'linear'].includes(end.ease) &&
+          point(end.zoom, 0.5, 1.75) &&
+          point(end.tilt, -30, 30) &&
+          point(end.angle, -180, 180),
+        reason,
+      )
+    }
+    if (c.segment !== undefined) {
+      check(
+        Array.isArray(c.segment) &&
+          c.segment.length === 2 &&
+          c.segment.every((p) => point(p, 0, 1)) &&
+          c.segment[1] - c.segment[0] >= 0.000001,
+        reason,
+      )
+    }
     check(
       ['static', 'idle', 'walk', 'wave', 'spin', 'float'].includes(c.pose) &&
         ['cut', 'fade', 'push', 'flash'].includes(c.transition) &&
