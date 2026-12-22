@@ -60,6 +60,10 @@ Pour limiter le transfert sur téléphone, les historiques de vente jusqu’à 4
 
 ### Atelier UGC
 
+**Gabarit** utilise les coordonnées UV du modèle actif. Le bouton **Gabarit PNG** exporte une grille transparente de 1 024 × 1 024 pixels pour un logiciel de dessin. Toucher la tête 3D repère le même point sur la texture. Sur ordinateur, les flèches déplacent le dessin d’un pixel et Maj avec une flèche le déplace de dix pixels.
+
+Après avoir choisi un fichier ou une image existante, **Ajuster** permet de déplacer le dessin, le tourner ou le retourner et, sur téléphone, de le redimensionner avec deux doigts. Pour une image rectangulaire, choisir le recadrage voulu. **Superposer le modèle** aide à positionner les traits du visage. Les repères et le modèle superposé restent absents du fichier final. **Appliquer** crée un nouveau PNG dans le navigateur et **Rétablir la texture d’origine** remet le fichier ou l’ID précédent. Vérifier les zones transparentes sur le R6 avant de préparer le masque.
+
 La bibliothèque privée contient le modèle extrait de la place UGC, ses masques et les composants R6. Le flux habituel ne demande qu’une texture et un nom. Une description et un autre modèle avec UV sont facultatifs.
 
 Dans **Modèle 3D**, faire glisser le masque pour le tourner et écarter deux doigts pour l’agrandir. **Sur R6** permet de vérifier l’ajustement du masque sur la tête, y compris les zones transparentes. Choisir Normal, Woman ou Girl, puis le bouton silhouette pour voir le corps entier. Le maillage importé par ID garde sa taille d’origine sur le personnage.

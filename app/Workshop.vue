@@ -28,6 +28,8 @@ import {
   Eye,
   Monitor,
   Bell,
+  SlidersHorizontal,
+  Grid3X3,
 } from '@lucide/vue'
 import { robloxId, MESH, storedTexture, type Step, type Job, type Mask, type Product } from '../shared/model'
 import {
@@ -50,6 +52,7 @@ import {
 } from './state'
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
+import TextureFit from './TextureFit.vue'
 import { appointment, nameFromTexture } from '../shared/batches'
 import AccessoryFile from './AccessoryFile.vue'
 import RemoteStudio from './RemoteStudio.vue'
@@ -133,6 +136,9 @@ const loadingTexture = ref(false),
   meshError = ref('')
 const checking = computed(() => loadingTexture.value || loadingMesh.value)
 const previewError = computed(() => imageError.value || meshError.value)
+const fitVisible = ref(false)
+const priorTexture = shallowRef<{ data?: Blob; filename: string; texture: string; imageId: string }>()
+const hasTexture = computed(() => !!(blob.value || texture.value || actualImage.value))
 const stableSrc = computed(
   () => preview.value || remoteTexture.value || textureUrl(texture.value || template.value),
 )
@@ -391,9 +397,37 @@ function suggestTitle(value: string) {
   autoName = value
 }
 function clearTexture() {
+  priorTexture.value = undefined
+  fitVisible.value = false
   if (preview.value) URL.revokeObjectURL(preview.value)
   texture.value = imageId.value = filename.value = preview.value = ''
   blob.value = undefined
+}
+function adjustTexture(data: Blob) {
+  if (pending.value || busy.value) return
+  const original = priorTexture.value || {
+    data: blob.value,
+    filename: filename.value,
+    texture: texture.value,
+    imageId: imageId.value,
+  }
+  clearTexture()
+  priorTexture.value = original
+  blob.value = data
+  preview.value = URL.createObjectURL(data)
+  filename.value =
+    (original.filename || name.value || 'Texture').replace(/\.(png|jpe?g|webp)$/i, '') + '-ajustée.png'
+}
+function undoAdjustment() {
+  const original = priorTexture.value
+  if (!original || pending.value || busy.value) return
+  clearTexture()
+  filename.value = original.filename
+  texture.value = original.texture
+  if (original.data) {
+    blob.value = original.data
+    preview.value = URL.createObjectURL(original.data)
+  } else if (original.imageId) imageId.value = original.imageId
 }
 function resetModel() {
   model.value = undefined
@@ -689,6 +723,15 @@ watch(itemId, () => {
 </script>
 <template>
   <div class="workshop">
+    <TextureFit
+      v-if="fitVisible"
+      :src="stableSrc"
+      :model="model || remoteModel"
+      :title="name"
+      :has-texture="hasTexture"
+      @close="fitVisible = false"
+      @apply="adjustTexture"
+    />
     <BatchMasks
       v-if="bulk"
       :profile="group"
@@ -795,10 +838,27 @@ watch(itemId, () => {
                     (imageId ? 'Vérification de l’image…' : 'Ajoute une texture ou choisis un masque.')
             }}</small>
           </div>
-          <button v-if="filename || imageId" class="icon" @click="clearTexture" title="Retirer la texture">
+          <button
+            v-if="!checking && !previewError"
+            class="fit-choice"
+            @click="fitVisible = true"
+            :aria-label="hasTexture ? 'Ajuster la texture' : 'Gabarit du masque'"
+          >
+            <SlidersHorizontal v-if="hasTexture" /><Grid3X3 v-else />
+            {{ hasTexture ? 'Ajuster' : 'Gabarit' }}
+          </button>
+          <button
+            v-if="hasTexture || filename || imageId"
+            class="icon"
+            @click="clearTexture"
+            title="Retirer la texture"
+          >
             <X />
           </button>
         </div>
+        <button class="plain" v-if="priorTexture" @click="undoAdjustment">
+          <RotateCcw />Rétablir la texture d’origine
+        </button>
         <details :open="showOptions" @toggle="showOptions = ($event.target as HTMLDetailsElement).open">
           <summary class="row"><Settings2 /> Autre modèle ou ID Roblox <ChevronRight class="end" /></summary>
           <div class="stack tight">
@@ -1303,6 +1363,46 @@ watch(itemId, () => {
 .filebox img {
   width: 50px;
   height: 50px;
+}
+.filebox b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filebox small {
+  overflow-wrap: anywhere;
+}
+.fit-choice {
+  font-size: 12px;
+  padding: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+}
+@media (max-width: 440px) {
+  .filebox {
+    padding: 10px;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .filebox img {
+    height: 40px;
+    width: 40px;
+  }
+  .filebox .grow {
+    min-width: 76px;
+    font-size: 12px;
+  }
+  .filebox small {
+    font-size: 11px;
+  }
+  .fit-choice {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .fit-choice svg {
+    display: none;
+  }
 }
 .swatch {
   width: 62px;
