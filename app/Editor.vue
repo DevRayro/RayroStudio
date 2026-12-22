@@ -70,6 +70,7 @@ import {
   showProfile,
   textureUrl,
   notify,
+  message,
   stamp,
   fileUrl,
   file,
@@ -105,6 +106,9 @@ import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
 import CameraControls from './CameraControls.vue'
 import ProjectVersions from './ProjectVersions.vue'
+import LocalNotes from './LocalNotes.vue'
+import { useLocalCopies } from './localCopies'
+import type { Copy as LocalCopy } from './scratch'
 import BackdropControls from './BackdropControls.vue'
 import { copyBackdrop } from '../shared/backdrop'
 import { divideShot, copyCamera } from '../shared/motion'
@@ -183,8 +187,17 @@ const projects = ref<DocumentItem[]>([]),
   removeId = ref('')
 const previousProject = ref<DocumentItem>()
 const recovered = ref(0)
+const local = useLocalCopies<DocumentItem>(group.id, 'montage')
+const localSource = shallowRef<LocalCopy<DocumentItem>>()
+const { notes, unavailable, stored, corrupt } = local
+const loadIssue = ref(''),
+  waitingForNetwork = ref(false)
+let retryTimer = 0,
+  retries = 0,
+  disposed = false
 const removeBusy = ref(false)
 watch(modal, (value) => {
+  if (value === 'projects') void local.refresh()
   if (value !== 'projects') {
     previousProject.value = undefined
     removeId.value = ''
@@ -366,6 +379,20 @@ watch(json, () => {
 })
 watch([json, name], () => {
   clearTimeout(autosave)
+  if (dirty.value && message.value === 'Montage enregistré dans le cloud.') message.value = ''
+  if (!suppress) {
+    if (dirty.value)
+      local.update(() => ({
+        doc: {
+          id: id.value,
+          version: version.value,
+          name: normalizedName.value,
+          modified: Date.now(),
+          data: JSON.parse(json.value),
+        },
+      }))
+    else if (!saving.value) local.clear()
+  }
   if (dirty.value && !suppress && !saveIssue.value && name.value.trim())
     autosave = window.setTimeout(() => save(false), version.value ? 1200 : 2200)
 })
@@ -1098,10 +1125,22 @@ async function refresh() {
   const rev = ++revisionDocs
   try {
     const list = await api<DocumentItem[]>('projects', undefined, group.id)
-    if (rev === revisionDocs) projects.value = list
+    if (rev === revisionDocs) {
+      projects.value = list
+      loadIssue.value = ''
+    }
   } catch (e) {
-    saveIssue.value = (e as Error).message
+    if (rev === revisionDocs) loadIssue.value = (e as Error).message
   }
+}
+function resumeSave() {
+  if (!disposed && !saving.value && dirty.value && waitingForNetwork.value && navigator.onLine)
+    void save(false)
+}
+function reconnect() {
+  retries = 0
+  resumeSave()
+  if (loadIssue.value && editing) void refresh()
 }
 async function writeProject(doc: Record<string, unknown>) {
   const payload = { ...doc, safeRetry: true }
@@ -1117,6 +1156,10 @@ async function writeProject(doc: Record<string, unknown>) {
 async function save(explicit = true, copy = false) {
   if (saving.value || (!explicit && !dirty.value)) return
   clearTimeout(autosave)
+  clearTimeout(retryTimer)
+  if (explicit) retries = 0
+  waitingForNetwork.value = false
+  void local.flush()
   saving.value = true
   saveIssue.value = ''
   const snapshot = json.value,
@@ -1135,13 +1178,27 @@ async function save(explicit = true, copy = false) {
     version.value = saved.version
     recovered.value = 0
     synced.value = snapshot + title
+    retries = 0
+    if (!dirty.value) local.clear()
+    if (localSource.value) {
+      void local.forget(localSource.value)
+      localSource.value = undefined
+    }
     projects.value = [saved, ...projects.value.filter((x) => x.id !== saved.id)]
-    if (explicit) notify('Montage enregistré dans le cloud.')
+    if (explicit && !dirty.value) notify('Montage enregistré dans le cloud.')
   } catch (e) {
-    saveIssue.value = (e as Error).message
+    const status = (e as { status?: number }).status
+    // Never replay a copy under a fresh id or retry stale versions. The server
+    // accepts a lost acknowledgement only for an identical document.
+    waitingForNetwork.value = !copy && dirty.value && (!status || status >= 500)
+    if (waitingForNetwork.value) {
+      saveIssue.value = 'Enregistrement en ligne interrompu.'
+      if (!disposed && !document.hidden && navigator.onLine && retries < 3)
+        retryTimer = window.setTimeout(resumeSave, [5000, 15000, 30000][retries++])
+    } else saveIssue.value = (e as Error).message
   } finally {
     saving.value = false
-    if (dirty.value && version.value && !saveIssue.value && name.value.trim())
+    if (!disposed && dirty.value && version.value && !saveIssue.value && name.value.trim())
       autosave = window.setTimeout(() => save(false), 1500)
   }
 }
@@ -1155,6 +1212,10 @@ async function openDoc(doc?: DocumentItem, source = 0) {
   if (doc) doc = projects.value.find((d) => d.id === doc!.id) || doc
   clearTimeout(autosave)
   clearTimeout(snapshotTimer)
+  clearTimeout(retryTimer)
+  waitingForNetwork.value = false
+  localSource.value = undefined
+  local.clear()
   removeId.value = ''
   saveIssue.value = ''
   suppress = true
@@ -1171,6 +1232,23 @@ async function openDoc(doc?: DocumentItem, source = 0) {
   modal.value = ''
   await nextTick()
   suppress = false
+  return true
+}
+async function recoverLocal(note: LocalCopy<DocumentItem>) {
+  const suffix = ' · reprise'
+  if (
+    await openDoc({
+      ...note.doc,
+      id: crypto.randomUUID(),
+      version: 0,
+      name: note.doc.name.slice(0, 70 - suffix.length) + suffix,
+    })
+  )
+    localSource.value = note
+}
+function noteLength(d: DocumentItem) {
+  const n = d.data.clips.length
+  return n + (n === 1 ? ' plan · ' : ' plans · ') + seconds(total(d.data)) + ' s'
 }
 function recoverFilm(doc: DocumentItem) {
   const suffix = ' · v' + doc.version
@@ -1336,10 +1414,14 @@ function visibility() {
   if (document.hidden) {
     pause()
     if (dirty.value && !saveIssue.value) void save(false)
-  } else if (!saving.value) void refresh()
+  } else if (!saving.value) {
+    resumeSave()
+    void refresh()
+  }
 }
 onMounted(async () => {
   document.addEventListener('visibilitychange', visibility)
+  window.addEventListener('online', reconnect)
   prev = json.value
   synced.value = json.value + normalizedName.value
   window.addEventListener('keydown', shortcut)
@@ -1366,7 +1448,10 @@ onDeactivated(() => {
   if (dirty.value && !saveIssue.value) void save(false)
 })
 onUnmounted(() => {
+  disposed = true
   pause()
+  clearTimeout(retryTimer)
+  window.removeEventListener('online', reconnect)
   clearTimeout(autosave)
   clearTimeout(snapshotTimer)
   controller?.abort()
@@ -1424,14 +1509,37 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
-    <div v-if="recovered && !saveIssue" class="note row wraprow section">
-      <History /><span class="grow"
-        >Copie de la version {{ recovered }}. Le montage d’origine est conservé.</span
+    <div v-if="(recovered || localSource) && !saveIssue" class="note row wraprow section">
+      <History /><span class="grow" v-if="localSource"
+        >Reprise de cet appareil. Enregistre pour garder cette copie en ligne.</span
       >
+      <span class="grow" v-else>Copie de la version {{ recovered }}. Le montage d’origine est conservé.</span>
       <button :disabled="saving" @click="save()">Enregistrer cette copie</button>
     </div>
-    <div class="warn row section" v-if="saveIssue">
-      {{ saveIssue }}<button @click="save(true, true)">Sauver une copie</button>
+    <div class="note row wraprow section" v-else-if="notes.length && !saveIssue">
+      <MonitorSmartphone /><span class="grow">Une modification reste à vérifier sur cet appareil.</span>
+      <button
+        @click="
+          () => {
+            pause()
+            refresh()
+            modal = 'projects'
+          }
+        "
+      >
+        Voir les copies
+      </button>
+    </div>
+    <div class="warn row wraprow section" v-if="saveIssue" role="status">
+      <span class="grow"
+        >{{ saveIssue }}
+        <template v-if="dirty && stored">Copie chiffrée sur cet appareil pour cette session.</template>
+        <template v-else-if="dirty && unavailable"
+          >Copie locale indisponible. Garde cet onglet ouvert.</template
+        >
+      </span>
+      <button v-if="waitingForNetwork" :disabled="saving" @click="save()">Réessayer</button>
+      <button v-else :disabled="saving" @click="save(true, true)">Sauver une copie</button>
     </div>
     <div class="editgrid">
       <section class="library card stack" :class="{ isMobile: mobile === 'library' }">
@@ -2179,6 +2287,17 @@ onUnmounted(() => {
         <button class="primary" @click="openDoc()" :disabled="saving || removeBusy">
           <Plus />Nouveau montage
         </button>
+        <LocalNotes
+          :notes="notes"
+          :corrupt="corrupt"
+          :busy="saving || removeBusy"
+          :hint="noteLength"
+          :remove="local.forget"
+          @restore="recoverLocal"
+        />
+        <p v-if="loadIssue" class="warn">
+          Liste des projets indisponible. <button @click="refresh">Actualiser</button>
+        </p>
         <div class="row doc" v-for="d in projects" :key="d.id">
           <button class="row grow" @click="openDoc(d)" :disabled="saving || removeBusy">
             <img

@@ -53,7 +53,7 @@ import { normalize } from '../shared/sales'
 import { readSales, unpack, SalesCache } from './readSales'
 import { type Statement, monthBounds, priorRows, statementSignature } from '../shared/statements'
 import { compatible, accountingWindow } from '../shared/reconcile'
-import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale } from './vault'
+import { Vault, verifyCode, token, digest, jsonBody, smallBody, mergeSale, scratchKey } from './vault'
 import {
   check,
   limited,
@@ -596,6 +596,10 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'recovery-key' && !post) {
+      check(req.headers.get('x-rayro') === 'studio', 'Accès réservé à Rayro.', 403)
+      return reply(await scratchKey(session, p.group, q.get('space')))
+    }
     if (path === 'media-match' && post) {
       const request = await jsonBody(req, 400)
       return reply({ id: reuseMedia(this.sql, p.group, request.kind, request.fingerprint) })

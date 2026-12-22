@@ -11,6 +11,23 @@ export const token = () =>
     .replaceAll('+', '-')
     .replace(/=+$/, '')
 export const digest = async (text: string) => to64(await crypto.subtle.digest('SHA-256', utf.encode(text)))
+// Ephemeral storage on this one device. The bearer cookie, its verifier and
+// the keys for Roblox credentials are never sent back to the editor.
+export async function scratchKey(session: string, group: string, space: string | null) {
+  check(space === 'montage' || space === 'atelier', 'Espace de récupération inconnu.')
+  const source = await crypto.subtle.importKey('raw', from64(session), 'HKDF', false, ['deriveBits'])
+  const material = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: utf.encode('Rayro Studio, appareil, v1'),
+      info: utf.encode(space + '/' + group),
+    },
+    source,
+    384,
+  )
+  return { scope: to64(material.slice(0, 16)), key: to64(material.slice(16)) }
+}
 export async function verifyCode(code: string, expected: string) {
   if (typeof code !== 'string' || code.length > 180 || !expected) return false
   const hash = await digest(code)

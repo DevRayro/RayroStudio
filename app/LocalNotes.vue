@@ -1,0 +1,87 @@
+<script setup lang="ts" generic="T extends { name: string }">
+import { ref, watch } from 'vue'
+import { MonitorSmartphone, Trash2 } from '@lucide/vue'
+import { stamp } from './state'
+import type { Copy } from './scratch'
+
+const props = defineProps<{
+  notes: Copy<T>[]
+  corrupt: boolean
+  busy: boolean
+  hint: (doc: T) => string
+  remove: (copy: Copy<T>) => Promise<boolean>
+}>()
+defineEmits<{ restore: [copy: Copy<T>] }>()
+const confirming = ref(''),
+  deleting = ref(false),
+  warning = ref('')
+watch(
+  () => props.notes,
+  () => {
+    confirming.value = ''
+  },
+)
+async function forget(copy: Copy<T>) {
+  warning.value = ''
+  if (confirming.value !== copy.rev) {
+    confirming.value = copy.rev
+    return
+  }
+  deleting.value = true
+  if (!(await props.remove(copy)))
+    warning.value = 'La copie a changé ou reste inaccessible. Vérifie la liste.'
+  confirming.value = ''
+  deleting.value = false
+}
+</script>
+<template>
+  <section class="local stack tight" v-if="notes.length || corrupt">
+    <strong class="row"><MonitorSmartphone />Sur cet appareil</strong>
+    <p v-if="notes.length">
+      Enregistrement non confirmé. Ces copies chiffrées restent récupérables pendant sept jours dans cette
+      session. Un autre onglet peut encore les modifier.
+    </p>
+    <article v-for="copy in notes" :key="copy.rev" class="stack tight">
+      <b class="truncate">{{ copy.doc.name }}</b>
+      <small>{{ stamp(copy.at) }} · {{ hint(copy.doc) }}</small>
+      <div class="row wraprow">
+        <button :disabled="busy || deleting" @click="$emit('restore', copy)">Ouvrir en copie</button>
+        <button
+          :disabled="busy || deleting"
+          class="danger ghost"
+          :aria-label="'Effacer la copie locale ' + copy.doc.name"
+          @click="forget(copy)"
+        >
+          <Trash2 />{{ confirming === copy.rev ? 'Confirmer' : '' }}
+        </button>
+        <button v-if="confirming === copy.rev" class="plain" @click="confirming = ''">Annuler</button>
+      </div>
+      <small v-if="confirming === copy.rev">Seule la copie sur cet appareil sera effacée.</small>
+    </article>
+    <p v-if="warning" class="warn">{{ warning }}</p>
+    <p v-if="corrupt" class="warn">
+      Une copie sur cet appareil est illisible. Les autres restent accessibles.
+    </p>
+  </section>
+</template>
+<style scoped>
+.local {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 14px;
+}
+.local article {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  min-width: 0;
+}
+.local p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.local button {
+  font-size: 13px;
+}
+</style>

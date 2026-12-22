@@ -62,6 +62,10 @@ La rentabilité s’appuie sur tout l’historique importé. Une période manqua
 
 ### Montage
 
+En cas de coupure pendant l’enregistrement, garder l’onglet ouvert permet de réessayer au retour de la connexion. Après fermeture, **Montage → Projets → Sur cet appareil** permet de vérifier une copie en attente. L’ouvrir ne remplace aucun projet. L’enregistrer ou la modifier crée un projet indépendant. Un autre onglet peut encore modifier l’original.
+
+La récupération sur cet appareil nécessite le stockage du navigateur et une première connexion réussie. Les modifications locales sont chiffrées dans IndexedDB et liées au groupe, à l’outil et à la session. Elles restent récupérables pendant sept jours au maximum. La déconnexion, l’expiration de la session ou la suppression des données du site coupent l’accès. Les entrées expirées sont purgées à la prochaine lecture. La copie du montage contient les références aux médias déjà envoyés. Seuls les projets enregistrés en ligne sont disponibles sur les autres appareils.
+
 - Choisir **Normal**, **Woman** ou **Girl**. Girl utilise le torse cintré classique et les membres carrés du R6. Woman reprend ses bras assortis avec une option de bras classiques. Le mannequin est immobile de face par défaut.
 - Coller un ou plusieurs liens ou ID du catalogue. Un profil se charge par `@pseudo`, URL ou `avatar:123` et une tenue par `outfit:123`. Les maillages, attaches, chemises, pantalons et visages compatibles sont appliqués au R6. Roblox peut limiter l’accès à une ressource. L’application signale les refus et les éléments incompatibles. Le mode **Vignette** affiche volontairement une image dans le cadre.
 - **Objets → Rechercher sur Roblox** ouvre le catalogue public et la sélection **Essentiels R6**. Vérifier jusqu’à 12 objets de plusieurs recherches avant de les appliquer ensemble avec **Sur le R6**. La sélection conserve l’ordre et remplace les vêtements de même type après vérification. Aucun achat ni sauvegarde de vêtement pendant la sélection. Une vignette visible ne garantit pas la disponibilité de son fichier 3D.
