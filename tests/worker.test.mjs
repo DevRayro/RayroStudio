@@ -221,8 +221,8 @@ async function fake(req) {
   }
   return new Reply('Blocked mock request', { status: 403 })
 }
-const send = (name, body, extra = {}, cookie = session) =>
-  app.dispatchFetch(site + '/api/' + name, {
+const send = (name, body, extra = {}, cookie = session, worker = app) =>
+  worker.dispatchFetch(site + '/api/' + name, {
     method: body === undefined ? 'GET' : 'POST',
     headers: {
       origin: site,
@@ -240,7 +240,7 @@ const json = async (...args) => {
   return value
 }
 const readCookie = (r) => r.headers.get('set-cookie').split(';')[0]
-beforeAll(async () => {
+async function testServer(outboundService = fake) {
   const bundle = await build({
     entryPoints: ['worker/index.ts'],
     bundle: true,
@@ -250,7 +250,7 @@ beforeAll(async () => {
     platform: 'browser',
     loader: { '.luau': 'text' },
   })
-  app = new Miniflare(
+  const server = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
       script: bundle.outputFiles[0].text,
@@ -266,10 +266,14 @@ beforeAll(async () => {
           secret: videoSigning,
         }),
       },
-      outboundService: fake,
+      outboundService,
     }),
   )
-  await app.ready
+  await server.ready
+  return server
+}
+beforeAll(async () => {
+  app = await testServer()
   const login = await send('login', { code: owner })
   expect(login.status).toBe(200)
   session = readCookie(login)
@@ -1391,3 +1395,54 @@ test('push honours movie preferences and never follows a redirect or delivers to
     await json('alerts', stopPush)
   }
 }, 22000)
+test('offline preflight checks the installation once and cannot start Studio or send any mask', async () => {
+  const checks = []
+  const server = await testServer(async (req) => {
+    const host = new URL(req.url).host
+    if (['thumbnails.roblox.com', 'groups.roblox.com'].includes(host)) return fake(req)
+    checks.push({ host, data: await req.json() })
+    return new Reply('', { status: 503 })
+  })
+  let client = ''
+  const call = async (name, body) => send(name, body, {}, client, server)
+  const enter = async () => {
+    client = readCookie(await call('login', { code: owner }))
+  }
+  const data = async (name, body) => {
+    const response = await call(name, body)
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  try {
+    await enter()
+    await data('profile', ugcProfile)
+    const start = await data('desktop')
+    expect(start.phase).toBe('off')
+    const due = Date.now() + 12 * 60000 + 1600
+    const items = [
+      { ...newJob(), due },
+      { ...newJob(), due: due + 10 },
+    ]
+    for (const item of items) await data('jobs', item)
+    expect(checks).toHaveLength(0)
+    await data('logout', {})
+    expect((await call('session')).status).toBe(401)
+    await expect.poll(() => checks.length, { timeout: 8500, interval: 250 }).toBe(1)
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(checks).toEqual([
+      {
+        host: 'fake.us-east.modal.run',
+        data: { action: 'check', session: expect.stringMatching(/^[a-f0-9]{32}$/) },
+      },
+    ])
+    await enter()
+    expect(await data('desktop')).toMatchObject({ phase: 'off', remaining: start.remaining, updating: false })
+    const jobs = await data('jobs')
+    for (const { id, due } of items) {
+      expect(jobs.find((j) => j.id === id)).toMatchObject({ step: 'scheduled', due })
+      await data('jobs', { action: 'cancel', id })
+    }
+  } finally {
+    await server.dispose()
+  }
+}, 18000)

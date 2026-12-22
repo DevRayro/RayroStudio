@@ -1,3 +1,4 @@
+import { JAPAN, PLACE, UNIVERSE, type Job } from '../shared/model'
 import { check, Fault } from './roblox'
 import type { Vault } from './vault'
 
@@ -36,6 +37,30 @@ export function billingStart(requested: number, now: number, allocatedAt?: numbe
   )
     return requested
   return Math.min(now, Math.max(requested, allocatedAt))
+}
+
+// Check the public build while the phone is away. This never launches the
+// application or provides a personal file, user ID, code or transfer token.
+// Allow time for two installation attempts, then verify once close to the job.
+export function releaseCheckAt(jobs: Job[], last = 0) {
+  let next = Infinity
+  for (const j of jobs) {
+    if (
+      j.step !== 'scheduled' ||
+      j.profile !== JAPAN ||
+      j.group !== JAPAN ||
+      j.place !== PLACE ||
+      j.universe !== UNIVERSE ||
+      !Number.isSafeInteger(j.due)
+    )
+      continue
+    for (const lead of [12, 1]) {
+      const target = j.due - lead * 60_000
+      // Closely spaced masks and a manual check can share a single lookup.
+      if (target > last + 65_000) next = Math.min(next, target)
+    }
+  }
+  return Number.isFinite(next) ? next : undefined
 }
 
 export type Desk = {

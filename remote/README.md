@@ -6,6 +6,8 @@ Dans **Atelier UGC → File d’envoi**, toucher **Démarrer Studio** sur la fic
 
 Studio est préinstallé dans une image Linux privée. Le bouton lance une session isolée en Europe et transfère en parallèle les masques choisis. Le démarrage prend quelques secondes lorsque la version est prête. Une mise à jour de Roblox ou un incident du fournisseur peut prolonger ce délai. L’atelier vérifie la version disponible en arrière-plan et indique les mises à jour en cours. Les préparations programmées continuent à fonctionner pendant ce temps.
 
+Quand un masque est programmé, Rayro vérifie la version publique de Studio 12 minutes puis une minute avant l’échéance. Les masques proches partagent la vérification. Si nécessaire, le serveur prépare une installation vierge. Cette opération ne transmet aucun masque, n’ouvre aucune session de créateur et ne déduit aucune minute du quota Studio. Elle utilise le crédit de calcul du fournisseur en cas de reconstruction. Un incident de mise à jour ne retarde pas le travail sur la place Roblox.
+
 La session dure au maximum 24 minutes, dans la limite du solde disponible. En cas de coupure, revenir sur le même navigateur et rouvrir **Studio distant**. Après trois minutes sans connexion à la vue, le service ferme Studio. **Terminer** permet de libérer la session immédiatement.
 
 On peut réunir jusqu’à six masques prêts dans la même session en cochant **Autres masques à ouvrir** avant le démarrage. Deux copies avec le même maillage et la même texture ne peuvent pas figurer dans cette sélection. L’essai du modèle de référence reste isolé et son plugin ne propose pas de bouton d’envoi.

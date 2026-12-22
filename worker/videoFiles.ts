@@ -1,7 +1,7 @@
 import type { Clip, EditItem, Garment, Mount } from '../app/film'
 import type { ExportPlan } from '../shared/renders'
 import { collect, guardCDN, readAsset } from './library'
-import { fileId } from './project'
+import { fileId, validateFilm } from './project'
 import { blob3d, check, numeric, thumbnail3d } from './roblox'
 import type { Media } from './media'
 
@@ -97,6 +97,14 @@ function clip(c: Clip): Clip {
     textPos: c.textPos,
     transition: c.transition,
     movement: c.movement,
+    segment: c.segment ? [c.segment[0], c.segment[1]] : undefined,
+    destination: c.destination && {
+      focus: c.destination.focus,
+      angle: c.destination.angle,
+      tilt: c.destination.tilt,
+      zoom: c.destination.zoom,
+      ease: c.destination.ease,
+    },
   }
 }
 export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string>): Promise<VideoFiles> {
@@ -108,6 +116,9 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
       ? { file: audio.file, name: '', volume: audio.volume, offset: audio.offset, fade: audio.fade }
       : undefined,
   }
+  // The actual transfer, after removing private metadata, must still be a
+  // complete and valid film. Fail here, before allocating a render session.
+  validateFilm(film)
   const sources = new Set<string>()
   const models: Record<string, Thumb> = {}
   const file = (id: string) => sources.add('/api/file/' + id)

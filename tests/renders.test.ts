@@ -3,6 +3,7 @@ import { clip, card, type Film, type EditItem } from '../app/film'
 import { frozen, videoProblem, workload, type ExportPlan } from '../shared/renders'
 import { allowanceVideo } from '../worker/renders'
 import { videoFiles } from '../worker/videoFiles'
+import { cameraPreset, divideShot, motionTime } from '../shared/motion'
 import { validateFilm } from '../worker/project'
 
 const example = (): ExportPlan => ({
@@ -109,4 +110,43 @@ test('render inputs are deduplicated and omit unrelated data, private names, pro
   expect(spec.ticket.film.clips[1].items[1].mount).toEqual(hat.mount)
   intro.picture = 'https://tr.rbxcdn.com.other.example.com/pixel'
   expect(() => validateFilm(film)).toThrow()
+})
+
+test('the sanitized remote ticket retains camera endpoints and cut timing without additional metadata', async () => {
+  const plan = example()
+  const shot = plan.film.clips[0]
+  cameraPreset(shot, 'close')
+  shot.pose = 'spin'
+  shot.transition = 'fade'
+  shot.destination!.ease = 'linear'
+  const original = structuredClone(shot.destination)
+  Object.assign(shot.destination!, { privateTitle: 'Unrelated caption' })
+  plan.film.clips.push(divideShot(shot, 0.25))
+  plan.film.clips.push(divideShot(plan.film.clips[1], 1 / 3))
+  const title = card('intro', 'japannn', '')
+  plan.film.clips.push(title, divideShot(title, 0.5))
+  const spec = await videoFiles(plan, async () => {
+    throw Error('unused')
+  })
+  const packed = JSON.stringify(spec.ticket)
+  expect(packed).not.toContain('Unrelated caption')
+  expect(packed).not.toContain('privateTitle')
+  const ticket: ExportPlan = JSON.parse(packed)
+  validateFilm(ticket.film)
+  for (const [i, c] of ticket.film.clips.entries()) {
+    const source = plan.film.clips[i]
+    expect(c.destination).toEqual(c.card ? undefined : original)
+    expect(c.segment).toEqual(source.segment)
+    for (const t of [0, 0.33, 0.6, 1]) {
+      expect(motionTime(c, t)).toEqual(motionTime(source, t))
+      expect(frozen(c, t)).toBe(frozen(source, t))
+    }
+  }
+  expect(ticket.film.clips.map((c) => c.segment)).toEqual([
+    [0, 0.25],
+    [0.25, 0.5],
+    [0.5, 1],
+    [0, 0.5],
+    [0.5, 1],
+  ])
 })

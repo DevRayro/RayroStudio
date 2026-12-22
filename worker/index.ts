@@ -4,6 +4,7 @@ import { fileId, validateFilm } from './project'
 import {
   control,
   preparationLimit,
+  releaseCheckAt,
   forward,
   sealLabel,
   allowance,
@@ -1545,6 +1546,12 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     return j
   }
+  private installedCheck(jobs: Job[]) {
+    if (!this.env.STUDIO_REMOTE || !jobs.some((j) => j.step === 'scheduled')) return
+    const p = this.profiles().find((x) => x.id === JAPAN)
+    if (!p?.secrets.place || p.group !== JAPAN || p.place !== PLACE || p.universe !== UNIVERSE) return
+    return releaseCheckAt(jobs, this.get<{ at: number }>('studio-version')?.at)
+  }
   private async checkRelease() {
     const now = Date.now()
     const old = this.get<{ at: number; updating: boolean }>('studio-version')
@@ -1576,6 +1583,7 @@ export class Studio extends DurableObject<Env> {
     const row = this.get<Desk>('desktop')
     const active = row && row.until > now ? row : undefined
     const owned = active?.session === session && active.profile === p.id
+    const release = this.get<{ at: number; updating: boolean }>('studio-version')
     const { remaining, limit, next, minutes } = allowance(this.get<Usage[]>('desktop-history'), now)
     return {
       serverTime: now,
@@ -1597,7 +1605,7 @@ export class Studio extends DurableObject<Env> {
       ticket: owned ? active.id : undefined,
       stage: owned ? active.step : undefined,
       started: owned ? active.started : undefined,
-      updating: !active && !!this.get<{ updating: boolean }>('studio-version')?.updating,
+      updating: !active && !!release?.updating && release.at + 60_000 > now,
       allocatedAt: owned ? active.allocatedAt : undefined,
       failed: !active && this.get<string>('desktop-error') === session,
     }
@@ -1883,6 +1891,8 @@ export class Studio extends DurableObject<Env> {
       .filter((x) => x.syncAuto)
       .map((x) => (x.syncAt || 0) + 900000)
     if (next) work.push(next.next)
+    const release = this.installedCheck(jobs)
+    if (release !== undefined) work.push(release)
     const video = this.videos.next()
     if (video) work.push(video)
     const alert = this.alerts.next()
@@ -1951,6 +1961,12 @@ export class Studio extends DurableObject<Env> {
         this.ctx.waitUntil(this.pollDesktop(desk).finally(() => this.schedule()))
       }
       const jobs = this.jobs()
+      const release = this.installedCheck(jobs)
+      if (release !== undefined && release <= now) {
+        // Synchronously record the attempt before the next alarm is selected.
+        // A provider outage cannot delay or cancel the Roblox preparation.
+        this.ctx.waitUntil(this.checkRelease().catch(() => {}))
+      }
       const current = runnable(jobs, this.get<string>('active'))
       if (current && current.next <= now) {
         this.put('active', current.id)
