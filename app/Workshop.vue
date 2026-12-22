@@ -2,6 +2,7 @@
 import ScheduleField from './ScheduleField.vue'
 import LocalNotes from './LocalNotes.vue'
 import { useLocalCopies } from './localCopies'
+import { describeSeries, type SeriesDraft, type SavedSeries } from './seriesDraft'
 import type { Copy as LocalCopy } from './scratch'
 import {
   packMask,
@@ -107,6 +108,19 @@ watch(groupZone, (value) => {
   second.value = false
 })
 const bulk = shallowRef<File[]>()
+const seriesCopies = useLocalCopies<SeriesDraft>(group.id, 'serie')
+const { notes: seriesNotes, corrupt: seriesCorrupt } = seriesCopies
+const resuming = shallowRef<SavedSeries>()
+function openSeries(note: SavedSeries) {
+  if (busy.value || bulk.value || editing.value || pending.value) return
+  recoverVisible.value = false
+  resuming.value = note
+  bulk.value = []
+}
+function closeSeries() {
+  resuming.value = undefined
+  bulk.value = undefined
+}
 function chooseTextures(files?: FileList | File[] | null) {
   drag.value = false
   if (!files?.length || busy.value) return
@@ -114,20 +128,23 @@ function chooseTextures(files?: FileList | File[] | null) {
   else if (editing.value) notify('Choisis une seule texture pour modifier ce masque.')
   else bulk.value = Array.from(files)
 }
-async function batchReady(added: Job[]) {
-  bulk.value = undefined
+async function batchReady(added: Job[], received = false) {
+  closeSeries()
   jobs.value = [...added, ...jobs.value.filter((x) => !added.some((y) => y.id === x.id))]
   focusBatch(added[0].batch?.id)
+  if (received && added.some(archived)) filters.value.past = true
   view.value = 'jobs'
   const many = added.length > 1
   notify(
-    added[0].step === 'draft'
-      ? many
-        ? added.length + ' brouillons enregistrés.'
-        : 'Brouillon enregistré.'
-      : many
-        ? added.length + ' masques dans la file.'
-        : 'Masque dans la file.',
+    received
+      ? 'Série déjà reçue. Aucune nouvelle préparation.'
+      : added[0].step === 'draft'
+        ? many
+          ? added.length + ' brouillons enregistrés.'
+          : 'Brouillon enregistré.'
+        : many
+          ? added.length + ' masques dans la file.'
+          : 'Masque dans la file.',
   )
   await refresh()
 }
@@ -1092,9 +1109,11 @@ watch(itemId, () => {
       v-if="bulk"
       :profile="group"
       :initial="bulk"
+      :cache="seriesCopies"
+      :resume="resuming"
       :description="description"
       :auto-archive="autoArchive"
-      @close="bulk = undefined"
+      @close="closeSeries"
       @done="batchReady"
     />
     <RemoteStudio
@@ -1138,7 +1157,12 @@ watch(itemId, () => {
     </div>
     <div
       class="note row wraprow section"
-      v-if="view === 'new' && !editing && !pending && (notes.length || corrupt)"
+      v-if="
+        view === 'new' &&
+        !editing &&
+        !pending &&
+        (notes.length || corrupt || seriesNotes.length || seriesCorrupt)
+      "
     >
       <Clock /><span class="grow">Une saisie reste à vérifier sur cet appareil.</span>
       <button
@@ -1147,15 +1171,32 @@ watch(itemId, () => {
           () => {
             recoverVisible = true
             local.refresh()
+            seriesCopies.refresh()
           }
         "
       >
         Voir les copies
       </button>
     </div>
-    <Modal title="Reprendre un masque" v-if="recoverVisible" @close="recoverVisible = false">
+    <Modal
+      :title="seriesNotes.length ? 'Reprendre dans l’atelier' : 'Reprendre un masque'"
+      v-if="recoverVisible"
+      @close="recoverVisible = false"
+    >
+      <LocalNotes
+        :notes="seriesNotes"
+        :corrupt="seriesCorrupt"
+        :busy="busy"
+        title="Séries sur cet appareil"
+        :hint="describeSeries"
+        :preview="(s) => s.photos?.[0]?.()"
+        :remove="seriesCopies.forget"
+        :action="(d) => (d.pending ? 'Vérifier la série' : 'Reprendre la série')"
+        @restore="openSeries"
+      />
       <LocalNotes
         :notes="notes"
+        :concise="!!seriesNotes.length"
         :corrupt="corrupt"
         :busy="busy"
         :hint="hint"
@@ -1164,7 +1205,9 @@ watch(itemId, () => {
         :action="(d) => (d.pending ? 'Vérifier la file' : 'Reprendre la saisie')"
         @restore="recoverMask"
       />
-      <p v-if="!notes.length && !corrupt" class="muted">Aucune saisie à reprendre.</p>
+      <p v-if="!notes.length && !corrupt && !seriesNotes.length && !seriesCorrupt" class="muted">
+        Aucune saisie à reprendre.
+      </p>
       <p v-else class="note">
         La reprise ne lance aucune préparation. Une programmation déjà enregistrée reste active.
       </p>

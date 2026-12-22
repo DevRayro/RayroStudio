@@ -14,7 +14,7 @@ export const digest = async (text: string) => to64(await crypto.subtle.digest('S
 // Ephemeral storage on this one device. The bearer cookie, its verifier and
 // the keys for Roblox credentials are never sent back to the editor.
 export async function scratchKey(session: string, group: string, space: string | null) {
-  check(space === 'montage' || space === 'atelier', 'Espace de récupération inconnu.')
+  check(space === 'montage' || space === 'atelier' || space === 'serie', 'Espace de récupération inconnu.')
   const source = await crypto.subtle.importKey('raw', from64(session), 'HKDF', false, ['deriveBits'])
   const material = await crypto.subtle.deriveBits(
     {

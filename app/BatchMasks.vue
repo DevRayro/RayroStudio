@@ -2,7 +2,7 @@
 import ScheduleField from './ScheduleField.vue'
 import { deviceZone, localInput, zoneStamp } from '../shared/time'
 
-import { computed, ref, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount, shallowRef, nextTick } from 'vue'
 import {
   ArrowRight,
   ArrowLeft,
@@ -32,6 +32,8 @@ import ReuseTexture from './ReuseTexture.vue'
 import { knownImages, identity as visibleIdentity, equivalents } from './textureMatch'
 import type { KnownImage } from '../shared/textureKey'
 import Modal from './Modal.vue'
+import { seriesNote, batchReceipt, type SavedSeries, type SeriesDraft } from './seriesDraft'
+import type { useLocalCopies } from './localCopies'
 
 type Row = {
   id: string
@@ -44,9 +46,16 @@ type Row = {
   matches: KnownImage[]
   reuse: string
 }
-const props = defineProps<{ profile: Profile; initial: File[]; description: string; autoArchive: boolean }>()
-const emit = defineEmits<{ close: []; done: [jobs: Job[]] }>()
-const id = crypto.randomUUID()
+const props = defineProps<{
+  profile: Profile
+  initial: File[]
+  description: string
+  autoArchive: boolean
+  resume?: SavedSeries
+  cache: ReturnType<typeof useLocalCopies<SeriesDraft>>
+}>()
+const emit = defineEmits<{ close: []; done: [jobs: Job[], received?: boolean] }>()
+const id = props.resume?.doc.id || crypto.randomUUID()
 const rows = ref<Row[]>([])
 const current = ref(0)
 const row = computed(() => rows.value[current.value])
@@ -109,6 +118,121 @@ const submitText = computed(() =>
       (rows.value.length > 1 ? 's' : ''),
 )
 let alive = true
+let recording = !props.resume
+const canLeave = ref(false)
+const snapshot = computed(() =>
+  seriesNote(
+    {
+      id,
+      current: current.value,
+      review: review.value,
+      step: step.value,
+      mode: mode.value,
+      autoArchive: autoArchive.value,
+      date: initialDate.value,
+      zone: zone.value,
+      second: second.value,
+      automatic: automatic.value,
+      pending: stored.value,
+    },
+    rows.value,
+  ),
+)
+function checkpoint() {
+  if (!recording) return
+  const note = snapshot.value
+  props.cache.update(() => note, !!note?.doc.pending)
+}
+watch(snapshot, checkpoint)
+
+async function leave() {
+  if (busy.value) return
+  if (!recording || !rows.value.length) {
+    if (recording) props.cache.clear()
+    emit('close')
+    return
+  }
+  progress.value = 'Copie sur cet appareil…'
+  try {
+    await nextTick()
+    if (await props.cache.park()) {
+      recording = false
+      emit('close')
+      return
+    }
+    error.value =
+      'Stockage du navigateur indisponible. Garde cette page ouverte ou enregistre la série en brouillons.'
+    canLeave.value = true
+  } finally {
+    progress.value = ''
+  }
+}
+function abandon() {
+  if (busy.value || !canLeave.value) return
+  recording = false
+  props.cache.clear()
+  emit('close')
+}
+function match(blob: Blob, identity: string, rowId: string, saved: ReturnType<typeof knownImages>) {
+  void saved
+    .then((images) => equivalents(blob, identity, images))
+    .then((matches) => {
+      if (!alive || stored.value) return
+      const current = rows.value.find((r) => r.id === rowId)
+      if (current) current.matches = matches
+    })
+    .catch(() => {})
+}
+async function recover(s: SavedSeries) {
+  const d = s.doc
+  try {
+    progress.value = 'Vérification de la file…'
+    if (d.pending) {
+      const result = batchReceipt(d.pending, await api<Job[]>('jobs', undefined, props.profile.id))
+      if (result && alive) {
+        await props.cache.forget(s)
+        if (alive) emit('done', result, true)
+        return
+      }
+    }
+    if (!d.rows?.length || d.rows.length !== s.photos?.length || d.rows.length > batchLimit)
+      throw Error('Série incomplète sur cet appareil.')
+    const list: Row[] = []
+    for (const [i, r] of d.rows.entries()) {
+      if (!alive) return
+      progress.value = 'Ouverture · ' + (i + 1) + ' / ' + d.rows.length
+      const blob = await s.photos[i]()
+      list.push({ ...r, url: '', matches: [], blob })
+    }
+    if (!alive) return
+    for (const r of list) r.url = URL.createObjectURL(r.blob)
+    rows.value = list
+    mode.value = d.mode
+    autoArchive.value = d.autoArchive
+    step.value = d.step
+    zone.value = d.zone
+    second.value = d.second
+    initialDate.value = d.date
+    automatic.value = d.automatic
+    current.value = Math.max(0, Math.min(d.current, list.length - 1))
+    stored.value = d.pending
+    review.value = d.review || !!d.pending
+    if (d.pending) error.value = 'Envoi non confirmé. La reprise conserve les identifiants de toute la série.'
+    await nextTick()
+    recording = true
+    checkpoint()
+    await props.cache.flush()
+    if (props.cache.stored.value) await props.cache.forget(s)
+    if (!d.pending) {
+      const images = knownImages(props.profile.id)
+      for (const r of list) match(r.blob, r.identity, r.id, images)
+    }
+  } catch (e) {
+    error.value = (e as Error).message || 'Série illisible sur cet appareil.'
+  } finally {
+    progress.value = ''
+  }
+}
 async function add(files: File[]) {
   if (blocked.value || !files.length) return
   applied.value = false
@@ -138,14 +262,7 @@ async function add(files: File[]) {
         url: URL.createObjectURL(data),
         identity,
       })
-      void saved
-        .then((images) => equivalents(data, identity, images))
-        .then((matches) => {
-          if (!alive || stored.value) return
-          const current = rows.value.find((r) => r.id === rowId)
-          if (current) current.matches = matches
-        })
-        .catch(() => {})
+      match(data, identity, rowId, saved)
     } catch (e) {
       issues.value.push(f.name + ' · ' + (e as Error).message)
     }
@@ -237,6 +354,9 @@ async function submit() {
       }
     }
     progress.value = 'Vérification de la file…'
+    await nextTick()
+    await Promise.race([props.cache.flush(), new Promise((resolve) => window.setTimeout(resolve, 3000))])
+    if (!alive) return
     const result = await api<Job[]>('jobs/batch', stored.value, props.profile.id)
     if (
       !Array.isArray(result) ||
@@ -244,10 +364,18 @@ async function submit() {
       result.some((job, i) => job.id !== rows.value[i].id)
     )
       throw Error('Vérification de la série incomplète.')
+    recording = false
+    props.cache.clear()
     if (alive) emit('done', result)
   } catch (e) {
     const status = (e as Error & { status?: number }).status
-    if (status && status >= 400 && status < 500) stored.value = undefined
+    // A media id can outlive a file if an unlinked, old upload was cleaned up.
+    // Allow a fresh match/upload only after a definitive rejection.
+    if (status && status >= 400 && status < 500 && ![401, 408, 429].includes(status)) {
+      if (stored.value && (status === 400 || status === 404))
+        for (const entry of rows.value) entry.texture = undefined
+      stored.value = undefined
+    }
     error.value = stored.value
       ? 'Réponse du serveur manquante. Réessaie avec la même série pour éviter les doublons.'
       : (e as Error).message
@@ -255,14 +383,14 @@ async function submit() {
     progress.value = ''
   }
 }
-onMounted(() => void add(props.initial))
+onMounted(() => (props.resume ? void recover(props.resume) : void add(props.initial)))
 onBeforeUnmount(() => {
   alive = false
   rows.value.forEach((r) => URL.revokeObjectURL(r.url))
 })
 </script>
 <template>
-  <Modal :title="title" :wide="!!rows.length" @close="!busy && emit('close')">
+  <Modal :title="title" :wide="!!rows.length" @close="leave">
     <div class="lot">
       <input
         type="file"
@@ -280,7 +408,10 @@ onBeforeUnmount(() => {
         </div>
         <span class="tag" v-if="rows.length">{{ rows.length }} / {{ batchLimit }}</span>
       </div>
-      <template v-if="!rows.length">
+      <p v-if="!recording && !rows.length" class="muted">
+        {{ busy ? 'Lecture de la copie privée…' : 'La copie reste disponible sur cet appareil.' }}
+      </p>
+      <template v-else-if="!rows.length">
         <button
           type="button"
           class="bulkInput"
@@ -370,6 +501,12 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" class="ghost danger" :disabled="blocked" @click="remove">
               <Trash2 />Retirer
+            </button>
+          </div>
+          <div class="note" v-if="row.reuse && !row.matches.some((x) => x.image === row.reuse)">
+            Image Roblox sélectionnée · {{ row.reuse }}
+            <button type="button" class="plain" :disabled="blocked" @click="row.reuse = ''">
+              Utiliser le PNG
             </button>
           </div>
           <ReuseTexture
@@ -505,6 +642,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
+      <button type="button" v-if="canLeave" class="danger" @click="abandon">Quitter sans copie locale</button>
       <div class="warn" role="alert" v-if="error || (!review && issues.length)">
         <b v-if="error">{{ error }}</b><template v-if="!review"
           ><div v-for="(text, i) in issues" :key="i">{{ text }}</div></template
@@ -523,7 +661,9 @@ onBeforeUnmount(() => {
           </button>
         </template>
         <template v-else
-          ><small>{{ rows.length }} texture{{ rows.length > 1 ? 's' : '' }}</small
+          ><small
+            >{{ rows.length }} texture{{ rows.length > 1 ? 's' : ''
+            }}<template v-if="cache.stored.value"> · Sur cet appareil</template></small
           ><button type="button" class="primary" @click="page(true)">Continuer <ArrowRight /></button
         ></template>
       </footer>

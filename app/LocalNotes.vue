@@ -9,7 +9,9 @@ const props = defineProps<{
   corrupt: boolean
   busy: boolean
   hint: (doc: T) => string
-  preview?: (copy: Copy<T>) => string | Blob | undefined
+  preview?: (copy: Copy<T>) => string | Blob | Promise<Blob> | undefined
+  title?: string
+  concise?: boolean
   action?: (doc: T) => string
   remove: (copy: Copy<T>) => Promise<boolean>
 }>()
@@ -23,17 +25,28 @@ watch(
   (list, _, cleanup) => {
     confirming.value = ''
     const urls: string[] = []
-    const entries: Record<string, string> = {}
-    for (const note of list) {
-      const image = props.preview?.(note)
-      if (image instanceof Blob) {
-        const url = URL.createObjectURL(image)
-        urls.push(url)
-        entries[note.rev] = url
-      } else if (image) entries[note.rev] = image
+    icons.value = {}
+    let active = true
+    async function show(note: Copy<T>) {
+      try {
+        const image = await props.preview?.(note)
+        if (!active) return
+        if (image instanceof Blob) {
+          const url = URL.createObjectURL(image)
+          urls.push(url)
+          icons.value[note.rev] = url
+        } else if (image) icons.value[note.rev] = image
+      } catch {
+        /* A corrupt thumbnail does not block the rest of the list. */
+      }
     }
-    icons.value = entries
-    cleanup(() => urls.forEach((url) => URL.revokeObjectURL(url)))
+    for (const note of list) {
+      void show(note)
+    }
+    cleanup(() => {
+      active = false
+      urls.forEach((url) => URL.revokeObjectURL(url))
+    })
   },
   { immediate: true },
 )
@@ -52,8 +65,8 @@ async function forget(copy: Copy<T>) {
 </script>
 <template>
   <section class="local stack tight" v-if="notes.length || corrupt">
-    <strong class="row"><MonitorSmartphone />Sur cet appareil</strong>
-    <p v-if="notes.length">
+    <strong class="row"><MonitorSmartphone />{{ title || 'Sur cet appareil' }}</strong>
+    <p v-if="notes.length && !concise">
       Enregistrement non confirmé. Ces copies chiffrées restent récupérables pendant sept jours dans cette
       session. Un autre onglet peut encore les modifier.
     </p>
