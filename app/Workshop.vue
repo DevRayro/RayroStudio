@@ -218,7 +218,7 @@ watch(
     const start = window.setTimeout(async () => {
       try {
         const { resolveGeometry } = await import('./asset-preview')
-        const shape = await resolveGeometry(id)
+        const shape = await resolveGeometry(id, true)
         if (!cancelled) remoteModel.value = shape
       } catch (e) {
         if (!cancelled) meshError.value = (e as Error).message
@@ -747,9 +747,9 @@ watch(itemId, () => {
             Retirer les ID en erreur
           </button>
         </div>
-        <Viewer v-else :src="stableSrc" :model="model || remoteModel" />
+        <Viewer v-else :src="stableSrc" :model="model || remoteModel" :profile="group" :title="name" />
         <div class="row between textureActions">
-          <small>Fais glisser le masque pour le tourner.</small>
+          <small>Fais glisser pour tourner. Pince pour zoomer.</small>
           <button type="button" class="primary pickTexture" @click="texturePicker?.click()">
             <ImagePlus />{{ filename || actualImage || texture ? 'Changer' : 'Ajouter' }} la texture
           </button>
@@ -800,7 +800,8 @@ watch(itemId, () => {
                 v-model.trim="imageId"
             /></label>
             <small v-if="remoteModel"
-              >Aperçu cadré sur le maillage. Dans Studio, sa taille d’origine sera conservée.</small
+              >La vue 3D est recentrée. L’essayage R6 et la vignette utilisent la taille d’origine du
+              maillage.</small
             ><small v-if="actualImage && robloxId(imageId) !== actualImage"
               >Texture résolue automatiquement · {{ actualImage }}</small
             >

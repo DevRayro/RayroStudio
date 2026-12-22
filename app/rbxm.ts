@@ -146,6 +146,8 @@ class Reader {
       }
       case 18:
         return this.words(n)
+      case 19:
+        return this.refs(n)
       case 26: {
         const b = this.take(n * 3)
         return Array.from({ length: n }, (_, i) => [b[i] / 255, b[n + i] / 255, b[n * 2 + i] / 255])
@@ -249,7 +251,11 @@ function binary(data: Uint8Array) {
     } else if (type === 'PROP') {
       const group = groups.get(read.u32()),
         name = read.str()
-      if (!group || !keep.has(name)) continue
+      if (
+        !group ||
+        (!keep.has(name) && !(name === 'Value' && ['CFrameValue', 'ObjectValue'].includes(group[0]?.kind)))
+      )
+        continue
       const values = read.values(group.length, read.byte())
       values.forEach((v, i) => (group[i].props[name] = v))
     } else {

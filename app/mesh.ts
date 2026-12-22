@@ -70,7 +70,7 @@ export async function masked(texture: string, model?: ArrayBuffer) {
     }),
   )
 }
-export function lights(scene: T.Scene) {
+export function lights(scene: T.Object3D) {
   scene.add(new T.HemisphereLight(0xfffbff, 0xd1cbe7, 1.85))
   const key = new T.DirectionalLight(0xfff8f2, 1.85)
   key.position.set(3, 5, 5)

@@ -35,8 +35,9 @@ export async function resolveTexture(id: string) {
   }
 }
 
-// The preview zooms to frame the mesh. The cloud copy keeps the supplied mesh ID and its true size.
-export async function resolveGeometry(id: string) {
+// The film can use a normalized copy. The fitting room keeps native units,
+// just like Studio when it inserts this mesh ID into the template.
+export async function resolveGeometry(id: string, originalSize = false) {
   const geo = await decodeMesh(await source(id))
   try {
     const { position, uv } = geo.attributes
@@ -64,6 +65,7 @@ export async function resolveGeometry(id: string) {
       center = bounds.getCenter(new T.Vector3())
     const zoom = 1.21037 / Math.max(size.x, size.y, size.z)
     if (!out.every(Number.isFinite) || !Number.isFinite(zoom)) throw Error('Maillage vide ou endommagé.')
+    if (originalSize) return out.buffer
     for (let i = 0; i < count; i++) {
       point
         .fromArray(out, i * 8)

@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
       </template>
       <div class="lotGrid" v-else-if="!review && row">
         <div class="example">
-          <Viewer :src="row.url" />
+          <Viewer :src="row.url" :title="row.name" :profile="profile" />
           <div class="row between">
             <button
               type="button"
@@ -479,22 +479,6 @@ onBeforeUnmount(() => {
 .lotGrid > * {
   min-width: 0;
 }
-.example :deep(.view:not(.expanded) .bottom) {
-  left: auto;
-  right: 12px;
-  bottom: 10px;
-  transform: none;
-  flex-direction: column;
-  gap: 1px;
-}
-.example :deep(.view:not(.expanded) .bottom .icon) {
-  width: 31px;
-  min-height: 31px;
-  height: 31px;
-}
-.example :deep(.view:not(.expanded) .tools .tag) {
-  visibility: hidden;
-}
 .example strong {
   font-size: 13px;
   white-space: nowrap;
@@ -617,8 +601,8 @@ footer .primary {
     gap: 14px;
   }
   .example :deep(.view:not(.expanded)) {
-    min-height: 200px;
-    height: clamp(207px, 30dvh, 290px);
+    min-height: 240px;
+    height: clamp(240px, 34dvh, 310px);
   }
   .example .between {
     margin-top: 3px;
