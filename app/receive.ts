@@ -6,7 +6,7 @@ const scope = '/reception/'
 // asset, API endpoint and Studio screen bypasses this service worker.
 export async function registerSharing() {
   if (!('serviceWorker' in navigator) || !isSecureContext) return
-  await navigator.serviceWorker.register(scope + 'relay.js', { scope, updateViaCache: 'none' })
+  return navigator.serviceWorker.register(scope + 'relay.js', { scope, updateViaCache: 'none' })
 }
 
 export type Shared = { files: File[]; input: string; reports?: File[] }

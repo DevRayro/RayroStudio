@@ -3,16 +3,22 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { commonLink } from '../app/receive'
 import { robloxId } from '../shared/model'
+import { alertLink } from '../shared/alerts'
+import { validPushEndpoint } from '../worker/alerts'
 
 const root = 'https://studio.example'
 const manifest = JSON.parse(readFileSync('public/app.webmanifest', 'utf8'))
-let events
+let events, showNotification, openWindow
 beforeEach(() => {
   vi.useFakeTimers()
   events = {}
+  showNotification = vi.fn().mockResolvedValue(undefined)
+  openWindow = vi.fn().mockResolvedValue(undefined)
   runInNewContext(readFileSync('public/reception/relay.js', 'utf8'), {
     self: {
       location: new URL(root + '/reception/relay.js'),
+      registration: { showNotification },
+      clients: { openWindow },
       addEventListener: (name, fn) => {
         events[name] = fn
       },
@@ -158,4 +164,62 @@ test('CSV, ZIP and JSON go only to the sales review route and cannot be shared w
     'refuse',
   )
   expect(await post(Array(13).fill(docs[0]))).toBe('refuse')
+})
+
+test('only allow the dedicated profile and fixed notification destinations, never user-supplied text or URLs', async () => {
+  const waitUntil = vi.fn(),
+    close = vi.fn()
+  for (const kind of ['ready', 'archived', 'error', 'desktop', 'desktopError', 'video', 'videoError']) {
+    const message = { kind, group: '138785748' }
+    events.push({
+      data: { json: () => ({ ...message, name: 'Confidentiel', url: 'https://outside.test' }) },
+      waitUntil,
+    })
+    expect(waitUntil).toHaveBeenLastCalledWith(expect.any(Promise))
+    const [title, options] = showNotification.mock.lastCall
+    expect(title).toBe('Rayro Studio')
+    expect(options).toMatchObject({ data: message, icon: '/rayro-192.png' })
+    expect(JSON.stringify(options)).not.toContain('Confidentiel')
+    expect(JSON.stringify(options)).not.toContain('outside.test')
+    expect(options.body).not.toContain(message.group)
+    events.notificationclick({ notification: { ...options, close }, waitUntil })
+    expect(close).toHaveBeenCalled()
+    const url = new URL(openWindow.mock.lastCall[0])
+    expect(url.origin).toBe(root)
+    expect(url.pathname).toBe('/')
+    expect(alertLink(url.hash)).toEqual(message)
+  }
+  for (const data of [
+    { group: '1', kind: '__proto__' },
+    { kind: 'user', group: '1' },
+    { kind: 'ready', group: '2#access=x' },
+    null,
+  ]) {
+    events.push({ data: { json: () => data }, waitUntil })
+    expect(showNotification.mock.lastCall[1].data).toEqual({})
+    events.notificationclick({ notification: { data, close }, waitUntil })
+    expect(openWindow).toHaveBeenLastCalledWith(root + '/')
+  }
+  expect(alertLink('#alert=ready.1/path')).toBeUndefined()
+  expect(alertLink('#alert=alert.1')).toBeUndefined()
+})
+test('browser notifications accept only recognised push destinations', () => {
+  const token = 'APbqK435fnWF8o-9H21v1gK4Fh32'
+  for (const base of [
+    'https://web.push.apple.com/',
+    'https://fcm.googleapis.com/fcm/send/ae1BX7g:',
+    'https://updates.push.services.mozilla.com/wpush/v2/',
+    'https://wns2-par02p.notify.windows.com/w/?token=',
+  ])
+    expect(validPushEndpoint(base + token)).toBe(true)
+  for (const base of [
+    'https://example.com/',
+    'https://evil-web.push.apple.com/',
+    'https://updates.push.services.mozilla.com/wpush/v2/../',
+    'https://web.push.apple.com/redirect?',
+    'https://w.ns.notify.windows.com/?path=',
+    'https://fcm.googleapis.com/fcm/send/\\',
+    'https://www.google.com/',
+  ])
+    expect(validPushEndpoint(base + token)).toBe(false)
 })

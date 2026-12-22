@@ -22,6 +22,8 @@ const remoteAccess = randomBytes(36).toString('base64url')
 const remoteCalls = []
 const videoSigning = randomBytes(36).toString('base64url')
 const videoCalls = []
+const alerts = []
+let deliveryStatus = 201
 const simulatedFile = Buffer.concat([Buffer.from('<roblox!\x89\xff\r\n\x1a\n', 'latin1'), Buffer.alloc(64)])
 const requests = [],
   tasks = new Map()
@@ -43,6 +45,18 @@ async function fake(req) {
   const good = (value) => Reply.json(value)
   const trace = { path: u.pathname, method: req.method, key, host: u.host }
   requests.push(trace)
+  if (u.host === 'web.push.apple.com') {
+    const sent = {
+      url: u.href,
+      headers: Object.fromEntries(req.headers),
+      bytes: Buffer.from(await req.arrayBuffer()),
+      method: req.method,
+    }
+    alerts.push(sent)
+    if (deliveryStatus === 302)
+      return new Reply('', { status: 302, headers: { Location: 'https://out-of-bounds.example/external' } })
+    return new Reply('', { status: deliveryStatus })
+  }
   if (u.host === 'fake-video.eu.modal.run') {
     const body = await req.text()
     const time = req.headers.get('x-rayro-time')
@@ -1201,3 +1215,161 @@ test('background MP4 failures have bounded, actionable messages and cannot overw
   expect((await json('renders')).entries[0].error).toContain('WAV')
   for (const { id } of [b, second]) await json('renders', { action: 'remove', id })
 })
+
+async function simulatedPhone(preferences = { masks: true, desktop: true, movies: true }) {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey'])
+  const pub = await crypto.subtle.exportKey('raw', keys.publicKey)
+  const { publicKey } = await json('alerts')
+  return {
+    ...preferences,
+    publicKey,
+    subscription: {
+      endpoint: 'https://web.push.apple.com/' + randomBytes(72).toString('base64url'),
+      expirationTime: null,
+      keys: { auth: randomBytes(16).toString('base64url'), p256dh: Buffer.from(pub).toString('base64url') },
+    },
+  }
+}
+const stopPush = { masks: false, movies: false, desktop: false }
+const sentPush = async (number) =>
+  expect.poll(() => alerts.length, { timeout: 16000, interval: 250 }).toBe(number)
+
+test('push preferences stay private and require a browser endpoint and explicit enrolment by the connected device', async () => {
+  await json('profile', ugcProfile)
+  expect((await send('alerts', undefined, {}, '')).status).toBe(401)
+  const [a, b] = await Promise.all([json('alerts'), json('alerts')])
+  expect(a).toEqual(b)
+  expect(Buffer.from(a.publicKey, 'base64url').length).toBe(65)
+  expect(a).toMatchObject({ ...stopPush, active: 0, fingerprint: '' })
+  const options = await simulatedPhone()
+  expect((await send('alerts', options, { origin: 'https://fake.example' })).status).toBe(403)
+  const subscription = options.subscription
+  for (const endpoint of [
+    'http://web.push.apple.com/' + 'a'.repeat(30),
+    'https://web.push.apple.com.example.org/' + 'a'.repeat(35),
+    'https://web.push.apple.com:443/x',
+    'https://192.168.0.2/',
+    'https://web.push.apple.com@localhost/' + 'a'.repeat(40),
+    subscription.endpoint + '?next=/a',
+    subscription.endpoint + '#other',
+    subscription.endpoint + '/..',
+    'https://fcm.googleapis.com/v1/projects/test/messages:send',
+  ])
+    expect((await send('alerts', { ...options, subscription: { ...subscription, endpoint } })).status).toBe(
+      400,
+    )
+  for (const invalid of [
+    { expirationTime: 1 },
+    { keys: { auth: 'invalid' } },
+    { keys: { ...subscription.keys, p256dh: Buffer.alloc(65, 4).toString('base64url') } },
+  ])
+    expect((await send('alerts', { ...options, subscription: { ...subscription, ...invalid } })).status).toBe(
+      400,
+    )
+  expect((await send('alerts', { ...options, publicKey: 'other' })).status).toBe(409)
+  const active = await json('alerts', options)
+  expect(active).toMatchObject({ masks: true, desktop: true, movies: true, active: 1 })
+  expect(active.fingerprint).toBe(createHash('sha256').update(subscription.endpoint).digest('base64'))
+  const phone = readCookie(await send('login', { code: owner }))
+  expect(await json('alerts', undefined, {}, phone)).toMatchObject({ ...stopPush, active: 0 })
+  for (const raw of [active, await json('session'), await json('devices')]) {
+    for (const text of [subscription.endpoint, subscription.keys.auth, subscription.keys.p256dh])
+      expect(JSON.stringify(raw)).not.toContain(text)
+  }
+  await json('profile', { ...profile, group: '38205', credentials: {} })
+  expect((await json('alerts?p=38205')).active).toBe(1)
+  expect((await send('alerts?p=38205', options)).status).toBe(400)
+  expect((await json('alerts?p=38205', { ...options, desktop: false })).active).toBe(2)
+  expect(await json('alerts', stopPush)).toMatchObject({ ...stopPush, active: 1 })
+  expect(await json('alerts?p=38205')).toMatchObject({ masks: true, desktop: false })
+  expect(await json('alerts', options, {}, phone)).toMatchObject({ active: 1 })
+  expect(await json('alerts?p=38205')).toMatchObject({ ...stopPush, active: 0 })
+  await json('logout', {}, {}, phone)
+  expect(alerts.length).toBe(0)
+})
+test('push sends an encrypted mobile alert only to the initiating device after Studio becomes available with all tabs closed', async () => {
+  const count = alerts.length
+  await json('profile', ugcProfile)
+  await json('verify', { inspect: true })
+  await json('verify')
+  const phone = readCookie(await send('login', { code: owner }))
+  const options = await simulatedPhone()
+  await json('alerts', options)
+  await json('alerts', await simulatedPhone(), {}, phone)
+  let start
+  try {
+    start = await json('desktop', { action: 'start', item: 'template', confirm: true })
+    expect(start.phase).toBe('preparing')
+    // There is deliberately no GET /desktop or status call from the client.
+    await sentPush(count + 1)
+    const [request] = alerts.slice(count)
+    expect(request.url).toBe(options.subscription.endpoint)
+    expect(request.method).toBe('POST')
+    const h = request.headers
+    expect(h['content-encoding']).toBe('aes128gcm')
+    expect(h['content-type']).toBe('application/octet-stream')
+    expect(h['authorization']).toMatch(/^vapid t=[A-Za-z0-9._-]+, k=/)
+    expect(h['authorization'].endsWith(options.publicKey)).toBe(true)
+    expect(h['urgency']).toBe('high')
+    expect(+h.ttl).toBeGreaterThan(0)
+    expect(+h.ttl).toBeLessThanOrEqual(100)
+    expect(h.cookie).toBeUndefined()
+    expect(h['x-api-key']).toBeUndefined()
+    expect(h['x-rayro']).toBeUndefined()
+    expect(request.bytes.length).toBe(4096)
+    expect(request.bytes.toString()).not.toContain(JAPAN)
+    expect(request.bytes.toString()).not.toContain('desktop')
+    expect(await json('desktop')).toMatchObject({ phase: 'open', ticket: start.ticket })
+  } finally {
+    if (start) await json('desktop', { action: 'stop', ticket: start.ticket })
+    await json('alerts', stopPush)
+    await json('logout', {}, {}, phone)
+  }
+  expect(alerts.length).toBe(count + 1)
+}, 26000)
+test('push reports each verified preparation once and releases a stale subscription on 410', async () => {
+  const count = alerts.length
+  await json('profile', ugcProfile)
+  const options = await simulatedPhone({ masks: true, desktop: false, movies: false })
+  await json('alerts', options)
+  deliveryStatus = 410
+  try {
+    const j = newJob()
+    await json('jobs', j)
+    await until(j.id, 'ready')
+    await sentPush(count + 1)
+    expect(alerts[count].headers.urgency).toBe('normal')
+    await expect.poll(async () => (await json('alerts')).active).toBe(0)
+    await json('jobs')
+    expect(alerts.length).toBe(count + 1)
+  } finally {
+    deliveryStatus = 201
+    await json('alerts', stopPush)
+  }
+}, 58000)
+test('push honours movie preferences and never follows a redirect or delivers to a signed-out device', async () => {
+  const count = alerts.length
+  await setupVideo()
+  const settings = await simulatedPhone({ movies: true, masks: false, desktop: false })
+  const other = readCookie(await send('login', { code: owner }))
+  await json('alerts', settings)
+  await json('alerts', await simulatedPhone(), {}, other)
+  await json('logout', {}, {}, other)
+  deliveryStatus = 302
+  try {
+    const i = videoCalls.length
+    const b = createFilmJob()
+    await json('renders', b)
+    const call = await submitted(i)
+    expect((await call('send=error', { error: 'audio' })).ok).toBe(true)
+    await sentPush(count + 1)
+    expect(alerts[count].url).toBe(settings.subscription.endpoint)
+    expect((await json('renders')).entries.find((j) => j.id === b.id).phase).toBe('error')
+    await json('renders', { action: 'remove', id: b.id })
+    expect(alerts.length).toBe(count + 1)
+    expect(requests.some((r) => r.host === 'out-of-bounds.example')).toBe(false)
+  } finally {
+    deliveryStatus = 201
+    await json('alerts', stopPush)
+  }
+}, 22000)

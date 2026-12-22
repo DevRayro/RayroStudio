@@ -100,3 +100,44 @@ self.addEventListener('message', (evt) => {
     handoff?.done()
   }
 })
+
+// Keep notifications generic even on an unlocked phone. No server-provided
+// text, link, person, project name, product identifier or thumbnail is used.
+const notifications = {
+  ready: 'Des masques sont prêts à soumettre dans Studio.',
+  archived: 'Archivage terminé dans la place UGC.',
+  error: 'Une préparation UGC demande ton attention.',
+  video: 'Un MP4 est disponible pendant 24 h dans Mes exports.',
+  videoError: 'Un export MP4 demande ton attention.',
+  desktop: 'Ton bureau Windows est disponible. Reprends Studio sur cet appareil.',
+  desktopError: 'Le bureau Windows n’a pas pu démarrer. Ouvre Studio distant pour réessayer.',
+}
+function safeNotice(data) {
+  return typeof data?.kind === 'string' &&
+    Object.hasOwn(notifications, data.kind) &&
+    typeof data.group === 'string' &&
+    /^[1-9]\d{0,15}$/.test(data.group)
+    ? { kind: data.kind, group: data.group }
+    : undefined
+}
+self.addEventListener('push', (event) => {
+  let notice
+  try {
+    notice = safeNotice(event.data?.json())
+  } catch {}
+  event.waitUntil(
+    self.registration.showNotification('Rayro Studio', {
+      body: notice ? notifications[notice.kind] : 'Ouvre Rayro pour consulter les dernières nouvelles.',
+      lang: 'fr',
+      icon: '/rayro-192.png',
+      tag: 'rayro-' + (notice?.kind || 'studio'),
+      data: notice || {},
+    }),
+  )
+})
+self.addEventListener('notificationclick', (event) => {
+  const notice = safeNotice(event.notification.data)
+  event.notification.close()
+  const path = notice ? '/#alert=' + notice.kind + '.' + notice.group : '/'
+  event.waitUntil(self.clients.openWindow(new URL(path, self.location.origin).href))
+})

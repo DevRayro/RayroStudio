@@ -14,6 +14,16 @@ Ouvrir Rayro dans le navigateur, se connecter, puis l’ajouter à l’écran d�
 
 Le relais de partage est limité au chemin `/reception/`. Il conserve les fichiers en mémoire jusqu’à leur première lecture par la page, au maximum 30 secondes. L’aperçu attend la connexion à Rayro et ne programme aucune préparation. Les sessions, fichiers, API et écrans distants sont hors du périmètre de ce relais. Un navigateur sans relais actif reçoit une erreur de partage et le serveur ne stocke aucun fichier pour ce chemin.
 
+### Alertes sur cet appareil
+
+La cloche de **File d’envoi** ou **Profils et accès → Alertes sur cet appareil** ouvre les réglages du groupe choisi. Les alertes restent désactivées tant que tu ne les actives pas. Sur [iPhone et iPad à partir de la version 16.4](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), ouvre l’application depuis son icône sur l’écran d’accueil.
+
+- **Masques UGC** ouvre la file filtrée sur les préparations prêtes à soumettre, archivées ou à vérifier.
+- **Studio distant** signale la disponibilité ou l’échec du démarrage sur le seul appareil qui a réservé Windows. Le serveur suit la réservation même après fermeture de la page. Ouvrir une alerte ne réserve jamais de nouvelle machine.
+- **Exports MP4** ouvre la liste des vidéos. Le téléchargement reste disponible 24 h après la fin du calcul.
+
+Les messages Web Push sont chiffrés. L’écran verrouillé n’affiche aucun nom de groupe, de masque ou de vidéo. Le serveur conserve l’adresse de livraison et les clés d’abonnement chiffrées, liées à la session. Il ne communique qu’avec les services de notifications des navigateurs reconnus. La déconnexion, la révocation ou l’expiration de la session supprime cet abonnement de Rayro. Les réglages se font séparément pour chaque appareil et chaque groupe. Une notification peut arriver en retard ou être masquée par les réglages du système. La file dans l’application donne l’état à jour.
+
 ### Analytics
 
 1. Choisir le groupe ou en créer un avec son lien Roblox. Les ventes et les projets sont séparés par groupe.

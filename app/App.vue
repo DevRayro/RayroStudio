@@ -18,6 +18,10 @@ import {
   message,
   error,
   profile,
+  profiles,
+  activate,
+  pendingAlert,
+  openAlerts,
   showProfile,
   loading,
   screen,
@@ -26,6 +30,7 @@ import {
   notify,
 } from './state'
 import { receive, registerSharing } from './receive'
+import { alertLink, videoNotice } from '../shared/alerts'
 import Profile from './Profile.vue'
 import Opening from './Opening.vue'
 function page(loader: () => Promise<{ default: Component }>) {
@@ -52,6 +57,15 @@ const pages = [
 ]
 const code = ref('')
 function route() {
+  const alert = alertLink(location.hash)
+  if (alert && auth.value) {
+    const target = profiles.value.find((x) => x.group === alert.group)
+    if (target) {
+      if (profile.value.id !== target.id) activate(target.id)
+      pendingAlert.value = alert
+    } else notify('Ce groupe n’est plus disponible dans Rayro.', true)
+    history.replaceState(null, '', '/#' + (videoNotice(alert.kind) ? 'video' : 'ugc'))
+  }
   const p = pages.find((x) => x.id === location.hash.slice(1)) || pages[0]
   screen.value = p.id
   document.title = p.name + ' · Rayro Studio'
@@ -81,8 +95,17 @@ onMounted(() => {
 watch(auth, (ok) => {
   if (ok) {
     code.value = ''
+    if (alertLink(location.hash)) route()
     void registerSharing().catch(() => {})
-  } else sharedMedia.value = undefined
+  } else {
+    sharedMedia.value = undefined
+    pendingAlert.value = undefined
+    openAlerts.value = false
+    showProfile.value = false
+  }
+})
+watch(showProfile, (visible) => {
+  if (!visible) openAlerts.value = false
 })
 </script>
 <template>

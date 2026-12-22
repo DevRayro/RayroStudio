@@ -1,4 +1,5 @@
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
+import { AlertStore } from './alerts'
 import { fileId, validateFilm } from './project'
 import {
   control,
@@ -153,6 +154,7 @@ export class Studio extends DurableObject<Env> {
   sql = this.ctx.storage.sql
   media = new Media(this.ctx.storage)
   vault = new Vault(this.env.VAULT_KEY)
+  private alerts: AlertStore
   private videos = new VideoStore(
     this.ctx.storage,
     this.media,
@@ -161,6 +163,11 @@ export class Studio extends DurableObject<Env> {
     (group) => {
       const p = this.profile(group)
       if (p.secrets.catalog) return this.secret(p, 'catalog')
+    },
+    (group, sid, outcome) => {
+      const source = 'movie:' + sid
+      this.alerts.cancel(source)
+      if (outcome !== 'remove') this.alerts.add(group, outcome === 'ready' ? 'video' : 'videoError', source)
     },
   )
   private salesCache = new SalesCache()
@@ -183,6 +190,7 @@ export class Studio extends DurableObject<Env> {
         CREATE INDEX IF NOT EXISTS scheduled ON jobs(next);
       `,
     )
+    this.alerts = new AlertStore(this.ctx.storage, this.vault)
     if (!this.get('profiles'))
       this.put('profiles', [
         {
@@ -570,6 +578,16 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'alerts') {
+      const settings = await this.alerts.settings(
+        req,
+        session,
+        p.group,
+        this.desktopStatus(p, session).supported,
+      )
+      if (post) await this.schedule()
+      return reply(settings)
+    }
     if (path === 'renders') {
       this.videos.expire()
       if (!post && q.has('id'))
@@ -593,20 +611,7 @@ export class Studio extends DurableObject<Env> {
           row.poll &&
           row.poll <= Date.now()
         ) {
-          this.put('desktop', { ...row, poll: Date.now() + 15000 })
-          try {
-            const result = await control(this.env.STUDIO_REMOTE, row.id, 'status')
-            await this.receiveDesktop(row, result)
-          } catch {
-            const current = this.get<Desk>('desktop')
-            if (
-              current?.id === row.id &&
-              current.phase === 'preparing' &&
-              current.poll &&
-              current.poll > Date.now() + 4000
-            )
-              this.put('desktop', { ...current, poll: Date.now() + 3500 })
-          }
+          await this.pollDesktop(row)
         }
         return reply(this.desktopStatus(p, session))
       }
@@ -1201,6 +1206,7 @@ export class Studio extends DurableObject<Env> {
       .map((x) => JSON.parse(x.v) as Job)
   }
   saveJob(job: Job) {
+    const previous = job.history?.at(-1)?.step
     milestone(job)
     this.sql.exec(
       'INSERT OR REPLACE INTO jobs VALUES(?,?,?)',
@@ -1208,6 +1214,12 @@ export class Studio extends DurableObject<Env> {
       terminal.includes(job.step) ? null : job.next,
       JSON.stringify(job),
     )
+    if (previous !== job.step) {
+      const source = 'mask:' + job.id
+      this.alerts.cancel(source)
+      if (job.step === 'ready' || job.step === 'archived' || job.step === 'error')
+        this.alerts.add(job.group, job.step, source)
+    }
   }
   newJob(p: Account, b: any, now: number, jobs: Job[]): Job {
     const due = dueTime(b.due, now)
@@ -1603,6 +1615,7 @@ export class Studio extends DurableObject<Env> {
   }
   async closeDesktop(remote: Desk) {
     if (this.get<Desk>('desktop')?.id !== remote.id) return
+    this.alerts.cancel('desktop:' + remote.id)
     this.dropTransfer(remote.id)
     if (remote.until <= Date.now() && remote.phase === 'closing') {
       this.put('desktop', null)
@@ -1635,11 +1648,31 @@ export class Studio extends DurableObject<Env> {
     }
     await this.schedule()
   }
+  private desktopFailure(row: Desk) {
+    this.put('desktop-error', row.session)
+    this.alerts.add(row.profile, 'desktopError', 'connection-error:' + row.session, row.session)
+  }
+  private async pollDesktop(row: Desk) {
+    this.put('desktop', { ...row, poll: Date.now() + 15000 })
+    try {
+      const result = await control(this.env.STUDIO_REMOTE, row.id, 'status')
+      await this.receiveDesktop(row, result)
+    } catch {
+      const current = this.get<Desk>('desktop')
+      if (
+        current?.id === row.id &&
+        current.phase === 'preparing' &&
+        current.poll &&
+        current.poll > Date.now() + 4000
+      )
+        this.put('desktop', { ...current, poll: Date.now() + 3500 })
+    }
+  }
   async receiveDesktop(row: Desk, result: RemoteResult) {
     const current = this.get<Desk>('desktop')
     if (current?.id !== row.id || current.phase !== 'preparing') return
     if (current.until <= Date.now()) {
-      this.put('desktop-error', row.session)
+      this.desktopFailure(row)
       await this.closeDesktop(current)
       return
     }
@@ -1647,7 +1680,7 @@ export class Studio extends DurableObject<Env> {
       this.dropTransfer(row.id)
       const sealed = await this.vault.seal(JSON.stringify(result), sealLabel(row))
       const latest = this.get<Desk>('desktop')
-      if (latest?.id === row.id && latest.phase === 'preparing' && latest.until > Date.now())
+      if (latest?.id === row.id && latest.phase === 'preparing' && latest.until > Date.now()) {
         this.put('desktop', {
           ...latest,
           phase: 'open',
@@ -1658,6 +1691,8 @@ export class Studio extends DurableObject<Env> {
           sealed,
           until: Math.min(Date.now() + duration, result.expires * 1000),
         })
+        this.alerts.add(row.profile, 'desktop', 'desktop:' + row.id, row.session)
+      }
     } else if (
       result.phase === 'waiting' ||
       result.phase === 'windows' ||
@@ -1675,7 +1710,7 @@ export class Studio extends DurableObject<Env> {
         poll: Date.now() + 2000,
       })
     } else {
-      this.put('desktop-error', row.session)
+      this.desktopFailure(row)
       await this.closeDesktop(row)
     }
     await this.schedule()
@@ -1762,6 +1797,7 @@ export class Studio extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.put('desktop', row)
       this.put('desktop-error', null)
+      this.alerts.cancel('connection-error:' + row.session)
       this.put('desktop-history', [
         ...allowance(this.get<Usage[]>('desktop-history'), t).entries,
         { at: t, minutes: status.minutes },
@@ -1798,8 +1834,14 @@ export class Studio extends DurableObject<Env> {
     if (next) work.push(next.next)
     const video = this.videos.next()
     if (video) work.push(video)
+    const alert = this.alerts.next()
+    if (alert) work.push(alert)
     const row = this.get<Desk>('desktop')
     if (row) work.push(Math.min(row.until, row.retry || Infinity))
+    // Let an active browser use its faster status loop. If the screen locks,
+    // keep preparing a subscribed desktop even with no browser tabs open.
+    if (row?.phase === 'preparing' && row.poll && this.alerts.watchDesktop(row.session, row.profile))
+      work.push(row.poll + 7000)
     for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
     if (!work.length) return this.ctx.storage.deleteAlarm()
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
@@ -1845,11 +1887,20 @@ export class Studio extends DurableObject<Env> {
     try {
       const now = Date.now()
       this.videos.expire()
+      if ((this.alerts.next() ?? Infinity) <= now)
+        this.ctx.waitUntil(this.alerts.dispatch().finally(() => this.schedule()))
       this.ctx.waitUntil(this.videos.dispatch().finally(() => this.schedule()))
       const desk = this.get<Desk>('desktop')
       if (desk && (desk.until <= now || (desk.retry && desk.retry <= now))) {
-        if (desk.phase === 'preparing') this.put('desktop-error', desk.session)
+        if (desk.phase === 'preparing') this.desktopFailure(desk)
         await this.closeDesktop(desk)
+      } else if (
+        desk?.phase === 'preparing' &&
+        desk.poll &&
+        desk.poll + 7000 <= now &&
+        this.alerts.watchDesktop(desk.session, desk.profile)
+      ) {
+        this.ctx.waitUntil(this.pollDesktop(desk).finally(() => this.schedule()))
       }
       const jobs = this.jobs()
       const current = runnable(jobs, this.get<string>('active'))

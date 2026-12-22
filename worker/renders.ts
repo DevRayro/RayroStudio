@@ -91,6 +91,7 @@ export class VideoStore {
     private vault: Vault,
     config: string | undefined,
     private catalog: (group: string) => Promise<string> | undefined,
+    private finished?: (group: string, sid: string, outcome: 'ready' | 'remove' | 'error') => void,
   ) {
     this.config = setConfig(config)
     this.sql = store.sql
@@ -135,6 +136,7 @@ export class VideoStore {
         else job.percent = 100
         this.save(row)
       }
+      this.finished?.(row.g, sid, outcome)
     })
   }
   expire() {

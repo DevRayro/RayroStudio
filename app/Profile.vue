@@ -16,6 +16,7 @@ import AccessoryFile from './AccessoryFile.vue'
 import { api, profile, profiles, activate, notify, fmt, showProfile } from './state'
 import Modal from './Modal.vue'
 import Pair from './Pair.vue'
+import Alerts from './Alerts.vue'
 const emit = defineEmits<{ close: [] }>()
 const blank = () => ({
   id: '',
@@ -171,6 +172,7 @@ async function logout() {
         Utiliser
       </button>
     </div>
+    <Alerts v-if="form.id" :key="form.id" :group="profiles.find((x) => x.id === form.id)!" />
     <form class="stack" @submit.prevent="submit">
       <div class="fields">
         <label>Nom du profil<input v-model="form.name" placeholder="Nom du groupe" maxlength="60" /></label>

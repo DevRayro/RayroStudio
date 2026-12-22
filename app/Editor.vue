@@ -64,6 +64,7 @@ import {
   pendingDesign,
   pendingBatch,
   pendingItem,
+  pendingAlert,
   sharedMedia,
   showProfile,
   textureUrl,
@@ -75,6 +76,7 @@ import {
   navigate,
 } from './state'
 import { commonLink } from './receive'
+import { videoNotice } from '../shared/alerts'
 import { MESH, type Job, type Product, type DocumentItem, type Mask } from '../shared/model'
 import {
   clip,
@@ -1142,6 +1144,18 @@ function showVideos() {
   modal.value = 'videos'
   void cloud.refresh()
 }
+function resumeExports() {
+  const alert = pendingAlert.value
+  if (!editing || !alert || alert.group !== group.group || !videoNotice(alert.kind)) return
+  pendingAlert.value = undefined
+  if (modal.value && modal.value !== 'videos') {
+    notify('La liste de tes vidéos est à jour dans Mes exports.')
+    void cloud.refresh()
+    return
+  }
+  showVideos()
+}
+watch(pendingAlert, resumeExports)
 async function submitVideo() {
   if (submitting.value || cloudProblem.value || unconfirmed.value) return
   const ok = await cloud.start(exportPlan.value, normalizedName.value)
@@ -1235,6 +1249,7 @@ onMounted(async () => {
 })
 onActivated(() => {
   editing = true
+  resumeExports()
   void repaint()
   if (renderer) void fromAnalytics()
 })

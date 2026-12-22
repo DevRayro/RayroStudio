@@ -1,5 +1,6 @@
 import { ref, computed, shallowRef } from 'vue'
 import type { Shared } from './receive'
+import type { AlertDestination } from '../shared/alerts'
 import { JAPAN, type Profile, type Product, type Mask, type Job } from '../shared/model'
 type Session = { profiles: Profile[]; masks: Mask[]; template: string }
 export const profiles = ref<Profile[]>([])
@@ -19,6 +20,8 @@ export const pendingItem = ref('')
 export const sharedMedia = shallowRef<Shared>()
 export const pendingDesign = ref<Job>()
 export const pendingBatch = ref<Job[]>()
+export const pendingAlert = ref<AlertDestination>()
+export const openAlerts = ref(false)
 export const screen = ref('analytics')
 export function navigate(next: string) {
   location.hash = next
@@ -105,6 +108,7 @@ export async function loadCatalog(force = false) {
 export function activate(id: string) {
   const next = profiles.value.find((p) => p.id === id) || profiles.value[0]
   if (current.value !== next.id) {
+    pendingAlert.value = undefined
     pendingBatch.value = undefined
     pendingItem.value = ''
     pendingDesign.value = undefined

@@ -27,6 +27,7 @@ import {
   Pencil,
   Eye,
   Monitor,
+  Bell,
 } from '@lucide/vue'
 import { robloxId, MESH, storedTexture, type Step, type Job, type Mask, type Product } from '../shared/model'
 import {
@@ -44,6 +45,8 @@ import {
   catalog,
   editDesign,
   sharedMedia,
+  pendingAlert,
+  openAlerts,
 } from './state'
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
@@ -329,6 +332,25 @@ function pasteTextures(event: ClipboardEvent) {
   chooseTextures(files)
 }
 watch(sharedMedia, sharedTextures)
+function goToAlert() {
+  const alert = pendingAlert.value
+  if (!live || !alert || alert.group !== group.group || alert.kind === 'video' || alert.kind === 'videoError')
+    return
+  pendingAlert.value = undefined
+  if (alert.kind === 'desktop' || alert.kind === 'desktopError') {
+    if (group.id === JAPAN && group.keys.place) desktopItem.value = 'template'
+    return
+  }
+  filters.value = { ...initialQueue(), state: alert.kind, past: alert.kind === 'archived', order: 'recent' }
+  view.value = 'jobs'
+  windowTop()
+  resumeQueue()
+}
+watch(pendingAlert, goToAlert)
+function manageAlerts() {
+  openAlerts.value = true
+  showProfile.value = true
+}
 onMounted(() => {
   sharedTextures()
   document.addEventListener('paste', pasteTextures)
@@ -352,6 +374,7 @@ onMounted(() => {
 })
 onActivated(() => {
   live = true
+  goToAlert()
   sharedTextures()
   if (!historyBusy.value) void refresh()
 })
@@ -899,6 +922,14 @@ watch(itemId, () => {
           <h2>File d’envoi</h2>
           <button class="icon" title="Actualiser" @click="refresh">
             <RefreshCw :class="{ spin: historyBusy }" />
+          </button>
+          <button
+            class="icon"
+            title="Alertes sur cet appareil"
+            aria-label="Alertes sur cet appareil"
+            @click="manageAlerts"
+          >
+            <Bell />
           </button>
         </div>
         <label class="row"
