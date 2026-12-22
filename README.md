@@ -81,6 +81,10 @@ La récupération sur cet appareil nécessite le stockage du navigateur et une p
 
 ### Atelier UGC
 
+Si l’onglet s’est fermé pendant la création d’un masque, **Atelier UGC → Voir les copies** affiche les saisies de cet appareil. La récupération suit les mêmes règles de session et de durée que pour un montage. Elle garde le PNG, son éventuelle version avant recadrage, le maillage, la date et le texte du masque. Une modification de la file et le nouveau masque à côté restent séparés.
+
+**Reprendre la saisie** rouvre le formulaire sans envoi. Si une demande était déjà partie, **Vérifier la file** consulte le reçu du serveur. Un masque reçu s’ouvre dans la file. En l’absence de confirmation, **Reprendre cet envoi** renvoie la demande exacte avec le même identifiant. Une modification concurrente ou un départ déjà intervenu laisse la saisie disponible pour une copie en brouillon. Une copie sur le téléphone ne déclenche jamais une programmation. Vérifier la file avant de partir.
+
 **Gabarit** utilise les coordonnées UV du modèle actif. Le bouton **Gabarit PNG** exporte une grille transparente de 1 024 × 1 024 pixels pour un logiciel de dessin. Toucher la tête 3D repère le même point sur la texture. Sur ordinateur, les flèches déplacent le dessin d’un pixel et Maj avec une flèche le déplace de dix pixels.
 
 Après avoir choisi un fichier ou une image existante, **Ajuster** permet de déplacer le dessin, le tourner ou le retourner et, sur téléphone, de le redimensionner avec deux doigts. Pour une image rectangulaire, choisir le recadrage voulu. **Superposer le modèle** aide à positionner les traits du visage. Les repères et le modèle superposé restent absents du fichier final. **Appliquer** crée un nouveau PNG dans le navigateur et **Rétablir la texture d’origine** remet le fichier ou l’ID précédent. Vérifier les zones transparentes sur le R6 avant de préparer le masque.

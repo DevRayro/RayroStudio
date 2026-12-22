@@ -2292,6 +2292,7 @@ onUnmounted(() => {
           :corrupt="corrupt"
           :busy="saving || removeBusy"
           :hint="noteLength"
+          :preview="(note) => displayItem(note.doc.data.clips[0])"
           :remove="local.forget"
           @restore="recoverLocal"
         />

@@ -1123,6 +1123,16 @@ export class Studio extends DurableObject<Env> {
     }
     if (path === 'jobs/batch' && post) return reply(await this.createBatch(p.id, await jsonBody(req, 90000)))
     if (path === 'jobs/plan' && post) return reply(await this.planBatch(p.id, await jsonBody(req, 12000)))
+    if (path === 'jobs/receipt' && !post) {
+      const id = q.get('id') || ''
+      const change = q.get('change')
+      check(fileId.test(id) && (change === null || fileId.test(change)))
+      const job = this.jobs().find((j) => j.id === id && j.group === p.group && j.profile === p.id)
+      const received =
+        !!job &&
+        (change === null || this.get<{ change: string }>('last-edit:' + p.id + ':' + id)?.change === change)
+      return reply({ received, job: job || null })
+    }
     if (path === 'jobs') {
       if (!post)
         return reply(

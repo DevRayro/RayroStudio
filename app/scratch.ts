@@ -106,7 +106,7 @@ export function discard(scope: string, note: Pick<Identity, 'id' | 'rev'>) {
     }
   })
 }
-export async function previous<T>(lock: Lock, skip: string) {
+export async function previous<T>(lock: Lock, skip: ReadonlySet<string>) {
   const rows = await run<Data[]>((t, result) => {
     const old = t.index('at').openKeyCursor(IDBKeyRange.upperBound(Date.now() - keepFor, true))
     old.onsuccess = () => {
@@ -122,7 +122,7 @@ export async function previous<T>(lock: Lock, skip: string) {
   const copies: Copy<T>[] = []
   let unreadable = 0
   for (const row of rows.sort((a, b) => b.at - a.at)) {
-    if (row.id === skip) continue
+    if (skip.has(row.id)) continue
     try {
       copies.push(await readNote<T>(lock, row))
     } catch {

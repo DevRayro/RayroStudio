@@ -14,16 +14,12 @@ import {
 } from './scratch'
 
 export function useLocalCopies<T>(profile: string, area: Area) {
-  const id = crypto.randomUUID()
+  const active = new Set<string>()
+  const writers: (() => Promise<void>)[] = []
   const notes = shallowRef<Copy<T>[]>([])
-  const stored = ref(false)
   const unavailable = ref(false)
   const corrupt = ref(false)
   let access: Promise<Lock> | undefined
-  let queue = Promise.resolve()
-  let latest: { id: string; rev: string } | undefined
-  let reader: (() => Input<T> | undefined) | undefined
-  let timer = 0
   let revision = 0
   function key() {
     return (access ??= api<Ticket>('recovery-key?space=' + area, undefined, profile)
@@ -36,7 +32,7 @@ export function useLocalCopies<T>(profile: string, area: Area) {
   async function refresh() {
     const n = ++revision
     try {
-      const result = await previous<T>(await key(), id)
+      const result = await previous<T>(await key(), active)
       if (n !== revision) return
       notes.value = result.copies
       corrupt.value = !!result.unreadable
@@ -59,70 +55,101 @@ export function useLocalCopies<T>(profile: string, area: Area) {
       return false
     }
   }
-  // Serialize writes and acknowledgements. A slow conversion of an earlier
-  // image cannot restore it over a newer edit, or after a successful save.
-  function flush() {
-    clearTimeout(timer)
-    if (!reader) return queue
-    const read = reader
-    reader = undefined
-    const input = read()
-    const n = ++change
-    stored.value = false
-    queue = queue
-      .then(async () => {
-        if (n !== change) return
-        if (input) {
-          const data = await sealNote(await key(), id, input)
+  // The new mask and an in-place edit may be open simultaneously.
+  // They share the session key and the list but never a record or write queue.
+  function writer() {
+    let id: string = crypto.randomUUID()
+    active.add(id)
+    const stored = ref(false)
+    let queue = Promise.resolve()
+    let latest: { id: string; rev: string } | undefined
+    let reader: (() => Input<T> | undefined) | undefined
+    let timer = 0
+    // Serialize writes and acknowledgements. A slow conversion of an earlier
+    // image cannot restore it over a newer edit, or after a successful save.
+    function flush() {
+      clearTimeout(timer)
+      if (!reader) return queue
+      const read = reader
+      reader = undefined
+      const input = read()
+      const n = ++change
+      stored.value = false
+      queue = queue
+        .then(async () => {
           if (n !== change) return
-          await keep(data)
-          latest = { id, rev: data.rev }
-          stored.value = n === change && !reader
-          unavailable.value = false
-        } else if (latest) {
-          await discard((await key()).scope, latest)
-          latest = undefined
-        }
-      })
-      .catch(() => {
-        if (n === change) {
-          unavailable.value = true
-          if (!reader && input) reader = read
-        }
-      })
-    return queue
+          if (input) {
+            const data = await sealNote(await key(), id, input)
+            if (n !== change) return
+            await keep(data)
+            latest = { id, rev: data.rev }
+            stored.value = n === change && !reader
+            unavailable.value = false
+          } else if (latest) {
+            await discard((await key()).scope, latest)
+            latest = undefined
+          }
+        })
+        .catch(() => {
+          if (n === change) {
+            unavailable.value = true
+            if (!reader && input) reader = read
+          }
+        })
+      return queue
+    }
+    let change = 0
+    function update(read: () => Input<T> | undefined, now = false) {
+      stored.value = false
+      reader = read
+      clearTimeout(timer)
+      if (now || document.hidden) void flush()
+      else timer = window.setTimeout(flush, 150)
+    }
+    function clear() {
+      update(() => undefined, true)
+    }
+
+    async function park() {
+      await flush()
+      if (reader || (latest && !stored.value)) return false
+      if (latest) {
+        active.delete(id)
+        id = crypto.randomUUID()
+        active.add(id)
+        latest = undefined
+        stored.value = false
+        await refresh()
+      }
+      return true
+    }
+    writers.push(flush)
+    return { stored, update, clear, flush, park }
   }
-  let change = 0
-  function update(read: () => Input<T> | undefined, now = false) {
-    stored.value = false
-    reader = read
-    clearTimeout(timer)
-    if (now || document.hidden) void flush()
-    else timer = window.setTimeout(flush, 150)
-  }
-  function clear() {
-    update(() => undefined, true)
+  const main = writer()
+  function flushAll() {
+    for (const f of writers) void f()
   }
   function resume() {
-    void flush()
+    flushAll()
     void refresh()
   }
   function switchTab() {
-    if (document.hidden) void flush()
+    if (document.hidden) flushAll()
     else resume()
   }
   onMounted(() => {
     void refresh()
     document.addEventListener('visibilitychange', switchTab)
-    window.addEventListener('pagehide', flush)
+    window.addEventListener('pagehide', flushAll)
     window.addEventListener('online', resume)
   })
   onBeforeUnmount(() => {
-    void flush()
+    flushAll()
     document.removeEventListener('visibilitychange', switchTab)
-    window.removeEventListener('pagehide', flush)
+    window.removeEventListener('pagehide', flushAll)
     window.removeEventListener('online', resume)
     revision++
   })
-  return { notes, unavailable, stored, corrupt, refresh, flush, update, clear, forget }
+  return { ...main, writer, notes, unavailable, corrupt, refresh, forget }
 }

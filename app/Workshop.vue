@@ -1,9 +1,31 @@
 <script setup lang="ts">
 import ScheduleField from './ScheduleField.vue'
+import LocalNotes from './LocalNotes.vue'
+import { useLocalCopies } from './localCopies'
+import type { Copy as LocalCopy } from './scratch'
+import {
+  packMask,
+  restoreMask,
+  sameForm,
+  filled,
+  type FormState,
+  type MaskDraft,
+  type Submission,
+} from './maskForm'
 import { prepareOn } from './planning'
 import { deviceZone, localInput, occurrences, zoneStamp } from '../shared/time'
 
-import { computed, ref, shallowRef, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import {
+  computed,
+  ref,
+  shallowRef,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  onActivated,
+  onDeactivated,
+  watch,
+} from 'vue'
 import {
   Clapperboard,
   Clock,
@@ -535,24 +557,145 @@ function selectMask(m: Mask) {
   if (!editing.value) suggestTitle(m.name.slice(0, 50))
   showLibrary.value = false
 }
-type Submission = {
-  id: string
-  action: 'create' | 'edit'
-  expectedRevision?: number
-  change?: string
-  place: string
-  universe: string
-  name: string
-  description: string
-  draft: boolean
-  autoArchive: boolean
-  due?: number
-  texture?: string
-  geometry?: string
-  mesh: string
-  image: string
-}
 const pending = shallowRef<Submission>()
+const local = useLocalCopies<MaskDraft>(group.id, 'atelier')
+const editCopies = local.writer()
+const { notes, unavailable, corrupt } = local
+const recoverVisible = ref(false)
+const storedHere = computed(() => activeWriter().stored.value)
+let initialEdit: FormState | undefined
+function activeWriter() {
+  return editing.value ? editCopies : local
+}
+const form = computed(captureForm)
+watch([form, pending, editing], ([state, request, current]) => {
+  const job = current?.job
+  const writer = current ? editCopies : local
+  if (!request && (!filled(state) || (current && initialEdit && sameForm(state, initialEdit)))) {
+    writer.clear()
+    return
+  }
+  const edited = job ? { id: job.id, revision: job.revision || 0 } : undefined
+  writer.update(() => packMask(state, request, edited), !!request)
+})
+function purpose(s: Submission) {
+  return s.draft
+    ? 'Brouillon'
+    : s.due
+      ? 'Préparation prévue le ' + zoneStamp(s.due, groupZone.value, true)
+      : 'Préparation immédiate'
+}
+function hint(doc: MaskDraft) {
+  if (doc.pending) return 'Réception à vérifier · ' + purpose(doc.pending)
+  const kind = doc.edit ? 'Modification' : 'Nouveau masque'
+  return kind + (doc.schedule ? ' · ' + doc.date.replace('T', ' ') + ' · ' + doc.zone : '')
+}
+function notePreview(note: LocalCopy<MaskDraft>) {
+  if (note.parts[0]?.byteLength) return new Blob([note.parts[0]], { type: 'image/png' })
+  const image = note.doc.texture || robloxId(note.doc.image)
+  if (image && (image === template.value || masks.value.some((m) => m.texture === image)))
+    return textureUrl(image)
+}
+async function keepAside() {
+  if (!(await local.park()))
+    throw Error('Impossible de mettre la saisie de côté. Enregistre-la en brouillon avant de continuer.')
+}
+function reveal(job: Job) {
+  readRevision++
+  historyBusy.value = false
+  jobs.value = [job, ...jobs.value.filter((j) => j.id !== job.id)]
+  filters.value = { ...initialQueue(), query: job.id, past: archived(job) }
+  view.value = 'jobs'
+  windowTop()
+  notify('Déjà reçu. Voici la préparation enregistrée dans la file.')
+}
+async function receipt(id: string, change?: string) {
+  const answer = await api<{ received: boolean; job: Job | null }>(
+    'jobs/receipt?id=' + encodeURIComponent(id) + (change ? '&change=' + encodeURIComponent(change) : ''),
+    undefined,
+    group.id,
+  )
+  if (
+    typeof answer.received !== 'boolean' ||
+    (answer.received && !answer.job) ||
+    (answer.job && (answer.job.id !== id || answer.job.profile !== group.id))
+  )
+    throw Error('Impossible de vérifier la réception. Réessaie.')
+  return answer
+}
+async function recoverMask(note: LocalCopy<MaskDraft>) {
+  if (busy.value || pending.value || editing.value) return
+  busy.value = true
+  try {
+    const { pending: request, edit } = note.doc
+    const id = request?.id || edit?.id
+    const status = id ? await receipt(id, request?.change) : undefined
+    if (request && status?.received && status.job) {
+      await local.forget(note)
+      recoverVisible.value = false
+      reveal(status.job)
+      return
+    }
+    const saved = restoreMask(note)
+    let retry = request
+    if (edit && request?.action !== 'create') {
+      const job = status?.job
+      if (!job || job.id !== edit.id)
+        throw Error('Ce masque ne se trouve plus dans la file. La copie reste sur cet appareil.')
+      await local.flush()
+      jobs.value = [job, ...jobs.value.filter((j) => j.id !== job.id)]
+      const conflict = (job.revision || 0) !== edit.revision || !editableJob(job)
+      if (conflict) retry = undefined
+      editing.value = { job: { ...job, revision: edit.revision }, restore: keepDraft() }
+      editConflict.value = conflict ? 'Cette préparation a changé.' : ''
+      initialEdit = undefined
+    } else if (filled(captureForm())) await keepAside()
+    fillForm(saved)
+    pending.value = retry
+    view.value = 'new'
+    recoverVisible.value = false
+    windowTop()
+    await nextTick()
+    const writer = activeWriter()
+    await writer.flush()
+    if (writer.stored.value) await local.forget(note)
+    if (!retry) notify('Saisie récupérée sur cet appareil. Vérifie le masque et la date.')
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+}
+async function checkPending() {
+  const request = pending.value
+  if (busy.value || !request) return
+  busy.value = true
+  try {
+    const result = await receipt(request.id, request.change)
+    if (!result.received || !result.job) {
+      notify('Envoi non confirmé. Tu peux reprendre le même envoi.')
+      return
+    }
+    activeWriter().clear()
+    pending.value = undefined
+    if (editing.value) cancelEdit()
+    else clearNewForm()
+    reveal(result.job)
+  } catch (e) {
+    notify(e)
+  } finally {
+    busy.value = false
+  }
+}
+function clearNewForm() {
+  clearTexture()
+  resetModel()
+  name.value = description.value = autoName = ''
+  schedule.value = false
+  zone.value = groupZone.value
+  second.value = false
+  date.value = localInput(Date.now() + 3600000, zone.value)
+}
 const placed = new WeakMap<Blob | ArrayBuffer, string>()
 async function attachment(value: Blob | ArrayBuffer, kind = 'image') {
   const prior = placed.get(value)
@@ -619,8 +762,13 @@ async function finishSubmission() {
   if (busy.value || !request) return
   busy.value = true
   try {
+    // Put the exact identifiers on this device before dispatch. If local
+    // storage is disabled, a normal server submission must still work.
+    await nextTick()
+    await Promise.race([activeWriter().flush(), new Promise((resolve) => window.setTimeout(resolve, 2200))])
     const job = await api<Job>('jobs', request, group.id)
     if (job.id !== request.id || job.profile !== group.id) throw Error('Vérification de la file incomplète.')
+    activeWriter().clear()
     pending.value = undefined
     jobs.value = [job, ...jobs.value.filter((x) => x.id !== job.id)]
     if (editing.value) {
@@ -636,13 +784,7 @@ async function finishSubmission() {
       )
       return
     }
-    clearTexture()
-    resetModel()
-    name.value = description.value = autoName = ''
-    schedule.value = false
-    zone.value = groupZone.value
-    second.value = false
-    date.value = localInput(Date.now() + 3600000, zone.value)
+    clearNewForm()
     focusBatch()
     view.value = 'jobs'
     await refresh()
@@ -792,8 +934,8 @@ async function copy(value: string) {
 }
 // Preserve a separate unsent form while editing a cloud job. Recreate local
 // object URLs on return. Do not retain obsolete browser URLs or another job ID.
-function keepDraft() {
-  const d = {
+function captureForm(): FormState {
+  return {
     name: name.value,
     description: description.value,
     autoName,
@@ -801,7 +943,7 @@ function keepDraft() {
     image: imageId.value,
     blob: blob.value,
     filename: filename.value,
-    preferred: reuseImage.value,
+    preferred: preferredImage.value,
     prior: priorTexture.value,
     model: model.value,
     meshname: meshname.value,
@@ -813,34 +955,40 @@ function keepDraft() {
     zone: zone.value,
     second: second.value,
   }
-  return () => {
-    clearTexture()
-    resetModel()
-    name.value = d.name
-    description.value = d.description
-    autoName = d.autoName
-    filename.value = d.filename
-    texture.value = d.texture
-    if (d.blob) {
-      blob.value = d.blob
-      preview.value = URL.createObjectURL(d.blob)
-      preferredImage.value = d.preferred || ''
-    }
-    imageId.value = d.image
-    priorTexture.value = d.prior
-    model.value = d.model
-    meshname.value = d.meshname
-    meshId.value = d.mesh
-    showOptions.value = d.details
-    autoArchive.value = d.archive
-    schedule.value = d.schedule
-    date.value = d.date
-    zone.value = d.zone
-    second.value = d.second
+}
+function keepDraft() {
+  const d = captureForm()
+  return () => fillForm(d)
+}
+function fillForm(d: FormState) {
+  clearTexture()
+  resetModel()
+  name.value = d.name
+  description.value = d.description
+  autoName = d.autoName
+  filename.value = d.filename
+  texture.value = d.texture
+  if (d.blob) {
+    blob.value = d.blob
+    preview.value = URL.createObjectURL(d.blob)
+    preferredImage.value = d.preferred || ''
   }
+  imageId.value = d.image
+  priorTexture.value = d.prior
+  model.value = d.model
+  meshname.value = d.meshname
+  meshId.value = d.mesh
+  showOptions.value = d.details
+  autoArchive.value = d.archive
+  schedule.value = d.schedule
+  date.value = d.date
+  zone.value = d.zone
+  second.value = d.second
 }
 function cancelEdit() {
   if (pending.value || !editing.value) return
+  editCopies.clear()
+  initialEdit = undefined
   editing.value.restore()
   editing.value = undefined
   editConflict.value = ''
@@ -869,7 +1017,9 @@ async function reuse(j: Job, edit = false) {
     }
     const image = !j.image && j.texture ? await (await read(j.texture)).blob() : undefined
     const shape = j.geometry && !j.mesh ? await (await read(j.geometry)).arrayBuffer() : undefined
+    if (!edit && filled(captureForm())) await keepAside()
     if (edit) {
+      await local.flush()
       if (!editableJob(j)) throw Error('La préparation a déjà commencé.')
       editing.value = { job: { ...j }, original: image, shape, restore: keepDraft() }
       editConflict.value = ''
@@ -904,6 +1054,7 @@ async function reuse(j: Job, edit = false) {
     name.value = j.name
     description.value = j.description
     autoArchive.value = j.autoArchive !== false
+    if (edit) initialEdit = captureForm()
     view.value = 'new'
     windowTop()
   } catch (e) {
@@ -985,12 +1136,49 @@ watch(itemId, () => {
         </button>
       </div>
     </div>
-    <div v-if="view === 'new' && pending && !busy" class="warn row wraprow section">
-      <span class="grow"
-        >Connexion interrompue pour « {{ pending.name }} ». Reprends le même envoi pour éviter un
-        doublon.</span
+    <div
+      class="note row wraprow section"
+      v-if="view === 'new' && !editing && !pending && (notes.length || corrupt)"
+    >
+      <Clock /><span class="grow">Une saisie reste à vérifier sur cet appareil.</span>
+      <button
+        :disabled="busy"
+        @click="
+          () => {
+            recoverVisible = true
+            local.refresh()
+          }
+        "
       >
-      <button @click="finishSubmission"><RefreshCw />Reprendre cet envoi</button>
+        Voir les copies
+      </button>
+    </div>
+    <Modal title="Reprendre un masque" v-if="recoverVisible" @close="recoverVisible = false">
+      <LocalNotes
+        :notes="notes"
+        :corrupt="corrupt"
+        :busy="busy"
+        :hint="hint"
+        :preview="notePreview"
+        :remove="local.forget"
+        :action="(d) => (d.pending ? 'Vérifier la file' : 'Reprendre la saisie')"
+        @restore="recoverMask"
+      />
+      <p v-if="!notes.length && !corrupt" class="muted">Aucune saisie à reprendre.</p>
+      <p v-else class="note">
+        La reprise ne lance aucune préparation. Une programmation déjà enregistrée reste active.
+      </p>
+    </Modal>
+    <div v-if="view === 'new' && pending && !busy" class="warn stack tight section">
+      <span
+        >Connexion interrompue pour « {{ pending.name }} ». {{ purpose(pending) }}. Vérifie la file ou
+        reprends le même envoi pour éviter un doublon.
+        <template v-if="unavailable && !storedHere">Garde cet onglet ouvert.</template>
+      </span>
+      <div class="row wraprow">
+        <button @click="checkPending"><Check />Vérifier la file</button>
+        <button @click="finishSubmission"><RefreshCw />Reprendre cet envoi</button>
+      </div>
     </div>
     <div v-if="view === 'new' && editing" class="edit-note row wraprow section">
       <Pencil />

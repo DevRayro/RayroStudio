@@ -1743,7 +1743,17 @@ test('edit one mask atomically, retry a lost response and refuse a stale, cancel
     await fail({ ...revise, place: '1' })
     await fail({ ...revise, texture: randomUUID() }, 400)
     await fail({ ...revise, expectedRevision: 0 })
+    const receipt = 'jobs/receipt?id=' + draft.id
+    const edit = receipt + '&change=' + revise.change
+    expect((await send(receipt, undefined, {}, '', server)).status).toBe(401)
+    expect((await send(receipt + '&change=x', undefined, {}, c, server)).status).toBe(400)
+    expect(await run('jobs/receipt?id=' + randomUUID())).toEqual({ received: false, job: null })
+    expect(await run(receipt)).toEqual({ received: true, job: draft })
+    expect(await run(edit)).toEqual({ received: false, job: draft })
     const result = await save(revise)
+    expect(await run(edit)).toEqual({ received: true, job: result })
+    expect((await run(receipt + '&change=' + randomUUID())).received).toBe(false)
+    expect(await run('jobs')).toEqual([result])
     expect(result).toMatchObject({
       name: 'Ciel',
       description: 'Azuré',

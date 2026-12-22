@@ -9,17 +9,33 @@ const props = defineProps<{
   corrupt: boolean
   busy: boolean
   hint: (doc: T) => string
+  preview?: (copy: Copy<T>) => string | Blob | undefined
+  action?: (doc: T) => string
   remove: (copy: Copy<T>) => Promise<boolean>
 }>()
 defineEmits<{ restore: [copy: Copy<T>] }>()
 const confirming = ref(''),
   deleting = ref(false),
   warning = ref('')
+const icons = ref<Record<string, string>>({})
 watch(
   () => props.notes,
-  () => {
+  (list, _, cleanup) => {
     confirming.value = ''
+    const urls: string[] = []
+    const entries: Record<string, string> = {}
+    for (const note of list) {
+      const image = props.preview?.(note)
+      if (image instanceof Blob) {
+        const url = URL.createObjectURL(image)
+        urls.push(url)
+        entries[note.rev] = url
+      } else if (image) entries[note.rev] = image
+    }
+    icons.value = entries
+    cleanup(() => urls.forEach((url) => URL.revokeObjectURL(url)))
   },
+  { immediate: true },
 )
 async function forget(copy: Copy<T>) {
   warning.value = ''
@@ -42,10 +58,17 @@ async function forget(copy: Copy<T>) {
       session. Un autre onglet peut encore les modifier.
     </p>
     <article v-for="copy in notes" :key="copy.rev" class="stack tight">
-      <b class="truncate">{{ copy.doc.name }}</b>
-      <small>{{ stamp(copy.at) }} · {{ hint(copy.doc) }}</small>
+      <div class="row">
+        <img v-if="icons[copy.rev]" class="thumb" :src="icons[copy.rev]" alt="" loading="lazy" />
+        <div class="grow">
+          <b class="truncate">{{ copy.doc.name || 'Sans titre' }}</b>
+          <small>{{ stamp(copy.at) }} · {{ hint(copy.doc) }}</small>
+        </div>
+      </div>
       <div class="row wraprow">
-        <button :disabled="busy || deleting" @click="$emit('restore', copy)">Ouvrir en copie</button>
+        <button :disabled="busy || deleting" @click="$emit('restore', copy)">
+          {{ action?.(copy.doc) || 'Ouvrir en copie' }}
+        </button>
         <button
           :disabled="busy || deleting"
           class="danger ghost"
@@ -72,9 +95,21 @@ async function forget(copy: Copy<T>) {
   padding: 14px;
 }
 .local article {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
   min-width: 0;
+}
+.local .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.local .truncate,
+.local small {
+  display: block;
+}
+.local small {
+  margin-top: 3px;
 }
 .local p {
   margin: 0;
