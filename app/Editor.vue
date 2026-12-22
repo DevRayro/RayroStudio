@@ -96,6 +96,7 @@ import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
+import Tempo from './Tempo.vue'
 import type { MaskShot } from './sequence'
 
 const group = profile.value
@@ -1099,6 +1100,25 @@ async function music(f?: File) {
     audioBusy.value = false
   }
 }
+function applyTiming(durations: number[]) {
+  if (
+    !project.value.audio ||
+    durations.length !== project.value.clips.length ||
+    !durations.every((n) => Number.isFinite(n) && n >= 0.49 && n <= 12)
+  )
+    return
+  pause()
+  remember()
+  project.value.clips.forEach((c, i) => {
+    c.duration = durations[i]
+  })
+  modal.value = ''
+  choose(0)
+  remember()
+  if (innerWidth <= 860)
+    nextTick(() => document.querySelector('.monitor')?.scrollIntoView({ block: 'start' }))
+  notify('Durées calées sur le rythme. Annuler rétablit le montage précédent.')
+}
 function startExport() {
   pause()
   modal.value = 'export'
@@ -1868,6 +1888,17 @@ onUnmounted(() => {
             /></label>
             <small>La piste boucle si elle est plus courte que le montage.</small>
             <button
+              :disabled="audioBusy"
+              @click="
+                () => {
+                  pause()
+                  modal = 'tempo'
+                }
+              "
+            >
+              <Music2 /> Caler au rythme
+            </button>
+            <button
               class="ghost danger"
               @click="
                 () => {
@@ -1983,6 +2014,7 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+    <Tempo v-if="modal === 'tempo' && project.audio" :film="project" @close="close" @apply="applyTiming" />
     <Finder
       v-if="modal === 'finder'"
       :verify="checkWearable"
