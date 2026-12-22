@@ -6,13 +6,13 @@ Rayro réunit les ventes, le montage R6 et la préparation des accessoires de vi
 
 ## Utilisation
 
-Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accès**, le QR temporaire associe un autre appareil. Il expire au bout de deux minutes et ne fonctionne qu’une fois. Le code permanent reste privé. Fermer toutes les sessions révoque les appareils et le QR actif.
+Le propriétaire ouvre la page avec son code d’accès. Dans **Profils et accès**, le QR temporaire associe un autre appareil. Il expire au bout de deux minutes et ne fonctionne qu’une fois. Le code permanent reste privé. **Appareils connectés** permet de vérifier le navigateur, la date et le mode de connexion et de révoquer une session précise. Renouveler un QR laisse les sessions existantes actives. **Fermer toutes les sessions** révoque tous les appareils et le QR actif.
 
 ### Analytics
 
 1. Choisir le groupe ou en créer un avec son lien Roblox. Les ventes et les projets sont séparés par groupe.
 2. Ouvrir **Importer des ventes** pour charger des exports Roblox CSV, ZIP ou JSON, ou coller les transactions JSON affichées par Roblox. Vérifier le groupe avant de confirmer l’import.
-3. Choisir la période et la provenance. Survoler ou toucher la vente pour connaître le canal. Une expérience est identifiée via sa place puis son univers. Le site Roblox, le Marketplace et les origines manquantes restent distincts.
+3. Choisir la période et la provenance. Survoler ou toucher la vente pour connaître le canal. Une expérience est identifiée via sa place puis son univers, tous deux recherchables par ID. Les lieux restent filtrables quand le titre est indisponible. Le site Roblox, le Marketplace et les origines manquantes restent distincts.
 4. Ouvrir un article pour étudier ses prix, son revenu net, les sources et les acheteurs déjà observés, ou l’envoyer au montage. Les prix inconnus sont exclus des calculs de prix. Les périodes non importées peuvent affecter les comparaisons.
 
 Les archives mensuelles officielles dont le nom contient le groupe et le mois sont vérifiées après import pour les mois terminés en UTC. Les dates, articles, prix, revenus et provenances du fichier doivent correspondre à ceux du serveur. Dans **Données disponibles**, les éventuelles anciennes lignes sans prix peuvent être mises de côté ou réintégrées. Les acheteurs ne sont jamais fusionnés sur la seule base d’un horaire proche.
@@ -31,7 +31,7 @@ Les acheteurs sont pseudonymisés par groupe côté serveur. Les imports success
 
 La bibliothèque privée contient le modèle extrait de la place UGC, ses masques et les composants R6. Le flux habituel ne demande qu’une texture et un nom. Une description et un autre modèle avec UV sont facultatifs.
 
-1. Vérifier l’aperçu puis enregistrer un brouillon, lancer la préparation ou la programmer. Les dates sont affichées dans le fuseau de l’appareil et enregistrées en temps absolu.
+1. Vérifier l’aperçu puis enregistrer un brouillon, lancer la préparation ou la programmer. Les dates sont affichées dans le fuseau de l’appareil et enregistrées en temps absolu. Dans la file, **Dupliquer** réutilise l’ID si l’image a déjà été créée. Pour remplacer cette image, charger un autre fichier.
 2. À l’échéance, le serveur ouvre une [tâche Luau sur Roblox](https://create.roblox.com/docs/cloud/reference/features/luau-execution). Il teste le modèle et la caméra sur une copie isolée avant l’envoi. Une texture locale devient un asset Image du groupe. L’envoi fixe le montant maximal à zéro Robux avec `expectedPrice`. Les maillages facultatifs utilisent la clé de la tâche Luau.
 3. Rayro clone `Workspace.template`, conserve `ThumbnailConfiguration`, règle le nom, le type Face et `Handle.Mesh.TextureId`. Le moteur sauvegarde la nouvelle version sans la publier dans l’expérience. Rayro relit ensuite la version la plus récente dans une autre session Roblox avant d’afficher le résultat. Activer les sauvegardes par API dans les réglages de la place et fermer les sessions Team Create qui bloquent [SavePlaceAsync](https://create.roblox.com/docs/reference/engine/classes/AssetService#SavePlaceAsync).
 4. **À soumettre dans Studio** signifie que la copie est prête. Pour chaque nouvel accessoire, ouvrir la dernière sauvegarde dans Roblox Studio, sélectionner la copie et utiliser le flux officiel d’envoi pour le groupe. Vérifier le type Accessoire de visage, le créateur et les frais. Roblox exige [une soumission dans Studio avant modération](https://create.roblox.com/docs/marketplace/publish-to-marketplace). L’[API Assets](https://create.roblox.com/docs/cloud/guides/usage-assets) ne crée pas directement cette fiche Marketplace.

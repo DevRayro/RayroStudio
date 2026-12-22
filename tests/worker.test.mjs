@@ -207,6 +207,30 @@ test('sessions, cross-origin rejection and private installation', async () => {
   await json('logout', {}, {}, paired)
   expect((await send('session', undefined, {}, paired)).status).toBe(401)
 })
+test('one device can be signed out without disclosing session credentials or closing the current session', async () => {
+  const invite = await json('pair', {})
+  const second = await send(
+    'login',
+    { code: invite.code },
+    { 'user-agent': 'Mozilla/5.0 (iPhone) Safari/605.1.15' },
+    '',
+  )
+  const paired = readCookie(second)
+  const orphan = await json('pair', {}, {}, paired)
+  const devices = await json('devices')
+  expect(devices).toHaveLength(2)
+  expect(devices[0]).toMatchObject({ method: 'code', current: true })
+  expect(devices[1]).toMatchObject({ method: 'qr', current: false, label: 'iPhone · Safari' })
+  expect(Object.keys(devices[1]).sort()).toEqual(['current', 'expires', 'id', 'label', 'method'])
+  expect(JSON.stringify(devices)).not.toContain(paired.split('=')[1])
+  expect((await send('devices', undefined, {}, '')).status).toBe(401)
+  expect((await send('devices', { revoke: devices[0].id, confirm: true })).status).toBe(409)
+  expect((await send('devices', { revoke: devices[1].id })).status).toBe(400)
+  expect(await json('devices', { revoke: devices[1].id, confirm: true })).toEqual([devices[0]])
+  expect((await send('session', undefined, {}, paired)).status).toBe(401)
+  expect((await send('login', { code: orphan.code })).status).toBe(401)
+  expect((await send('session')).status).toBe(200)
+})
 test('profile secrets, scoping and dry inspection', async () => {
   expect(
     (await send('profile', { ...profile, credentials: { assets: '.ROBLOSECURITY=DO-NOT-SHARE' } })).status,

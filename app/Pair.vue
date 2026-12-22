@@ -1,7 +1,39 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
-import { QrCode, RefreshCw, X, LoaderCircle } from '@lucide/vue'
-import { api } from './state'
+import { QrCode, RefreshCw, X, LoaderCircle, LogOut, MonitorSmartphone } from '@lucide/vue'
+import { api, stamp } from './state'
+
+type Device = {
+  id: string
+  label: string
+  method: 'code' | 'qr' | 'other'
+  current: boolean
+  expires: number
+}
+const visible = ref(false),
+  devices = ref<Device[]>([]),
+  reading = ref(false),
+  revoke = ref(''),
+  failure = ref('')
+const method = { code: 'Code personnel', qr: 'QR temporaire', other: 'Accès existant' }
+async function sessions(remove?: string) {
+  if (reading.value) return
+  reading.value = true
+  failure.value = ''
+  try {
+    devices.value = await api<Device[]>('devices', remove ? { revoke: remove, confirm: true } : undefined)
+    revoke.value = ''
+  } catch (e) {
+    failure.value = (e as Error).message
+  } finally {
+    reading.value = false
+  }
+}
+function toggle() {
+  visible.value = !visible.value
+  revoke.value = ''
+  if (visible.value) void sessions()
+}
 
 const busy = ref(false),
   pic = ref(''),
@@ -55,7 +87,10 @@ async function pair() {
       checking = true
       try {
         const r = await api<{ valid: boolean }>('pair?id=' + id)
-        if (seq === generation && !r.valid) finish('Code utilisé ou remplacé. Il ne fonctionne plus.')
+        if (seq === generation && !r.valid) {
+          finish('Code utilisé ou remplacé. Il ne fonctionne plus.')
+          if (visible.value) void sessions()
+        }
       } catch {
         if (generation === seq) finish('Vérification interrompue. Crée un nouveau code.')
       } finally {
@@ -90,6 +125,50 @@ onBeforeUnmount(() => finish())
       <button type="button" @click="finish()"><X />Annuler le code</button>
     </template>
     <small v-if="msg" role="status">{{ msg }}</small>
+    <div class="row between">
+      <button type="button" class="plain" :aria-expanded="visible" @click="toggle">
+        <MonitorSmartphone />Appareils connectés
+      </button>
+      <button
+        v-if="visible"
+        type="button"
+        class="icon"
+        title="Actualiser les appareils"
+        :disabled="reading"
+        @click="sessions()"
+      >
+        <RefreshCw :class="{ spin: reading }" />
+      </button>
+    </div>
+    <div v-if="visible" class="stack tight">
+      <small v-if="failure" class="warn">{{ failure }}</small>
+      <div v-for="d in devices" :key="d.id" class="session">
+        <div class="row between wraprow">
+          <b>{{ d.label }}</b>
+          <span v-if="d.current" class="tag good">Cet appareil</span>
+          <button
+            v-else-if="revoke !== d.id"
+            type="button"
+            class="plain danger"
+            :disabled="reading"
+            @click="revoke = d.id"
+          >
+            <LogOut /> Déconnecter
+          </button>
+        </div>
+        <small>{{ method[d.method] }} · connexion le {{ stamp(d.expires - 30 * 86400000) }}</small>
+        <div class="row wraprow" v-if="revoke === d.id">
+          <button type="button" @click="revoke = ''" :disabled="reading">Annuler</button>
+          <button type="button" class="danger" :disabled="reading" @click="sessions(d.id)">
+            Fermer cette session
+          </button>
+        </div>
+      </div>
+      <small
+        >Chaque navigateur a sa propre session. Renouveler un QR laisse les appareils déjà connectés
+        actifs.</small
+      >
+    </div>
   </div>
 </template>
 <style scoped>
@@ -112,5 +191,15 @@ onBeforeUnmount(() => finish())
 }
 .device h3 {
   margin-bottom: 3px;
+}
+.session {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.session b {
+  font-size: 14px;
+}
+.session small {
+  margin: 4px 0;
 }
 </style>

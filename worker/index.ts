@@ -55,6 +55,33 @@ const reply = (body: unknown, status = 200, headers: Record<string, string> = {}
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
 const allowed = ['assets', 'market', 'place', 'catalog']
 const ttl = 30 * 24 * 3600 * 1000
+// Only retain coarse device labels. Neither the user agent nor the login key
+// should appear in the device list, even for the current browser.
+function deviceName(header: string) {
+  const system = /iPhone|iPod/.test(header)
+    ? 'iPhone'
+    : /iPad/.test(header)
+      ? 'iPad'
+      : /Android/.test(header)
+        ? 'Android'
+        : /Windows/.test(header)
+          ? 'Windows'
+          : /Macintosh/.test(header)
+            ? 'Mac'
+            : /Linux/.test(header)
+              ? 'Linux'
+              : ''
+  const app = /Edg[AiOS]*\//.test(header)
+    ? 'Edge'
+    : /Firefox|FxiOS/.test(header)
+      ? 'Firefox'
+      : /Chrome|CriOS/.test(header)
+        ? 'Chrome'
+        : /Safari/.test(header)
+          ? 'Safari'
+          : ''
+  return [system, app].filter(Boolean).join(' · ') || 'Autre appareil'
+}
 function dueTime(value: unknown, now: number) {
   if (value === undefined) return now
   check(
@@ -95,6 +122,8 @@ export class Studio extends DurableObject<Env> {
       `
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sessions(k TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS devices(k TEXT PRIMARY KEY REFERENCES sessions(k) ON DELETE CASCADE,
+          id TEXT UNIQUE NOT NULL, label TEXT NOT NULL, method TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS docs(g TEXT,id TEXT,v TEXT,PRIMARY KEY(g,id));
         CREATE TABLE IF NOT EXISTS sales(g TEXT,id TEXT,t INTEGER,v TEXT,PRIMARY KEY(g,id));
         CREATE INDEX IF NOT EXISTS sale_order ON sales(g,t DESC,id);
@@ -241,6 +270,13 @@ export class Studio extends DurableObject<Env> {
       if (n) this.sql.exec('DELETE FROM meta WHERE k=?', 'attempt:' + ip)
       this.sql.exec('DELETE FROM sessions WHERE expires<?', now)
       this.sql.exec('INSERT INTO sessions VALUES(?,?)', h, now + ttl)
+      this.sql.exec(
+        'INSERT INTO devices VALUES(?,?,?,?)',
+        h,
+        crypto.randomUUID(),
+        deviceName(req.headers.get('user-agent') || ''),
+        paired ? 'qr' : 'code',
+      )
       return reply(state(), 200, { 'Set-Cookie': cookieFor(secret, ttl / 1000) })
     }
     const session = sid ? await digest(sid + this.env.ACCESS_HASH) : ''
@@ -250,6 +286,47 @@ export class Studio extends DurableObject<Env> {
       401,
     )
     if (path === 'session' && !post) return reply(state())
+    if (path === 'devices') {
+      if (post) {
+        const body = await jsonBody(req, 500)
+        check(
+          typeof body.revoke === 'string' && fileId.test(body.revoke) && body.confirm === true,
+          'Confirme la fermeture de cette session.',
+        )
+        const key = this.sql
+          .exec<{ k: string }>('SELECT k FROM devices WHERE id=?', body.revoke)
+          .toArray()[0]?.k
+        check(key && key !== session, 'Cette autre session n’est plus disponible.', 409)
+        check(
+          this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()
+            .length,
+          'Connexion requise.',
+          401,
+        )
+        if (this.get<{ owner: string }>('pair')?.owner === key) this.put('pair', null)
+        this.sql.exec('DELETE FROM sessions WHERE k=?', key)
+      }
+      this.sql.exec('DELETE FROM sessions WHERE expires<=?', now)
+      for (const { k } of this.sql
+        .exec<{ k: string }>('SELECT k FROM sessions WHERE k NOT IN (SELECT k FROM devices)')
+        .toArray())
+        this.sql.exec(
+          'INSERT INTO devices VALUES(?,?,?,?)',
+          k,
+          crypto.randomUUID(),
+          'Session antérieure',
+          'other',
+        )
+      return reply(
+        this.sql
+          .exec(
+            'SELECT id,label,method,expires,(d.k=?) AS active FROM devices d JOIN sessions s ON d.k=s.k ORDER BY active DESC,expires DESC',
+            session,
+          )
+          .toArray()
+          .map(({ active, ...d }) => ({ ...d, current: !!active })),
+      )
+    }
     if (path === 'pair') {
       if (!post) {
         const x = this.get<{ id: string; owner: string; expires: number }>('pair')
