@@ -47,6 +47,7 @@ import {
 } from './state'
 import Modal from './Modal.vue'
 import Curve from './Curve.vue'
+import type { Bin } from './series'
 import ItemDetails from './ItemDetails.vue'
 import ReviewSales from './ReviewSales.vue'
 
@@ -152,8 +153,12 @@ const filtered = computed(() => {
   )
 })
 const rows = computed(() => filtered.value.filter((s) => s.at >= start.value && s.at < end.value))
+// Every comparison ends at the same observed time of day. A partial day
+// must not be compared with the entirety of the preceding day.
+const through = computed(() => Math.min(end.value, last.value + 1))
+const shift = computed(() => end.value - start.value)
 const prior = computed(() =>
-  filtered.value.filter((s) => s.at >= 2 * start.value - end.value && s.at < start.value),
+  filtered.value.filter((s) => s.at >= start.value - shift.value && s.at < through.value - shift.value),
 )
 const info = computed(() => summarize(rows.value)),
   before = computed(() => summarize(prior.value))
@@ -176,6 +181,39 @@ function peerAnalysis(id: string) {
   selected.value = id
 }
 const selectedRows = computed(() => rows.value.filter((s) => s.item === selected.value))
+const priorItem = computed(() => prior.value.filter((s) => s.item === selected.value))
+const interval = ref<Bin>()
+const segment = computed(() => {
+  const b = interval.value
+  if (!b) return
+  const list = rows.value.filter((s) => s.at >= b.start && s.at < b.end && s.status !== 'cancelled')
+  const items = [...by(list, (s) => s.item)]
+    .map(([id, v]) => ({ id, name: v[0].name, ...summarize(v) }))
+    .sort((a, b) => b.net - a.net)
+  const comparison = prior.value.filter((s) => s.at >= b.start - shift.value && s.at < b.end - shift.value)
+  return {
+    ...summarize(list),
+    list,
+    items,
+    places: groupGames(list),
+    sources: breakdown(list),
+    previous: prevValid.value ? summarize(comparison) : undefined,
+  }
+})
+function narrowPeriod(item = '', place = '') {
+  const b = interval.value
+  if (!b) return
+  from.value = day(b.start)
+  to.value = day(b.end - 1)
+  range.value = 'custom'
+  if (item) filterItem.value = item
+  if (place) {
+    source.value = 'Jeu'
+    filterGame.value = place
+  }
+  if (item || place) openFilters.value = true
+  interval.value = undefined
+}
 const previousItem = computed(() => summarize(prior.value.filter((s) => s.item === selected.value)))
 const selectedInfo = computed(() => summarize(selectedRows.value))
 const product = computed(() => products.value.get(selected.value))
@@ -303,6 +341,9 @@ function itemJournal() {
   openFilters.value = true
 }
 function exportCsv() {
+  exportSelection(rows.value, start.value, end.value)
+}
+function exportSelection(list: Sale[], first: number, until: number) {
   const data = [
     [
       'Date UTC',
@@ -316,7 +357,7 @@ function exportCsv() {
       'Prix R$',
       'Net R$',
     ],
-    ...rows.value.map((s) => [
+    ...list.map((s) => [
       new Date(s.at).toISOString(),
       s.name,
       s.item,
@@ -333,7 +374,14 @@ function exportCsv() {
     new Blob(['\ufeff' + data.map((r) => r.map(escapeCsv).join(';')).join('\r\n')], {
       type: 'text/csv;charset=utf-8',
     }),
-    'Rayro-' + group.group + '-' + day(start.value) + '-' + day(end.value - 1) + '.csv',
+    'Rayro-' +
+      group.group +
+      '-' +
+      day(first) +
+      '-' +
+      day(until - 1) +
+      (until - first < MS ? '-' + clock(first).replace(':', 'h') : '') +
+      '.csv',
   )
 }
 async function enrich() {
@@ -597,7 +645,15 @@ onMounted(load)
             <b class="num"
               >{{ fmt(info[k.id], k.id === 'average' ? 1 : 0)
               }}<small style="padding-left: 3px">{{ k.unit }}</small></b
-            ><Curve :rows="rows" :start="start" :end="end" :metric="k.id" :color="k.color" mini />
+            ><Curve
+              :rows="rows"
+              :start="start"
+              :end="end"
+              :through="through"
+              :metric="k.id"
+              :color="k.color"
+              mini
+            />
           </div>
           <div class="row small" v-if="diff(info[k.id], before[k.id])">
             <b :class="info[k.id] >= before[k.id] ? 'positive' : 'negative'"
@@ -627,12 +683,20 @@ onMounted(load)
             </div>
             <div class="tabs">
               <button
-                v-for="k in metrics.slice(0, 3)"
+                v-for="k in metrics"
                 :key="k.id"
                 :class="{ active: metric === k.id }"
                 @click="metric = k.id"
               >
-                {{ k.id === 'net' ? 'Revenus' : k.id === 'count' ? 'Ventes' : 'Acheteurs' }}
+                {{
+                  k.id === 'net'
+                    ? 'Revenus'
+                    : k.id === 'count'
+                      ? 'Ventes'
+                      : k.id === 'average'
+                        ? 'Moyenne'
+                        : 'Acheteurs'
+                }}
               </button>
             </div>
           </div>
@@ -641,6 +705,10 @@ onMounted(load)
             :start="start"
             :end="end"
             :metric="metric"
+            :through="through"
+            :previous="prevValid ? prior : undefined"
+            drill
+            @inspect="interval = $event"
             :color="metrics.find((m) => m.id === metric)?.color"
           />
         </section>
@@ -933,6 +1001,87 @@ onMounted(load)
         <div class="warn" v-if="err">{{ err }}</div>
       </div>
     </Modal>
+    <Modal v-if="interval && segment" title="Détail de la période" @close="interval = undefined">
+      <div class="stack intervalBody">
+        <div class="row between wraprow">
+          <div>
+            <h3>
+              {{ date(interval.start, true)
+              }}<template v-if="day(interval.start) !== day(interval.end - 1)">
+                – {{ date(interval.end - 1, true) }}</template
+              >
+            </h3>
+            <small
+              >De {{ clock(interval.start) }} à {{ clock(interval.end - 1) }} UTC
+              <template v-if="interval.partial">· Période partielle</template></small
+            >
+          </div>
+          <button v-if="segment.count" @click="exportSelection(segment.list, interval.start, interval.end)">
+            <Download />CSV
+          </button>
+        </div>
+        <div class="periodMetrics">
+          <div v-for="k in metrics" :key="k.id">
+            <small>{{ k.name }}</small>
+            <b>{{ fmt(segment[k.id], k.id === 'average' ? 1 : 0) }}{{ k.unit }}</b>
+            <small v-if="segment.previous"
+              >Préc. {{ fmt(segment.previous[k.id], k.id === 'average' ? 1 : 0) }}{{ k.unit }}</small
+            >
+          </div>
+        </div>
+        <small v-if="segment.previous"
+          >Comparaison du {{ date(interval.start - shift) }} au {{ date(interval.end - shift - 1) }}, sur les
+          mêmes horaires UTC.</small
+        >
+        <p v-if="!segment.count" class="note">
+          Aucune vente validée sur cet intervalle avec les filtres actuels.
+        </p>
+        <template v-else>
+          <div class="stack tight">
+            <h3>Provenance</h3>
+            <div class="row" v-for="s in segment.sources" :key="s.id">
+              <component :is="icons[s.id]" :style="{ color: s.color }" />
+              <span class="grow">{{ s.id }}</span><small>{{ fmt(s.count) }} ventes</small
+              ><b>{{ fmt(s.net) }} R$</b>
+            </div>
+          </div>
+          <div class="stack tight">
+            <h3>Objets les plus rentables</h3>
+            <button
+              type="button"
+              class="row plain periodLine"
+              v-for="x in segment.items.slice(0, 5)"
+              :key="x.id"
+              @click="narrowPeriod(x.id)"
+            >
+              <img v-if="image(x.id)" class="thumb" :src="image(x.id)" alt="" />
+              <span class="truncate grow">{{ x.name }}</span>
+              <small>× {{ fmt(x.count) }}</small
+              ><b>{{ fmt(x.net) }} R$</b><ChevronRight />
+            </button>
+          </div>
+          <div v-if="segment.places.length" class="stack tight">
+            <h3>Jeux principaux</h3>
+            <button
+              type="button"
+              class="row plain periodLine"
+              v-for="x in segment.places.slice(0, 3)"
+              :key="x.id"
+              @click="narrowPeriod('', x.id)"
+            >
+              <img v-if="games[x.id]?.image" class="thumb" :src="games[x.id].image" alt="" />
+              <span class="truncate grow">{{ x.name }}</span>
+              <small>× {{ fmt(x.count) }}</small
+              ><b>{{ fmt(x.net) }} R$</b><ChevronRight />
+            </button>
+          </div>
+        </template>
+        <button class="primary" @click="narrowPeriod()">
+          {{ interval.end - interval.start < MS ? 'Analyser la journée' : 'Analyser ces dates' }}
+          <ArrowRight />
+        </button>
+      </div>
+    </Modal>
     <Modal v-if="origin" title="Détail de l’achat" @close="origin = undefined">
       <div class="stack">
         <div class="row">
@@ -1015,7 +1164,15 @@ onMounted(load)
             Période précédente · {{ fmt(previousItem.net) }} R$ sur {{ previousItem.count }} ventes. Écart de
             {{ fmt(selectedInfo.net - previousItem.net) }} R$.
           </p>
-          <Curve :rows="selectedRows" :start="start" :end="end" metric="net" compact />
+          <Curve
+            :rows="selectedRows"
+            :start="start"
+            :end="end"
+            :through="through"
+            :previous="prevValid ? priorItem : undefined"
+            metric="net"
+            compact
+          />
           <div class="fields">
             <div class="stack tight">
               <h3>Provenance</h3>
@@ -1045,6 +1202,66 @@ onMounted(load)
   </div>
 </template>
 <style scoped>
+.periodMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.periodMetrics > div {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 3px;
+}
+.periodMetrics b {
+  font: 800 21px Manrope;
+}
+.intervalBody .periodLine {
+  width: 100%;
+  text-align: left;
+  color: var(--ink);
+  padding: 3px 0;
+  justify-content: start;
+}
+.periodLine .thumb {
+  width: 36px;
+  height: 36px;
+}
+.periodLine b,
+.periodLine small {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.periodLine span {
+  text-align: left;
+}
+.periodLine b {
+  min-width: 70px;
+  text-align: right;
+}
+.periodLine:hover span {
+  color: var(--purple);
+}
+@media (max-width: 440px) {
+  .intervalBody .periodLine {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .periodLine .thumb {
+    width: 30px;
+    height: 30px;
+  }
+  .periodLine small {
+    font-size: 11px;
+  }
+  .periodLine b {
+    min-width: 54px;
+  }
+  .periodMetrics b {
+    font-size: 18px;
+  }
+}
 .paste summary {
   cursor: pointer;
   font-size: 14px;
@@ -1582,6 +1799,14 @@ onMounted(load)
   }
   .trend .tabs {
     margin-top: 4px;
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .trend .tabs button {
+    font-size: clamp(10px, 3vw, 12px);
+    padding: 8px 2px;
+    white-space: nowrap;
   }
   .filters select {
     flex: 1;
