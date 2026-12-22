@@ -103,6 +103,8 @@ import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
 import CameraControls from './CameraControls.vue'
+import BackdropControls from './BackdropControls.vue'
+import { copyBackdrop } from '../shared/backdrop'
 import { divideShot, copyCamera } from '../shared/motion'
 import CloudVideos from './CloudVideos.vue'
 import { useCloudVideo } from './cloudVideo'
@@ -502,6 +504,14 @@ function resetCamera() {
   delete c.segment
   showCamera('start')
   remember()
+}
+const severalOutfits = computed(() => project.value.clips.filter((c) => !c.card).length > 1)
+function applyBackdrops() {
+  pause()
+  remember()
+  for (const c of project.value.clips) if (c !== current.value && !c.card) copyBackdrop(c, current.value)
+  remember()
+  notify('Fond appliqué aux tenues. Les cadrages restent identiques.')
 }
 function applyCameras() {
   remember()
@@ -1620,10 +1630,14 @@ onUnmounted(() => {
           <h3>{{ current.card === 'intro' ? 'Introduction' : 'Écran de fin' }}</h3>
           <label>Titre<input maxlength="60" v-model="current.text" /></label>
           <label>Sous-titre<input maxlength="90" v-model="current.subtitle" /></label>
-          <div class="fields">
-            <label>Fond<input type="color" v-model="current.bg" /></label>
-            <label>Texte<input type="color" v-model="current.ink" /></label>
-          </div>
+          <label>Texte<input type="color" v-model="current.ink" /></label>
+          <BackdropControls
+            :clip="current"
+            :format="project.format"
+            :multiple="false"
+            @mark="remember"
+            @pause="pause"
+          />
           <label class="drop"
             ><ImageIcon />Importer une image<input
               type="file"
@@ -1830,7 +1844,16 @@ onUnmounted(() => {
           @show="showCamera"
           @play="previewMotion"
           @copy="applyCameras"
-        />
+        >
+          <BackdropControls
+            :clip="current"
+            :format="project.format"
+            :multiple="severalOutfits"
+            @mark="remember"
+            @pause="pause"
+            @batch="applyBackdrops"
+          />
+        </CameraControls>
         <div class="stack" v-else-if="panel === 'text'">
           <div class="fields">
             <label

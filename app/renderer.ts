@@ -1,17 +1,24 @@
 import * as T from 'three'
 import { framingAt, motionTime } from '../shared/motion'
+import { backdropFrame } from '../shared/backdrop'
 import { avatar } from './r6'
 import { slate, details } from './captions'
 import { accessory } from './character'
 import { baseModel, disposeTree, loadImage, getBytes } from './mesh'
 import { fileUrl, textureUrl } from './state'
 import { position, total, size, priceFor, type Film, type Clip } from './film'
-type Frame = { box: T.Box3; actor: Awaited<ReturnType<typeof avatar>>; poster?: HTMLImageElement }
+type Frame = {
+  box: T.Box3
+  actor: Awaited<ReturnType<typeof avatar>>
+  poster?: HTMLImageElement
+  background?: HTMLImageElement
+}
 const rad = (degrees: number) => (degrees * Math.PI) / 180
 function key(c: Clip) {
   return JSON.stringify([
     c.card,
     c.picture,
+    c.backdrop?.file,
     c.skin,
     c.pants,
     c.top,
@@ -68,10 +75,11 @@ export class Renderer {
             ? textureUrl(mask.texture)
             : '',
         card = c.items.find((x) => x.mode === 'poster')
-      const [model, img, poster] = await Promise.all([
+      const [model, img, poster, background] = await Promise.all([
         texture ? (mask?.modelFile ? getBytes(fileUrl(mask.modelFile)) : baseModel()) : undefined,
         texture ? loadImage(texture) : undefined,
         c.card && c.picture ? loadImage(c.picture) : card ? loadImage(card.image) : undefined,
+        c.backdrop ? loadImage(fileUrl(c.backdrop.file)) : undefined,
       ])
       if (r !== this.revision) return
       const actor = await avatar(c, model, img)
@@ -93,7 +101,7 @@ export class Renderer {
         disposeTree(actor.root)
         return
       }
-      frame = { actor, poster, box: new T.Box3().setFromObject(actor.root) }
+      frame = { actor, poster, background, box: new T.Box3().setFromObject(actor.root) }
       this.cache.set(stamp, frame)
     }
     if (this.outfit) this.scene.remove(this.outfit.actor.root)
@@ -110,7 +118,7 @@ export class Renderer {
   }
   render(c: Clip, f: number, t: number, showFraming = false) {
     if (!this.outfit) return
-    const { actor, poster, box } = this.outfit
+    const { actor, poster, background, box } = this.outfit
     const ctx = this.ctx,
       w = this.width,
       h = this.height,
@@ -118,7 +126,15 @@ export class Renderer {
     ctx.save()
     ctx.fillStyle = c.bg
     ctx.fillRect(0, 0, w, h)
-    if (c.back !== 'solid') {
+    if (background && c.backdrop) {
+      const { shade } = c.backdrop
+      const area = backdropFrame(background.naturalWidth, background.naturalHeight, w, h, c.backdrop)
+      ctx.drawImage(background, area.x, area.y, area.width, area.height, 0, 0, w, h)
+      if (shade) {
+        ctx.fillStyle = 'rgba(0,0,0,' + shade + ')'
+        ctx.fillRect(0, 0, w, h)
+      }
+    } else if (c.back !== 'solid') {
       const g = ctx.createRadialGradient(w * 0.52, h * 0.39, 0, w * 0.5, h * 0.45, h * 0.68)
       g.addColorStop(0, '#ffffffaa')
       g.addColorStop(0.64, '#ffffff21')
@@ -166,7 +182,7 @@ export class Renderer {
       this.camera.position.set(0, center + Math.sin(rad(tilt)) * distance, distance * Math.cos(rad(tilt)))
       this.camera.lookAt(0, center, 0)
       actor.pose(progress, t, c, angle)
-      if (weight > 0 && c.back !== 'solid') {
+      if (weight > 0 && (c.backdrop || c.back !== 'solid')) {
         const plane = new T.Vector3(0, 0, 0)
         this.camera.updateMatrixWorld()
         plane.project(this.camera)

@@ -2,7 +2,7 @@ import { isZone } from '../shared/time'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
-import { fileId, validateFilm } from './project'
+import { fileId, validateFilm, requireBackdrops } from './project'
 import {
   control,
   preparationLimit,
@@ -558,6 +558,7 @@ export class Studio extends DurableObject<Env> {
           )
         else if (kind === 'mesh') geometry(data)
         else if (kind === 'audio') check(data.byteLength > 16, 'Piste audio vide.')
+        else if (kind === 'backdrop') data = await texturePng(data, undefined, 'backdrop')
         else {
           check(
             kind === 'image' && data.byteLength > 32 && new DataView(data).getUint32(0) === 0x89504e47,
@@ -1080,6 +1081,7 @@ export class Studio extends DurableObject<Env> {
         return reply({ ok: true })
       }
       validateFilm(b.data)
+      requireBackdrops(b.data, this.sql)
       const doc = {
         id: b.id,
         name: limited(b.name, 70, 1),

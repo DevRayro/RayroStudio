@@ -87,6 +87,14 @@ function clip(c: Clip): Clip {
     face: c.face && garment(c.face),
     bg: c.bg,
     back: c.back,
+    backdrop: c.backdrop && {
+      file: c.backdrop.file,
+      name: '',
+      x: c.backdrop.x,
+      y: c.backdrop.y,
+      scale: c.backdrop.scale,
+      shade: c.backdrop.shade,
+    },
     angle: c.angle,
     turns: c.turns,
     zoom: c.zoom,
@@ -128,6 +136,7 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
   for (const c of film.clips) {
     for (const g of Object.values(c.clothing || {})) if (g) file(g.file)
     if (c.face) file(c.face.file)
+    if (c.backdrop) file(c.backdrop.file)
     const picture = (c.card && c.picture) || c.items.find((i) => i.mode === 'poster')?.image
     if (picture) sources.add(picture)
     const mask = c.items.find((i) => i.mode === 'mask')

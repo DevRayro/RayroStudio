@@ -148,6 +148,12 @@ export async function parseModel(f: File) {
   }
 }
 export async function png(f: File) {
+  return raster(f, false)
+}
+export async function backdropPng(f: File) {
+  return raster(f, true)
+}
+async function raster(f: File, backdrop: boolean) {
   if (f.size > 16000000) throw Error('Image de 16 Mo maximum.')
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) throw Error('Choisis une image PNG, JPG ou WebP.')
   const src = URL.createObjectURL(f)
@@ -155,15 +161,27 @@ export async function png(f: File) {
   try {
     const img = await loadImage(src)
     if (img.width * img.height > 22000000) throw Error('Choisis une image plus petite.')
-    const s = Math.min(1, 1024 / Math.max(img.width, img.height))
-    canvas.width = Math.max(1, Math.round(img.width * s))
-    canvas.height = Math.max(1, Math.round(img.height * s))
-    const ctx = canvas.getContext('2d')!
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Échec de conversion PNG.'))), 'image/png'),
-    )
+    let s = backdrop
+      ? Math.min(
+          1,
+          1920 / Math.max(img.width, img.height),
+          Math.sqrt((1920 * 1080) / (img.width * img.height)),
+        )
+      : Math.min(1, 1024 / Math.max(img.width, img.height))
+    for (let i = 0; i < 3; i++) {
+      const dimension = backdrop ? Math.floor : Math.round
+      canvas.width = Math.max(1, dimension(img.width * s))
+      canvas.height = Math.max(1, dimension(img.height * s))
+      const ctx = canvas.getContext('2d')!
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Échec de conversion PNG.'))), 'image/png'),
+      )
+      if (!backdrop || blob.size <= 6000000) return blob
+      s *= Math.sqrt(5250000 / blob.size)
+    }
+    throw Error('Image de fond trop lourde. Choisis une image plus petite.')
   } finally {
     canvas.width = 0
     URL.revokeObjectURL(src)

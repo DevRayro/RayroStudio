@@ -1142,6 +1142,29 @@ async function submitted(index) {
   return (params, body, access = bearer) =>
     send('render-task?job=' + job + '&' + params, body, { Authorization: 'Bearer ' + access }, '')
 }
+test('a photo is a private film input and never a Roblox texture or audio file', async () => {
+  const file = randomUUID(),
+    audio = randomUUID()
+  const film = { id: randomUUID(), name: 'Photographie', data: { clips: [clip()], format: '16:9' } }
+  const c = film.data.clips[0]
+  c.backdrop = { file, name: 'Photo.jpg', x: 0.6, y: 0.1, scale: 1.75, shade: 0.18 }
+  expect((await send('projects', film)).status).toBe(404)
+  await json('file/' + audio + '?type=audio', tiny)
+  c.backdrop.file = audio
+  expect((await send('projects', film)).status).toBe(404)
+  expect((await send('renders', { ...createFilmJob(), film: film.data })).status).toBe(404)
+  c.backdrop.file = file
+  const invalid = tiny.slice()
+  invalid[44] ^= 1
+  expect((await send('file/' + file + '?type=backdrop', invalid)).status).toBe(400)
+  await json('file/' + file + '?type=backdrop', tiny)
+  expect((await send('file/' + file, undefined, {}, '')).status).toBe(401)
+  expect((await send('file/' + file + '?type=image', tiny)).status).toBe(409)
+  expect((await send('jobs', { ...newJob(), draft: true, texture: file, image: undefined })).status).toBe(400)
+  const saved = await json('projects', film)
+  expect(saved.data.clips[0].backdrop).toEqual(c.backdrop)
+  await json('projects', { id: film.id, version: saved.version, remove: true })
+})
 test('background MP4 is private, signed once, bound to the initial clip and verified before download', async () => {
   await setupVideo()
   const b = createFilmJob(),
@@ -1150,6 +1173,16 @@ test('background MP4 is private, signed once, bound to the initial clip and veri
   source.set([82, 73, 70, 70])
   await json('file/' + audio + '?type=audio', source)
   b.film.audio = { name: 'Audio personnel', file: audio, offset: 0, volume: 0.7 }
+  const backdrop = randomUUID()
+  await json('file/' + backdrop + '?type=backdrop', tiny)
+  b.film.clips[0].backdrop = {
+    file: backdrop,
+    name: 'Image personnelle',
+    x: 0.5,
+    y: 1,
+    scale: 1.2,
+    shade: 0.4,
+  }
   const index = videoCalls.length
   expect((await send('renders', b, {}, '')).status).toBe(401)
   expect((await send('renders', { ...b, fps: 29 })).status).toBe(400)
@@ -1169,6 +1202,7 @@ test('background MP4 is private, signed once, bound to the initial clip and veri
   for (const name of [
     'Montage confidentiel',
     'Audio personnel',
+    'Image personnelle',
     'Un titre privé',
     'Champ inattendu',
     owner,
@@ -1176,8 +1210,12 @@ test('background MP4 is private, signed once, bound to the initial clip and veri
   ])
     expect(JSON.stringify(manifest)).not.toContain(name)
   expect(manifest.ticket.film.clips[0].text).toBe('Sur la vidéo')
-  expect(manifest.inputs).toEqual(['/api/file/r6-studio', '/api/file/' + audio])
-  expect((await call('get=input&index=2')).status).toBe(404)
+  expect(manifest.inputs).toEqual(['/api/file/r6-studio', '/api/file/' + audio, '/api/file/' + backdrop])
+  expect((await call('get=input&index=3')).status).toBe(404)
+  const image = await call('get=input&index=2')
+  expect(image.headers.get('Content-Type')).toBe('image/png')
+  expect(new Uint8Array(await image.arrayBuffer())).toEqual(tiny)
+  expect(manifest.ticket.film.clips[0].backdrop).toEqual({ ...b.film.clips[0].backdrop, name: '' })
   expect((await call('get=input&index=-1')).status).toBe(400)
   const part = await call('get=input&index=1')
   expect(part.headers.get('Content-Type')).toBe('audio/wav')

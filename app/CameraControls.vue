@@ -154,16 +154,7 @@ function inspect() {
       >Tours par tenue · {{ clip.turns
       }}<input type="range" min="-2" max="2" step=".25" v-model.number="clip.turns"
     /></label>
-    <div class="row">
-      <label class="grow"
-        >Arrière-plan<select v-model="clip.back">
-          <option value="gradient">Dégradé</option>
-          <option value="solid">Uni</option>
-          <option value="grid">Grille</option>
-        </select></label
-      >
-      <label>Couleur<input type="color" v-model="clip.bg" /></label>
-    </div>
+    <slot />
     <button @click="emit('copy')">Appliquer à toutes les tenues</button>
   </div>
 </template>

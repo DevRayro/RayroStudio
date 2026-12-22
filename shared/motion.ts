@@ -1,3 +1,4 @@
+import { copyBackdrop } from './backdrop'
 import type { Clip, Framing } from '../app/film'
 
 const unit = (value: number) => Math.min(1, Math.max(0, value))
@@ -110,8 +111,9 @@ export function cameraPreset(c: Clip, preset: Preset) {
 
 export function copyCamera(target: Clip, source: Clip) {
   if (target.card || target === source) return
-  const { turns, back, bg, movement, destination, segment } = source
-  Object.assign(target, stillPoint(source), { turns, back, bg, movement })
+  const { turns, movement, destination, segment } = source
+  Object.assign(target, stillPoint(source), { turns, movement })
+  copyBackdrop(target, source)
   if (destination) target.destination = { ...destination }
   else delete target.destination
   if (segment) target.segment = [...segment]

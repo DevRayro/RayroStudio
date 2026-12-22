@@ -57,6 +57,7 @@ export type Clip = Framing & {
   face?: Garment
   bg: string
   back: 'gradient' | 'solid' | 'grid'
+  backdrop?: { file: string; name: string; x: number; y: number; scale: number; shade: number }
   turns: number
   text: string
   ink: string

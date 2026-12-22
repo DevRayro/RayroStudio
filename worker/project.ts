@@ -29,6 +29,16 @@ const link = (v: unknown) => {
 const price = (v: unknown) => v == null || v === '' || point(v, 0, 1e12)
 const color = (v: unknown) => typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v)
 
+export function requireBackdrops(film: Film, sql: SqlStorage) {
+  const files = new Set(film.clips.flatMap((c) => (c.backdrop ? [c.backdrop.file] : [])))
+  for (const id of files)
+    check(
+      sql.exec("SELECT id FROM blobs WHERE id=? AND kind IN ('backdrop','image')", id).toArray().length,
+      'L’image de fond de ce montage est introuvable. Choisis une autre image.',
+      404,
+    )
+}
+
 export function validateFilm(value: unknown): asserts value is Film {
   const f = value as Film
   const reason = 'Ce montage contient une tenue ou un fichier non valide.'
@@ -114,6 +124,19 @@ export function validateFilm(value: unknown): asserts value is Film {
       reason,
     )
     check(!c.card || ['intro', 'outro'].includes(c.card), reason)
+    if (c.backdrop !== undefined) {
+      const b = c.backdrop
+      check(
+        b &&
+          file(b.file) &&
+          text(b.name, 256) &&
+          point(b.x, 0, 1) &&
+          point(b.y, 0, 1) &&
+          point(b.scale, 1, 3) &&
+          point(b.shade, 0, 0.8),
+        reason,
+      )
+    }
     for (const g of [...Object.values(c.clothing || {}), ...(c.face ? [c.face] : [])]) {
       check(g && file(g.file) && text(g.name, 512) && link(g.thumb) && price(g.price), reason)
     }

@@ -14,7 +14,11 @@ function crc32(bytes: Uint8Array) {
   return (n ^ 0xffffffff) >>> 0
 }
 
-export async function texturePng(data: ArrayBuffer, index?: { key?: string }) {
+export async function texturePng(
+  data: ArrayBuffer,
+  index?: { key?: string },
+  purpose: 'texture' | 'backdrop' = 'texture',
+) {
   const view = new DataView(data)
   check(
     data.byteLength >= 57 &&
@@ -29,7 +33,16 @@ export async function texturePng(data: ArrayBuffer, index?: { key?: string }) {
     height = view.getUint32(20)
   const mode = view.getUint8(25)
   const channels = [1, 0, 3, 1, 2, 0, 4][mode]
-  check(width && width <= 1024 && height && height <= 1024, 'Texture de 1 à 1 024 pixels par côté attendue.')
+  if (purpose === 'backdrop')
+    check(
+      width && width <= 1920 && height && height <= 1920 && width * height <= 1920 * 1080,
+      'Image de fond trop grande.',
+    )
+  else
+    check(
+      width && width <= 1024 && height && height <= 1024,
+      'Texture de 1 à 1 024 pixels par côté attendue.',
+    )
   check(channels && view.getUint8(24) === 8 && view.getUint16(26) === 0 && view.getUint8(28) === 0, invalid)
   const encoded = new Uint8Array(data),
     out = new Uint8Array(data.byteLength)

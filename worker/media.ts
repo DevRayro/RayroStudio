@@ -45,7 +45,11 @@ export class Media {
   serve(id: string, range: string | null) {
     const { kind, data } = this.read(id)
     const type =
-      kind === 'image' ? 'image/png' : kind === 'audio' ? audioType(data) : 'application/octet-stream'
+      kind === 'image' || kind === 'backdrop'
+        ? 'image/png'
+        : kind === 'audio'
+          ? audioType(data)
+          : 'application/octet-stream'
     const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes' }
     if (!range) return new Response(data, { headers })
     const n = data.byteLength,
