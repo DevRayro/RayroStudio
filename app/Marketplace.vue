@@ -13,7 +13,8 @@ import {
   ShieldCheck,
   Store,
 } from '@lucide/vue'
-import { api, profile, showProfile, dtLocal, stamp, fmt, loadCatalog } from './state'
+import { api, profile, showProfile, dtLocal, stamp, fmt, loadCatalog, catalog } from './state'
+import { avatarHub, manageAvatar } from './creator'
 import { robloxId, type Job } from '../shared/model'
 import type { Listing, Order, Estimate, Receipt } from '../shared/market'
 import Modal from './Modal.vue'
@@ -40,7 +41,7 @@ const busy = ref(false),
   listError = ref(''),
   confirmed = ref(false),
   access = ref('')
-const selected = computed(() => robloxId(id.value))
+const selected = computed(() => robloxId(id.value, 'catalog|library|asset'))
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const state = computed(() => receipt.value?.state)
 const dateLabel = (at: number | null) =>
@@ -62,7 +63,9 @@ const defaultLabel = computed(() =>
         ? 'Configurer la vente'
         : 'Mise en vente',
 )
-const hub = 'https://create.roblox.com/dashboard/creations'
+const hub = computed(() => manageAvatar(receipt.value?.order.id || selected.value))
+const publicMasks = computed(() => catalog.value.filter((x) => x.kind === 42 && x.group === group.group))
+const publicMask = computed(() => publicMasks.value.find((x) => x.id === selected.value))
 function reset() {
   order.value = estimate.value = receipt.value = undefined
   err.value = access.value = ''
@@ -302,29 +305,57 @@ function publish() {
           </button>
         </div>
       </template>
-      <template v-else>
-        <button class="row between" @click="emit('schedule')" :disabled="busy">
-          <CalendarClock />Programmer un article déjà publié<ArrowUpRight />
-        </button>
-        <div class="row between">
-          <h3>Première mise en vente</h3>
-          <button
-            v-if="group.keys.market"
-            title="Actualiser les fiches"
-            class="icon"
-            @click="load(true)"
-            :disabled="loading || busy"
-          >
-            <RefreshCw :class="{ spin: loading }" />
-          </button>
+      <template v-else-if="!group.keys.market">
+        <div class="stack tight">
+          <h3>Programmer dans Roblox</h3>
+          <p>
+            Pour un accessoire déjà soumis dans Studio. Le Creator Hub permet de choisir le prix et la date
+            depuis ton téléphone.
+          </p>
         </div>
-        <p class="note">
-          Pour un masque soumis dans Studio et approuvé par Roblox. Vérifie ici le prix et les frais avant de
-          choisir la date.
-        </p>
+        <label v-if="publicMasks.length"
+          >Masques de {{ group.groupName }}
+          <select
+            aria-label="Masque du catalogue"
+            :value="publicMask?.id || ''"
+            @change="id = ($event.target as HTMLSelectElement).value"
+          >
+            <option value="">Tous les masques</option>
+            <option v-for="m in publicMasks" :value="m.id" :key="m.id">{{ m.name }} · {{ m.id }}</option>
+          </select>
+        </label>
+        <label
+          >Ou colle un lien ou un ID
+          <input
+            v-model.trim="id"
+            placeholder="Lien ou ID de l’accessoire"
+            aria-label="Lien ou ID de l’accessoire"
+          />
+        </label>
+        <small v-if="id && !selected" class="warn"
+          >Indique un ID valide ou un lien du catalogue Roblox.</small
+        >
+        <div class="row" v-if="selected">
+          <img v-if="publicMask?.image" class="thumb" :src="publicMask.image" alt="" />
+          <div class="grow">
+            <b>{{
+              publicMask?.name || (job?.marketId === selected ? job.name : 'Accessoire ' + selected)
+            }}</b>
+            <small v-if="publicMask?.price != null">Prix au catalogue · {{ fmt(publicMask.price) }} R$</small>
+          </div>
+        </div>
+        <a v-if="selected" class="btn primary" target="_blank" rel="noopener noreferrer" :href="hub"
+          >Gérer cet objet sur Roblox <ArrowUpRight
+        /></a>
+        <a v-else class="btn primary" target="_blank" rel="noopener noreferrer" :href="avatarHub"
+          >Mes objets sur Roblox <ArrowUpRight
+        /></a>
+        <small
+          >Vérifie le créateur {{ group.groupName }}. Dans <b>Manage Item</b>, choisis
+          <b>Schedule Sale</b> sous <b>On Sale</b>, jusqu’à 30 jours à l’avance. La première publication peut
+          entraîner des frais. Seul Roblox les confirme.</small
+        >
         <button
-          v-if="!group.keys.market"
-          class="primary"
           @click="
             () => {
               dismiss()
@@ -332,37 +363,51 @@ function publish() {
             }
           "
         >
-          <LockKeyhole />Configurer la clé Marketplace
+          <LockKeyhole />Configurer la clé facultative
         </button>
-        <template v-else>
-          <div class="row">
-            <input
-              class="grow"
-              v-model.trim="id"
-              :disabled="busy"
-              placeholder="Lien ou ID de l’accessoire"
-              aria-label="Lien ou ID de l’accessoire"
-            /><button class="primary" :disabled="!selected || busy" @click="inspect()">
-              <LoaderCircle v-if="busy" class="spin" /><Store v-else />Vérifier
-            </button>
-          </div>
-          <small v-if="loading">Lecture des créations du groupe…</small>
-          <p v-if="listError" class="warn">{{ listError }}</p>
-          <div v-if="listings.length" class="list">
-            <button
-              v-for="item in listings"
-              :key="item.id"
-              class="row"
-              :disabled="busy || !item.canRelease"
-              @click="inspect(item)"
-            >
-              <img v-if="item.image" class="thumb" :src="item.image" alt="" /><span class="grow">{{
-                item.name
-              }}</span
-              ><span class="tag" :class="{ good: item.canRelease }">{{ item.status }}</span>
-            </button>
-          </div>
-        </template>
+      </template>
+      <template v-else>
+        <button class="row between" @click="emit('schedule')" :disabled="busy">
+          <CalendarClock />Programmer un article déjà publié<ArrowUpRight />
+        </button>
+        <div class="row between">
+          <h3>Première mise en vente</h3>
+          <button title="Actualiser les fiches" class="icon" @click="load(true)" :disabled="loading || busy">
+            <RefreshCw :class="{ spin: loading }" />
+          </button>
+        </div>
+        <p class="note">
+          Pour un masque soumis dans Studio et approuvé par Roblox. Vérifie ici le prix et les frais avant de
+          choisir la date.
+        </p>
+
+        <div class="row">
+          <input
+            class="grow"
+            v-model.trim="id"
+            :disabled="busy"
+            placeholder="Lien ou ID de l’accessoire"
+            aria-label="Lien ou ID de l’accessoire"
+          /><button class="primary" :disabled="!selected || busy" @click="inspect()">
+            <LoaderCircle v-if="busy" class="spin" /><Store v-else />Vérifier
+          </button>
+        </div>
+        <small v-if="loading">Lecture des créations du groupe…</small>
+        <p v-if="listError" class="warn">{{ listError }}</p>
+        <div v-if="listings.length" class="list">
+          <button
+            v-for="item in listings"
+            :key="item.id"
+            class="row"
+            :disabled="busy || !item.canRelease"
+            @click="inspect(item)"
+          >
+            <img v-if="item.image" class="thumb" :src="item.image" alt="" /><span class="grow">{{
+              item.name
+            }}</span
+            ><span class="tag" :class="{ good: item.canRelease }">{{ item.status }}</span>
+          </button>
+        </div>
         <a target="_blank" rel="noopener" :href="hub">Ouvrir le Creator Hub <ArrowUpRight /></a>
       </template>
       <p v-if="err" role="alert" class="warn">{{ err }}</p>
@@ -370,6 +415,23 @@ function publish() {
   </Modal>
 </template>
 <style scoped>
+.market select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 44px;
+  padding-right: 29px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #55596b 50%),
+    linear-gradient(135deg, #55596b 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) 52%,
+    calc(100% - 10px) 52%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
 .market {
   overflow-wrap: anywhere;
   gap: 14px;

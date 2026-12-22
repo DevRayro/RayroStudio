@@ -51,6 +51,7 @@ import HourlySales from './HourlySales.vue'
 import { hourTitle, indexOfHour, zoneName, slotFile, type HourSlot } from './hours'
 import type { Bin } from './series'
 import ItemDetails from './ItemDetails.vue'
+import { avatarInsights, manageAvatar } from './creator'
 import ReviewSales from './ReviewSales.vue'
 
 const group = profile.value,
@@ -1187,6 +1188,19 @@ onMounted(load)
             <Clapperboard />Créer une vidéo
           </button>
         </div>
+        <div class="row wraprow creatorLinks">
+          <a
+            target="_blank"
+            rel="noopener noreferrer"
+            :href="avatarInsights(selected, range === '7' ? 7 : 90)"
+          >
+            Plateformes et pays · {{ range === '7' ? 7 : 90 }} j <ArrowUpRight />
+          </a>
+          <a target="_blank" rel="noopener noreferrer" :href="manageAvatar(selected)"
+            >Gérer la vente <ArrowUpRight
+          /></a>
+          <small>Creator Hub de Roblox</small>
+        </div>
         <div v-if="filterSlot">
           <span class="tag">{{ slotLabel(filterSlot) }}</span>
         </div>
@@ -1253,6 +1267,15 @@ onMounted(load)
   </div>
 </template>
 <style scoped>
+.creatorLinks {
+  gap: 8px 18px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+.creatorLinks small {
+  margin-left: auto;
+}
 .periodMetrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
