@@ -23,6 +23,49 @@ import { sources, torsoById } from '../app/imports'
 import { cframe, skeleton, type Rig } from '../app/skeleton'
 import { contentId, imageReference, model } from '../app/rbxm'
 
+it('resolves Studio binary Content properties without shifting URIs past missing or object values', () => {
+  const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24]
+  const str = (v: string) => [...u32(v.length), ...strToU8(v)]
+  const chunk = (tag: string, bytes: number[]) => [
+    ...strToU8(tag),
+    ...u32(0),
+    ...u32(bytes.length),
+    ...u32(0),
+    ...bytes,
+  ]
+  function fixture(types: number[]) {
+    return Uint8Array.from([
+      ...strToU8('<roblox!'),
+      ...Array(8).fill(0),
+      ...u32(1),
+      ...u32(3),
+      ...u32(0),
+      ...u32(0),
+      ...chunk('INST', [...u32(0), ...str('SpecialMesh'), 0, ...u32(3), ...Array(9).fill(0), 0, 2, 2]),
+      ...chunk('PROP', [
+        ...u32(0),
+        ...str('MeshContent'),
+        34,
+        ...Array(9).fill(0),
+        ...types,
+        ...u32(1),
+        ...str('rbxassetid://987654321'),
+        ...u32(1),
+        ...u32(0),
+        ...u32(0),
+      ]),
+      ...chunk('END\0', []),
+    ]).buffer
+  }
+  for (const types of [
+    [0, 2, 4],
+    [0, 1, 2],
+  ]) {
+    expect(model(fixture(types)).map((n) => contentId(n.props.MeshContent))).toEqual(['', '987654321', ''])
+  }
+  expect(() => model(fixture([2, 0, 2]))).toThrow()
+})
+
 const sale = {
   created: '2025-03-16T12:23:00Z',
   item: '32',

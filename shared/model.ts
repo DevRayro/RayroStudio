@@ -93,6 +93,7 @@ export type Step =
   | 'error'
   | 'cancelled'
 export type Job = {
+  inspection?: Inspection
   id: string
   name: string
   description: string
@@ -144,4 +145,11 @@ export function storedTexture(jobs: Job[], profile: string, image: string) {
   )?.texture
 }
 export type DocumentItem = { id: string; name: string; modified: number; version: number; data: any }
+export type Inspection = {
+  validator?: 'check' | 'passed' | 'unsupported' | 'timeout'
+  hints?: string[]
+  bytes?: number
+  fileError?: string
+  camera?: number[]
+}
 export const today = () => new Date().toISOString().slice(0, 10)

@@ -16,6 +16,7 @@ import {
   type Step,
   type Mask,
   type Credential,
+  type Inspection,
 } from '../shared/model'
 import { normalize } from '../shared/sales'
 import { type Statement, monthBounds, priorRows, statementSignature } from '../shared/statements'
@@ -160,6 +161,37 @@ export class Studio extends DurableObject<Env> {
   }
   profiles() {
     return this.get<Account[]>('profiles')!
+  }
+  inspection(profileId: string, id: string, value: any): Inspection | undefined {
+    if (!value) return
+    const report: Inspection = {}
+    if (['check', 'passed', 'timeout', 'unsupported'].includes(value.validator))
+      report.validator = value.validator
+    if (Array.isArray(value.hints))
+      report.hints = value.hints
+        .filter((x: any) => typeof x === 'string' && !/\/\/|token|key=|authorization|cookie|secret/i.test(x))
+        .slice(0, 5)
+        .map((x: string) => x.slice(0, 260))
+    if (Array.isArray(value.camera) && value.camera.length === 12 && value.camera.every(Number.isFinite))
+      report.camera = value.camera
+    if (typeof value.fileError === 'string' && /^[A-Z]{3,16}$/.test(value.fileError))
+      report.fileError = value.fileError
+    if (typeof value.file === 'string' && value.file.length <= 131072) {
+      try {
+        const binary = atob(value.file)
+        if (
+          binary.length === value.length &&
+          binary.length > 32 &&
+          binary.startsWith('<roblox!\x89\xff\r\n\x1a\n')
+        ) {
+          this.put('rbxm:' + profileId + ':' + id, value.file)
+          report.bytes = binary.length
+        } else report.fileError = 'HEADER'
+      } catch {
+        report.fileError = 'DECODE'
+      }
+    }
+    return report
   }
   profile(id: string) {
     const p = this.profiles().find((x) => x.id === id)
@@ -417,6 +449,7 @@ export class Studio extends DurableObject<Env> {
           409,
         )
         this.put('probe:' + p.id, null)
+        this.sql.exec('DELETE FROM meta WHERE k=?', 'rbxm:' + p.id + ':template')
       }
       this.save(p)
       await this.schedule()
@@ -760,7 +793,7 @@ export class Studio extends DurableObject<Env> {
           description: '',
           step: 'checking',
         }
-        const nowTask = await startTask(checkJob, key, 'checking')
+        const nowTask = await startTask(checkJob, key, 'checking', undefined, true)
         this.put(id, { ...nowTask, at: now })
         return reply({ version: nowTask.version, pending: true })
       }
@@ -771,6 +804,7 @@ export class Studio extends DurableObject<Env> {
       return reply({
         pending: false,
         version: probe.version,
+        inspection: this.inspection(p.id, 'template', result.inspection),
         archiveCount: Number(result.oldCount),
         nextZ: Number(result.nextZ),
       })
@@ -886,6 +920,35 @@ export class Studio extends DurableObject<Env> {
       }
       this.sql.exec('INSERT OR REPLACE INTO docs VALUES(?,?,?)', p.group, b.id, JSON.stringify(doc))
       return reply(doc)
+    }
+    if (path === 'accessory' && !post) {
+      const id = q.get('id') || ''
+      check(id === 'template' || fileId.test(id))
+      const item =
+        id === 'template'
+          ? undefined
+          : this.jobs().find(
+              (j) => j.id === id && j.profile === p.id && (j.step === 'ready' || j.step === 'archived'),
+            )
+      check(item || (id === 'template' && p.secrets.place), 'Accessoire indisponible.', 404)
+      const data = this.get<string>('rbxm:' + p.id + ':' + id)
+      check(data, 'Relance le diagnostic ou vérifie la préparation.', 404)
+      const name =
+        (item?.name || 'template')
+          .normalize('NFKD')
+          .replace(/[^a-zA-Z0-9._-]+/g, '-')
+          .replace(/^[.-]+/, '')
+          .slice(0, 50) || 'Masque'
+      return new Response(
+        Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
+        {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': 'attachment; filename="' + name + '.rbxm"',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+          },
+        },
+      )
     }
     if (path === 'jobs') {
       if (!post)
@@ -1310,9 +1373,12 @@ export class Studio extends DurableObject<Env> {
                 } else if (j.verifyAfter === 'withdrawing') {
                   check(out.absent, 'La copie est toujours dans la place.')
                   j.withdrew = true
+                  this.sql.exec('DELETE FROM meta WHERE k=?', 'rbxm:' + j.profile + ':' + j.id)
+                  j.inspection = undefined
                   j.step = 'cancelled'
                 } else {
                   j.step = 'ready'
+                  j.inspection = this.inspection(j.profile, j.id, out.inspection)
                   j.readyAt = Date.now()
                   if (j.autoArchive) j.nextCheck = j.readyAt + 120000
                 }

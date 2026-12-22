@@ -4,6 +4,7 @@ import { texturePng } from './texture'
 import assemble from './assemble.luau'
 import custom from './custom.luau'
 import probe from './probe.luau'
+import inspect from './inspect.luau'
 import match from './match.luau'
 
 export function geometry(data: ArrayBuffer) {
@@ -28,7 +29,13 @@ export function encodeConfig(input: unknown) {
     Array.from(new TextEncoder().encode(JSON.stringify(input)), (v) => String.fromCharCode(v)).join(''),
   )
 }
-export function luau(job: Job, mode: NonNullable<Job['stage']>, version: string, model?: ArrayBuffer) {
+export function luau(
+  job: Job,
+  mode: NonNullable<Job['stage']>,
+  version: string,
+  model?: ArrayBuffer,
+  diagnostic = false,
+) {
   const cfg = encodeConfig({
     id: job.id,
     group: job.group,
@@ -54,9 +61,20 @@ export function luau(job: Job, mode: NonNullable<Job['stage']>, version: string,
     ',"VERSION_MISMATCH")\n'
   if (mode === 'verifying') {
     check(job.verifyAfter, 'Type de sauvegarde inconnu.')
+    if (job.verifyAfter === 'assemble')
+      return (
+        head +
+        inspect +
+        '\n' +
+        assemble +
+        '\n' +
+        'local review=prepare(workspace,cfg)\nif review.unchanged then\n' +
+        'for _,obj in workspace:GetChildren() do if obj:IsA("Accessory") and obj:GetAttribute("RayroId")==cfg.id then local ok,result=pcall(inspectAccessory,obj) if ok then review.inspection=result end break end end\nend\nreturn review'
+      )
     return head + assemble + '\nreturn prepare(workspace,cfg)'
   }
-  if (mode === 'checking') return head + assemble + '\n' + probe
+  if (mode === 'checking')
+    return head + (diagnostic ? inspect + '\n' : 'local inspectAccessory=nil\n') + assemble + '\n' + probe
   if (mode === 'mesh') {
     check(model, 'Maillage introuvable.')
     const coords = JSON.stringify(geometry(model))
@@ -126,10 +144,11 @@ export async function startTask(
   key: string,
   stage: NonNullable<Job['stage']>,
   model?: ArrayBuffer,
+  diagnostic = false,
 ) {
   const version = await latest(job, key)
   const root = 'universes/' + job.universe + '/places/' + job.place + '/versions/' + version
-  const script = luau(job, stage, version, model)
+  const script = luau(job, stage, version, model, diagnostic)
   const data = await remote(
     cloud + 'cloud/v2/' + root + '/luau-execution-session-tasks',
     {

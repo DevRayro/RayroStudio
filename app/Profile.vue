@@ -11,7 +11,8 @@ import {
   UsersRound,
   LoaderCircle,
 } from '@lucide/vue'
-import { robloxId, PLACE, UNIVERSE, type Profile } from '../shared/model'
+import { robloxId, PLACE, UNIVERSE, type Inspection, type Profile } from '../shared/model'
+import AccessoryFile from './AccessoryFile.vue'
 import { api, profile, profiles, activate, notify, fmt, showProfile } from './state'
 import Modal from './Modal.vue'
 import Pair from './Pair.vue'
@@ -57,10 +58,12 @@ const fields = [
 ] as const
 const secrets = reactive<Record<string, string | null>>({})
 const form = ref({ ...blank(), ...profile.value })
+const inspected = ref<Inspection>()
 const busy = ref(false),
   err = ref(''),
   result = ref('')
 function choose(p?: Profile) {
+  inspected.value = undefined
   form.value = { ...blank(), ...p }
   for (const f of fields) secrets[f.key] = ''
   err.value = result.value = ''
@@ -97,6 +100,7 @@ onBeforeUnmount(() => {
   stop = true
 })
 async function verify() {
+  inspected.value = undefined
   busy.value = true
   err.value = result.value = ''
   const id = form.value.id
@@ -111,7 +115,8 @@ async function verify() {
       if (stop || id !== form.value.id) return
       res = await api('verify', undefined, id)
     }
-    if (!stop && id === form.value.id)
+    if (!stop && id === form.value.id) {
+      inspected.value = res.inspection
       result.value =
         'Version ' +
         res.version +
@@ -120,6 +125,7 @@ async function verify() {
         ' masques dans old. Prochain Z = ' +
         res.nextZ.toFixed(2) +
         '. Aucune sauvegarde.'
+    }
   } catch (e) {
     if (id === form.value.id) {
       result.value = ''
@@ -227,6 +233,7 @@ async function logout() {
         </p>
       </div>
       <p v-if="result" class="positive">{{ result }}</p>
+      <AccessoryFile v-if="inspected" id="template" :profile="form.id" :report="inspected" />
       <div v-if="err" role="alert" class="warn">{{ err }}</div>
       <div class="row between wraprow">
         <button type="button" class="ghost" @click="logout"><LogOut /> Fermer toutes les sessions</button

@@ -159,9 +159,12 @@ class Reader {
         })
       }
       case 34: {
-        const sources = this.words(n)
+        // Studio uses signed interleaved integers for Content.SourceTypes.
+        // Some exporters use plain enum words. A plain 1 is unambiguous.
+        const words = this.words(n)
+        const sources = words.includes(1) ? words : words.map((v) => (v >>> 1) ^ -(v & 1))
         const count = this.u32()
-        valid(count <= n)
+        valid(count <= n && sources.filter((type) => type === 1).length === count)
         const uris = Array.from({ length: count }, () => this.str())
         let index = 0
         return sources.map((type) => (type === 1 ? uris[index++] || '' : ''))

@@ -15,6 +15,7 @@ const assets = 'testing-asset-key-only',
   market = 'testing-market-key-only'
 const catalog = 'separate-catalog-test-key'
 const meshKey = 'separate-mesh-test-key'
+const simulatedFile = Buffer.concat([Buffer.from('<roblox!\x89\xff\r\n\x1a\n', 'latin1'), Buffer.alloc(64)])
 const requests = [],
   tasks = new Map()
 const profile = {
@@ -125,6 +126,13 @@ async function fake(req) {
             : config.archive
               ? { z: 11 }
               : { z: 2 }
+      if (script.includes('SerializeInstancesAsync')) {
+        result.inspection = {
+          validator: 'passed',
+          file: simulatedFile.toString('base64'),
+          length: simulatedFile.length,
+        }
+      }
       tasks.set(
         '/cloud/v2/' + path,
         nextFailure
@@ -245,6 +253,11 @@ test('profile secrets, scoping and dry inspection', async () => {
   expect(await json('verify', { inspect: true })).toEqual({ version: '16', pending: true })
   expect(await json('verify')).toMatchObject({ pending: false, nextZ: 11, archiveCount: 66 })
   expect(requests.find((r) => r.script).script).not.toContain('SavePlaceAsync')
+  expect(requests.find((r) => r.script).script).toContain('DeserializeInstancesAsync')
+  const file = await send('accessory?id=template')
+  expect(file.headers.get('Content-Disposition')).toContain('template.rbxm')
+  expect(Buffer.from(await file.arrayBuffer())).toEqual(simulatedFile)
+  expect((await send('accessory?id=template', undefined, {}, '')).status).toBe(401)
 })
 const tiny = Uint8Array.from(
   Buffer.from(
@@ -509,6 +522,16 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect(ready.image).toBe('981')
   expect(ready.imageCreated).toBe(true)
   expect(ready.verifiedVersion).toBe('16')
+  expect(ready.inspection).toEqual({ validator: 'passed', bytes: simulatedFile.length })
+  const download = await send('accessory?id=' + ready.id)
+  expect(download.headers.get('Content-Disposition')).toContain('Mask.rbxm')
+  expect(Buffer.from(await download.arrayBuffer())).toEqual(simulatedFile)
+  expect((await send('accessory?p=8&id=' + ready.id)).status).toBe(404)
+  expect(
+    requests
+      .filter((r) => r.script?.includes('SerializeInstancesAsync'))
+      .every((r) => !r.script.includes('SavePlaceAsync')),
+  ).toBe(true)
   const upload = requests.find((r) => r.form)
   expect(upload.form).toMatchObject({
     assetType: 'Image',
@@ -548,6 +571,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect((await send('jobs', { ...remove, confirm: false })).status).toBe(400)
   await json('jobs', remove)
   expect((await until(job2.id, 'cancelled')).withdrew).toBe(true)
+  expect((await send('accessory?id=' + job2.id)).status).toBe(404)
   const trace = requests.filter((r) => r.config?.id === job2.id && r.config.withdraw)
   expect(trace).toHaveLength(2)
   expect(trace[0].script).toContain('SaveWithoutPublish=true')

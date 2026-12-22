@@ -45,6 +45,7 @@ import {
 } from './state'
 import { parseModel, png } from './mesh'
 import Viewer from './Viewer.vue'
+import AccessoryFile from './AccessoryFile.vue'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
 
@@ -750,6 +751,12 @@ watch(itemId, () => {
             >Version {{ j.verifiedVersion }} <ArrowUpRight
           /></a>
         </p>
+        <AccessoryFile
+          v-if="j.inspection && (j.step === 'ready' || j.step === 'archived')"
+          :id="j.id"
+          :profile="group.id"
+          :report="j.inspection"
+        />
         <div v-if="j.step === 'ready'" class="note">
           Dans la place UGC, sélectionne « {{ j.name }} » puis
           <b>Save to Roblox → Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais

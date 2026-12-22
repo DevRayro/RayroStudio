@@ -37,4 +37,9 @@ test.review=true
 assert(prepare(sandbox,test).absent and sandbox.template and #sandbox.old:GetChildren()==before+1,"COPY_CONFLICT")
 local reference = source.Handle.Mesh.TextureId:match("%d+")
 sandbox:Destroy()
-return {done=true,original=reference,oldCount=before,nextZ=archived.z,version=game.PlaceVersion}
+local report={done=true,original=reference,oldCount=before,nextZ=archived.z,version=game.PlaceVersion}
+if inspectAccessory then
+    local ok,result=pcall(inspectAccessory,source)
+    if ok then report.inspection=result end
+end
+return report
