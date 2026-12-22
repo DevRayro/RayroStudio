@@ -91,6 +91,8 @@ import { sources, torsoById, rigidKinds, r6Layer } from './imports'
 import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
+import MaskSeries from './MaskSeries.vue'
+import type { MaskShot } from './sequence'
 
 const group = profile.value
 const project = ref<Film>({ format: '9:16', clips: [clip()] })
@@ -246,8 +248,7 @@ const editable = computed(() =>
     (x) => (x.mode === 'object' || x.mode === 'rigid') && selectedObject.value === x.id,
   ),
 )
-const available = computed(() => {
-  const q = search.value.toLowerCase().trim()
+const allItems = computed(() => {
   const items: Array<Product & { texture?: string }> = catalog.value.map((x) => ({
     ...x,
     texture: masks.value.find((m) => m.id === x.id)?.texture,
@@ -262,8 +263,26 @@ const available = computed(() => {
         kind: 42,
         price: null,
       })
-  return items.filter((x) => !q || (x.name + ' ' + x.id).toLowerCase().includes(q))
+  return items
 })
+const available = computed(() => {
+  const q = search.value.toLowerCase().trim()
+  return allItems.value.filter((x) => !q || (x.name + ' ' + x.id).toLowerCase().includes(q))
+})
+const strip = ref<HTMLDivElement>()
+watch(
+  [index, () => current.value?.id],
+  () => {
+    const container = strip.value
+    const tile = container?.querySelector<HTMLElement>('button.selected')
+    if (!container || !tile) return
+    const bounds = container.getBoundingClientRect()
+    const { left, right } = tile.getBoundingClientRect()
+    if (left < bounds.left) container.scrollLeft += left - bounds.left - 10
+    if (right > bounds.right) container.scrollLeft += right - bounds.right + 10
+  },
+  { flush: 'post' },
+)
 let renderer: Renderer | undefined,
   revision = 0,
   raf = 0,
@@ -715,7 +734,7 @@ async function importItem(chosen?: Picked) {
               })
               continue
             }
-            const local = catalog.value.find((x) => x.id === id) || available.value.find((x) => x.id === id)
+            const local = allItems.value.find((x) => x.id === id)
             if (torsoById.has(id) && method !== 'poster')
               await addItem({ id, name: 'Torse R6', kind: 27, price: null, image: '' })
             else await addItem(local || (await api<Product>('item?id=' + id, undefined, group.id)))
@@ -787,6 +806,52 @@ function previewDesign(j: Job) {
     : installedImage(j)
       ? textureUrl(j.image!)
       : catalog.value.find((x) => x.id === j.marketId)?.image
+}
+const maskChoices = computed(() => {
+  const choices: MaskShot[] = []
+  for (const product of allItems.value) {
+    if (!product.texture) continue
+    const item = baseItem(product, 'mask')
+    if (!item.image) item.image = textureUrl(product.texture)
+    choices.push({ source: 'collection', item })
+  }
+  for (const j of designs.value) {
+    const texture = installedImage(j) || undefined
+    if ((!j.texture && !texture) || (j.mesh && j.mesh !== MESH && !j.geometry)) continue
+    const product = catalog.value.find((p) => p.id === j.marketId)
+    choices.push({
+      source: 'workshop',
+      item: baseItem(
+        {
+          id: j.marketId || j.id,
+          kind: 42,
+          name: j.name,
+          image: product?.image || previewDesign(j) || '',
+          price: product?.price ?? null,
+          texture,
+          privateFile: j.texture,
+          modelFile: j.geometry,
+        },
+        'mask',
+      ),
+    })
+  }
+  return choices
+})
+function openSeries() {
+  pause()
+  void loadDesigns()
+  modal.value = 'series'
+}
+function insertSeries(clips: Clip[], start: number) {
+  remember()
+  project.value.clips = clips
+  modal.value = ''
+  choose(start)
+  remember()
+  if (innerWidth <= 860)
+    nextTick(() => document.querySelector('.monitor')?.scrollIntoView({ block: 'start' }))
+  notify('Série ajoutée. Chaque plan reste modifiable.')
 }
 async function loadDesigns() {
   if (designLoading.value) return
@@ -1757,15 +1822,18 @@ onUnmounted(() => {
         <div class="row between wraprow">
           <div class="row">
             <h2>Tenues</h2>
-            <span class="tag gray">{{ project.clips.length }}</span><button
-              class="icon"
-              title="Scinder ici"
-              @click="split"
-            >
-              <Scissors />
-            </button>
+            <span class="tag gray">{{ project.clips.length }}</span>
           </div>
           <div class="row controls">
+            <button
+              type="button"
+              class="series"
+              title="Série de masques"
+              @click="openSeries"
+              :disabled="adding || !!wearBusy"
+            >
+              <Clapperboard /><span>Série</span>
+            </button>
             <button
               title="Déplacer à gauche"
               class="icon"
@@ -1784,10 +1852,12 @@ onUnmounted(() => {
             </button>
             <button title="Dupliquer la tenue" class="icon" @click="add(current)"><Copy /></button>
             <button title="Supprimer la tenue" class="icon danger" @click="erase"><Trash2 /></button>
-            <button class="primary" @click="add()"><Plus /><span>Ajouter</span></button>
+            <button class="primary" title="Nouvelle tenue" @click="add()">
+              <Plus /><span>Ajouter</span>
+            </button>
           </div>
         </div>
-        <div class="strip">
+        <div class="strip" ref="strip">
           <button
             v-for="(c, i) in project.clips"
             :class="{ selected: index === i }"
@@ -1835,9 +1905,19 @@ onUnmounted(() => {
               @input="choose(index)"
             /><b>{{ current.duration }} s</b></label
           >
+          <button class="icon" title="Scinder ici" @click="split"><Scissors /></button>
         </div>
       </section>
     </div>
+    <MaskSeries
+      v-if="modal === 'series'"
+      :at="index"
+      :film="project"
+      :loading="catalogLoading || designLoading"
+      :choices="maskChoices"
+      @close="close"
+      @insert="insertSeries"
+    />
     <Modal title="Mes projets" v-if="modal === 'projects'" @close="close">
       <div class="stack">
         <button class="primary" @click="openDoc()" :disabled="saving"><Plus />Nouveau montage</button>
@@ -1971,6 +2051,14 @@ onUnmounted(() => {
 }
 .issues > div + div {
   margin-top: 5px;
+}
+.clothes label,
+.maskUpload {
+  overflow: hidden;
+}
+.maskUpload:focus-within {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
 }
 .maskUpload {
   position: relative;
@@ -2331,6 +2419,17 @@ onUnmounted(() => {
 .timeline .controls {
   gap: 5px;
 }
+.timeline .series {
+  background: var(--light);
+  color: var(--purple);
+  border-color: transparent;
+  min-height: 34px;
+  margin-right: 5px;
+  padding: 7px 12px;
+}
+.timeline .series:hover {
+  border-color: #c3b4ff;
+}
 .timeline .primary {
   padding: 8px 11px;
   min-height: 34px;
@@ -2536,6 +2635,11 @@ video {
   .timeline .controls {
     gap: 0;
   }
+  .timeline .series {
+    padding: 6px 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
   .timeline .controls .primary span {
     display: none;
   }
@@ -2594,7 +2698,7 @@ video {
     scroll-margin-top: 0;
   }
 }
-@media (max-width: 400px) {
+@media (max-width: 462px) {
   .editor .heading button {
     font-size: 11px;
     padding: 9px 8px;
@@ -2605,6 +2709,19 @@ video {
   }
   .timeline .row {
     gap: 3px;
+  }
+  .timeline .row.controls {
+    gap: 0;
+  }
+  .timeline .series {
+    padding: 6px 7px;
+    margin-right: 1px;
+  }
+  .timeline .controls .primary {
+    padding: 7px;
+  }
+  .timeline .wraprow h2 {
+    font-size: 15px;
   }
   .duration > input {
     font-size: 12px;
@@ -2656,7 +2773,14 @@ video {
     opacity: 0;
   }
 }
-@media (max-width: 370px) {
+@media (max-width: 375px) {
+  .timeline .controls .primary {
+    display: none;
+  }
+  .timeline .series {
+    padding: 6px 7px;
+    margin-right: 0;
+  }
   .formats button {
     min-width: 30px;
     padding: 6px;
@@ -2666,6 +2790,17 @@ video {
   }
   .playbar .icon {
     width: 26px;
+  }
+}
+@media (max-width: 344px) {
+  .timeline .series span {
+    display: none;
+  }
+  .editor .heading button {
+    padding-inline: 6px;
+  }
+  .editor .heading .wraprow {
+    gap: 4px;
   }
 }
 </style>
