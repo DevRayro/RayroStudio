@@ -1,6 +1,6 @@
 import { discarded, changedStructure, summarizeVersion } from '../shared/projectHistory'
 import type { DocumentItem } from '../shared/model'
-import { fileId, requireBackdrops, validateFilm } from './project'
+import { fileId, requireFilmFiles, validateFilm } from './project'
 import { check, limited } from './roblox'
 import type { Film } from '../app/film'
 
@@ -107,7 +107,7 @@ export function saveProject(
     return previous
   check(base === version, stale, 409)
   validateFilm(b.data)
-  requireBackdrops(b.data, sql)
+  requireFilmFiles(b.data, sql)
   const doc = { id, name, version: version + 1, modified: now, data: b.data }
   store.transactionSync(() => {
     if (previous) archive(sql, group, previous, doc)

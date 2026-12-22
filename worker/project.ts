@@ -29,14 +29,47 @@ const link = (v: unknown) => {
 const price = (v: unknown) => v == null || v === '' || point(v, 0, 1e12)
 const color = (v: unknown) => typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v)
 
-export function requireBackdrops(film: Film, sql: SqlStorage) {
-  const files = new Set(film.clips.flatMap((c) => (c.backdrop ? [c.backdrop.file] : [])))
-  for (const id of files)
+export function requireFilmFiles(film: Film, sql: SqlStorage) {
+  const needs = new Map<string, Set<string>>()
+  function need(id: string | undefined, kinds = ['image']) {
+    if (!id || !fileId.test(id)) return
+    const other = needs.get(id)
+    needs.set(id, new Set(kinds.filter((kind) => !other || other.has(kind))))
+  }
+  function pic(link?: string) {
+    if (link?.startsWith('/api/file/')) need(link.slice(10), ['image', 'backdrop'])
+  }
+  need(film.audio?.file, ['audio'])
+  for (const c of film.clips) {
+    need(c.backdrop?.file, ['image', 'backdrop'])
+    pic(c.picture)
+    for (const g of [...Object.values(c.clothing || {}), c.face]) {
+      need(g?.file)
+      pic(g?.thumb)
+    }
+    for (const item of c.items) {
+      pic(item.image)
+      if (item.mode === 'mask') {
+        need(item.privateFile)
+        need(item.modelFile, ['mesh'])
+      }
+    }
+  }
+  const ids = [...needs.keys()]
+  for (let n = 0; n < ids.length; n += 75) {
+    const part = ids.slice(n, n + 75)
+    const rows = sql
+      .exec<{ id: string; kind: string }>(
+        'SELECT id,kind FROM blobs WHERE id IN (' + part.map(() => '?').join(',') + ')',
+        ...part,
+      )
+      .toArray()
     check(
-      sql.exec("SELECT id FROM blobs WHERE id=? AND kind IN ('backdrop','image')", id).toArray().length,
-      'L’image de fond de ce montage est introuvable. Choisis une autre image.',
+      rows.length === part.length && rows.every((row) => needs.get(row.id)?.has(row.kind)),
+      'Un fichier de ce montage est indisponible. Réimporte la photo, la tenue ou la piste concernée.',
       404,
     )
+  }
 }
 
 export function validateFilm(value: unknown): asserts value is Film {

@@ -1960,3 +1960,53 @@ test('film history survives retries, preserves a removed shot and disappears wit
   expect(await json('projects')).toEqual([copied])
   await json('projects', { id: copied.id, version: 1, remove: true })
 })
+
+test('storage only reuses matching file types in the same group, keeps the library private, tracks live references', async () => {
+  const group = '8861',
+    other = '8862'
+  await json('profile', { group })
+  await json('profile', { group: other })
+  const path = 'storage?p=' + group,
+    lookup = 'media-match?p=' + group
+  const id = randomUUID()
+  const route = (kind, uuid = randomUUID()) => 'file/' + uuid + '?p=' + group + '&reuse=1&type=' + kind
+  const stamp = { kind: 'image', fingerprint: createHash('sha256').update(tiny).digest('base64') }
+  expect((await send(path, undefined, {}, '')).status).toBe(401)
+  expect((await send(lookup, stamp, {}, '')).status).toBe(401)
+  expect((await send(lookup, { ...stamp, kind: 'rig' })).status).toBe(400)
+  expect((await send(lookup, { ...stamp, fingerprint: 'abc' })).status).toBe(400)
+  expect((await json(lookup, stamp)).id).toBeNull()
+  expect((await json(route('image', id), tiny)).id).toBe(id)
+  expect((await json(lookup, stamp)).id).toBe(id)
+  expect((await json(lookup, { ...stamp, kind: 'audio' })).id).toBeNull()
+  expect((await json('media-match?p=' + other, stamp)).id).toBeNull()
+  const sentAgain = await Promise.all([json(route('image'), tiny), json(route('image'), tiny)])
+  expect(sentAgain).toEqual([{ id }, { id }])
+  const initial = await json(path)
+  expect(initial.database).toBeGreaterThan(0)
+  expect(initial.group.types.image).toEqual({ count: 1, bytes: tiny.byteLength })
+  expect(initial.group.saved).toBe(3 * tiny.byteLength)
+  expect(initial.group.pending).toBe(tiny.byteLength)
+  expect(initial.group.unlinked).toHaveLength(0)
+  expect(JSON.stringify(initial)).not.toContain(stamp.fingerprint)
+  expect((await send(path, { confirm: group, remove: [id] })).status).toBe(409)
+  expect((await send(path, { confirm: other, remove: [id] })).status).toBe(400)
+  expect((await send(path, { confirm: group, remove: ['r6-studio'] })).status).toBe(400)
+  const c = clip()
+  c.face = { name: 'file', file: id }
+  const doc = { id: randomUUID(), data: { format: '1:1', clips: [c] }, name: 'Test' }
+  const project = 'projects?p=' + group
+  const result = await json(project, doc)
+  expect((await json(path)).group.pending).toBe(0)
+  delete c.face
+  const next = await json(project, { ...doc, version: result.version })
+  expect((await json(path)).group.pending).toBe(0)
+  await json(project, { id: doc.id, version: next.version, remove: true })
+  expect((await json(path)).group.pending).toBe(tiny.byteLength)
+  c.clothing = { shirt: { file: randomUUID(), name: 'Shirt' } }
+  expect((await send(project, { ...doc, id: randomUUID() })).status).toBe(404)
+  delete c.clothing
+  c.face = { file: id, name: 'Valid' }
+  expect((await json(project, { ...doc, id: randomUUID() })).version).toBe(1)
+  expect((await json('storage?p=' + other)).group.types.image).toEqual({ count: 0, bytes: 0 })
+})

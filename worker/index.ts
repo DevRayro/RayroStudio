@@ -1,5 +1,6 @@
 import { isZone } from '../shared/time'
 import { costLedger } from './costLedger'
+import { mediaSpace, contentKey, reuseMedia } from './space'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
@@ -545,6 +546,7 @@ export class Studio extends DurableObject<Env> {
       if (post) {
         const kind = q.get('type') || 'image'
         let data = await smallBody(req, 6_000_000)
+        const original = data
         if (!fileId.test(id)) {
           await this.requireOwner(req)
           check(kind === (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' ? 'rig' : 'image'))
@@ -570,23 +572,36 @@ export class Studio extends DurableObject<Env> {
           check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
           if (fileId.test(id)) data = await texturePng(data, index)
         }
-        const hash =
-          kind === 'image' && fileId.test(id)
-            ? btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', data))))
-            : undefined
+        let stamp
+        if (fileId.test(id)) {
+          const g = this.profile(q.get('p') || JAPAN).group
+          const canonical = await contentKey(data)
+          const source = data === original ? canonical : await contentKey(original)
+          stamp = { g, canonical, source }
+          if (q.get('reuse') === '1') {
+            const found = reuseMedia(this.sql, g, kind, canonical)
+            if (found) return reply({ id: found })
+          }
+        }
         check(
           !fileId.test(id) || !this.sql.exec('SELECT id FROM blobs WHERE id=?', id).toArray().length,
           'Fichier déjà enregistré.',
           409,
         )
-        this.media.save(id, kind, data)
-        if (hash) this.put('png:' + id, hash)
+        this.media.save(id, kind, data, stamp)
+        if (stamp && kind === 'image') this.put('png:' + id, stamp.canonical)
         if (kind === 'image') this.put('pixels:' + id, index)
         return reply({ id })
       }
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'media-match' && post) {
+      const request = await jsonBody(req, 400)
+      return reply({ id: reuseMedia(this.sql, p.group, request.kind, request.fingerprint) })
+    }
+    if (path === 'storage')
+      return reply(mediaSpace(this.ctx.storage, p.group, post ? await jsonBody(req, 4800) : undefined))
     if (path === 'item-costs')
       return reply(costLedger(this.ctx.storage, p.group, post ? await jsonBody(req, 40000) : undefined))
     if (path === 'known-textures' && !post) {

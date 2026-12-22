@@ -1,12 +1,14 @@
 import { check } from './roblox'
+import { createRegistry, register, type Fingerprint } from './space'
 const chunk = 800_000
 export class Media {
   constructor(private store: DurableObjectStorage) {
+    createRegistry(this.store.sql)
     this.store.sql.exec(
       'CREATE TABLE IF NOT EXISTS blob_parts (id TEXT, n INTEGER, data BLOB NOT NULL, PRIMARY KEY(id,n));',
     )
   }
-  save(id: string, kind: string, data: ArrayBuffer) {
+  save(id: string, kind: string, data: ArrayBuffer, stamp?: Fingerprint) {
     const sql = this.store.sql
     // A SQLite-backed Durable Object limits each row to 2 MB. Keep the existing
     // small blobs layout and split audio or large transparent textures atomically.
@@ -18,6 +20,7 @@ export class Media {
         kind,
         data.byteLength <= chunk ? data : new ArrayBuffer(0),
       )
+      if (stamp) register(sql, id, kind, data.byteLength, stamp)
       if (data.byteLength > chunk) {
         for (let i = 0; i < data.byteLength; i += chunk) {
           sql.exec('INSERT INTO blob_parts VALUES(?,?,?)', id, i / chunk, data.slice(i, i + chunk))

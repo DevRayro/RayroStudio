@@ -17,6 +17,7 @@ import { api, profile, profiles, activate, notify, fmt, showProfile } from './st
 import Modal from './Modal.vue'
 import Pair from './Pair.vue'
 import Alerts from './Alerts.vue'
+import PrivateSpace from './PrivateSpace.vue'
 import ZonePicker from './ZonePicker.vue'
 const emit = defineEmits<{ close: [] }>()
 const blank = () => ({
@@ -176,6 +177,12 @@ async function logout() {
       </button>
     </div>
     <Alerts v-if="form.id" :key="form.id" :group="profiles.find((x) => x.id === form.id)!" />
+    <PrivateSpace
+      v-if="form.id"
+      :key="'storage-' + form.id"
+      :group="form.id"
+      :label="form.groupName || form.name"
+    />
     <form class="stack" @submit.prevent="submit">
       <div class="fields">
         <label>Nom du profil<input v-model="form.name" placeholder="Nom du groupe" maxlength="60" /></label>

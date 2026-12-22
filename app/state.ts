@@ -87,9 +87,24 @@ export async function api<T = any>(path: string, body?: unknown, p = current.val
   return r.json()
 }
 export async function file(blob: Blob | ArrayBuffer, kind = 'image') {
+  const pid = current.value
+  const valid = (id: unknown): id is string =>
+    typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+  // Avoid a second upload of a substantial file over a mobile connection.
+  if ((blob instanceof Blob ? blob.size : blob.byteLength) >= 65536 && globalThis.crypto?.subtle) {
+    const bytes = blob instanceof Blob ? await blob.arrayBuffer() : blob
+    const fingerprint = btoa(
+      String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))),
+    )
+    const known = await api<{ id: string | null }>('media-match', { kind, fingerprint }, pid).catch((e) => {
+      if (e.status === 401) throw e
+      return null
+    })
+    if (valid(known?.id)) return known.id
+  }
   const id = crypto.randomUUID()
-  await api('file/' + id + '?type=' + kind, blob)
-  return id
+  const saved = await api<{ id?: string }>('file/' + id + '?type=' + kind + '&reuse=1', blob, pid)
+  return valid(saved?.id) ? saved.id : id
 }
 export function fileUrl(id: string) {
   return '/api/file/' + id

@@ -1,6 +1,6 @@
 import { activeExport, exportLimit, videoProblem, type VideoJob, type VideoList } from '../shared/renders'
 import type { Media } from './media'
-import { fileId, validateFilm, requireBackdrops } from './project'
+import { fileId, validateFilm, requireFilmFiles } from './project'
 import { check, limited } from './roblox'
 import { token, digest, verifyCode, jsonBody, smallBody, type Vault } from './vault'
 import { videoFiles, videoInput, type VideoFiles } from './videoFiles'
@@ -238,7 +238,7 @@ export class VideoStore {
     if (existing) return
     check(this.config, unavailable, 503)
     validateFilm(data.film)
-    requireBackdrops(data.film, this.sql)
+    requireFilmFiles(data.film, this.sql)
     const problem = videoProblem(data)
     check(!problem, problem)
     const name = limited(data.name, 70, 1)
