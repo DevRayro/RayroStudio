@@ -89,7 +89,7 @@ export async function upload(job: Job, key: string, file: ArrayBuffer) {
       assetType: 'Image',
       displayName: job.name,
       description: job.description,
-      creationContext: { creator: { groupId: numeric(job.group) } },
+      creationContext: { expectedPrice: 0, creator: { groupId: numeric(job.group) } },
     }),
   )
   f.set('fileContent', new Blob([png], { type: 'image/png' }), 'texture.png')

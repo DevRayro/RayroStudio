@@ -457,7 +457,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect(upload.form).toMatchObject({
     assetType: 'Image',
     displayName: 'Mask',
-    creationContext: { creator: { groupId: JAPAN } },
+    creationContext: { expectedPrice: 0, creator: { groupId: JAPAN } },
   })
   expect(upload.size).toBe(tiny.byteLength)
   expect(requests.filter((r) => r.key === assets).map((r) => [r.method, r.host, r.path])).toEqual([
