@@ -4,6 +4,15 @@ const handoffs = new Map()
 const endpoint = new URL('/reception/', self.location.origin)
 const sendTo = (key) => Response.redirect(new URL('/#partage=' + key, endpoint), 303)
 const types = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const reportTypes = new Set([
+  'text/csv',
+  'text/plain',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/json',
+  'application/octet-stream',
+  '',
+])
 self.addEventListener('install', (evt) => evt.waitUntil(self.skipWaiting()))
 
 self.addEventListener('fetch', (evt) => {
@@ -31,20 +40,32 @@ self.addEventListener('fetch', (evt) => {
       try {
         const form = await request.formData()
         const files = form.getAll('textures').filter((x) => x instanceof File && (x.name || x.size))
+        const reports = form.getAll('reports').filter((x) => x instanceof File && (x.name || x.size))
         if (
+          (reports.length && files.length) ||
+          reports.length > 12 ||
+          reports.some(
+            (x) =>
+              !reportTypes.has(x.type) ||
+              !/\.(csv|zip|json)$/i.test(x.name) ||
+              x.size > 40_000_000 ||
+              x.size === 0,
+          ) ||
+          reports.reduce((total, x) => total + x.size, 0) > limit ||
           files.length > 12 ||
           files.some((x) => !types.has(x.type) || x.size > 16_000_000 || x.size === 0) ||
           files.reduce((total, x) => total + x.size, 0) > limit
         )
           throw Error()
-        const text = files.length
-          ? ''
-          : ['url', 'text']
-              .map((k) => form.get(k))
-              .filter((v) => typeof v === 'string')
-              .join(' ')
-              .trim()
-        if (!files.length && (!text || text.length > 4096)) throw Error()
+        const text =
+          files.length || reports.length
+            ? ''
+            : ['url', 'text']
+                .map((k) => form.get(k))
+                .filter((v) => typeof v === 'string')
+                .join(' ')
+                .trim()
+        if (!files.length && !reports.length && (!text || text.length > 4096)) throw Error()
         const key = crypto.randomUUID()
         const done = () => {
           handoffs.delete(key)
@@ -52,7 +73,7 @@ self.addEventListener('fetch', (evt) => {
           release()
         }
         const timer = setTimeout(done, 30000)
-        handoffs.set(key, { files, text, done })
+        handoffs.set(key, { files, reports, text, done })
         return sendTo(key)
       } catch {
         release()
@@ -72,7 +93,9 @@ self.addEventListener('message', (evt) => {
     return
   const handoff = handoffs.get(evt.data.key)
   try {
-    evt.ports[0].postMessage(handoff ? { files: handoff.files, text: handoff.text } : null)
+    evt.ports[0].postMessage(
+      handoff ? { files: handoff.files, reports: handoff.reports, text: handoff.text } : null,
+    )
   } finally {
     handoff?.done()
   }

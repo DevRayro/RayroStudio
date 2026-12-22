@@ -16,7 +16,21 @@
     "params": {
       "text": "text",
       "url": "url",
-      "files": [{ "name": "textures", "accept": ["image/png", "image/jpeg", "image/webp"] }]
+      "files": [
+        { "name": "textures", "accept": ["image/png", "image/jpeg", "image/webp"] },
+        {
+          "name": "reports",
+          "accept": [
+            "text/csv",
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/json",
+            ".csv",
+            ".zip",
+            ".json"
+          ]
+        }
+      ]
     }
   },
   "icons": [

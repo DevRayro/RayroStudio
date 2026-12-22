@@ -24,14 +24,13 @@ import {
   ChartSpline,
   Clapperboard,
   LoaderCircle,
-  FileSpreadsheet,
   X,
   Star,
   Info,
 } from '@lucide/vue'
-import { monthlyStatement } from '../shared/statements'
+import ImportSales from './ImportSales.vue'
 import { today, type Game, type Sale, type Product } from '../shared/model'
-import { parseData, by, day, summarize, escapeCsv } from '../shared/sales'
+import { by, day, summarize, escapeCsv } from '../shared/sales'
 import {
   api,
   profile,
@@ -43,6 +42,7 @@ import {
   loadCatalog,
   download,
   current,
+  sharedMedia,
   showProfile,
 } from './state'
 import Modal from './Modal.vue'
@@ -60,7 +60,6 @@ const group = profile.value,
 const sales = shallowRef<Sale[]>([]),
   games = ref<Record<string, Game>>({}),
   thumbs = ref<Record<string, string>>({})
-const pasted = ref('')
 const loading = ref(true),
   progress = ref(''),
   err = ref(''),
@@ -454,63 +453,28 @@ async function load() {
     loading.value = false
   }
 }
-async function pasteReport() {
-  const raw = pasted.value.trim()
-  if (!raw.startsWith('{') && !raw.startsWith('[')) {
-    err.value = 'Colle uniquement la réponse JSON des ventes Roblox.'
-    return
-  }
-  if (raw.includes('.ROBLOSECURITY') || /DO-NOT-SHARE|WARNING:-/i.test(raw)) {
-    pasted.value = ''
-    err.value = 'Les cookies Roblox sont refusés. Copie uniquement la liste des ventes.'
-    return
-  }
-  pasted.value = ''
-  await add([new File([raw], 'Transactions.json', { type: 'application/json' })])
-}
-async function add(files: FileList | File[] | null) {
-  if (!files?.length || busy.value) return
+function closeImport() {
+  imports.value = false
   err.value = ''
-  busy.value = true
-  let added = 0,
-    updated = 0,
-    review = false,
-    verified = 0
-  try {
-    for (const f of files) {
-      progress.value = 'Lecture de ' + f.name
-      const input = parseData(f.name, new Uint8Array(await f.arrayBuffer()), group.group)
-      for (let n = 0; n < input.length; n += 400) {
-        progress.value = 'Import de ' + fmt(n) + ' / ' + fmt(input.length)
-        const r = await api('sales', input.slice(n, n + 400), pid)
-        added += r.added
-        updated += r.updated
-      }
-      const proof = await monthlyStatement(f.name, group.group, input)
-      if (proof) {
-        progress.value = 'Vérification du relevé de ' + proof.month
-        const report = await api('sales/reports', { action: 'check', ...proof }, pid)
-        verified++
-        if (report.candidates.length && !report.preferred) review = true
-      }
-    }
-    imports.value = false
-    if (review) opening.value = true
-    notify(
-      fmt(added) +
-        ' ventes ajoutées · ' +
-        fmt(updated) +
-        ' mises à jour' +
-        (verified ? ' · ' + fmt(verified) + ' relevé' + (verified > 1 ? 's vérifiés' : ' vérifié') : ''),
-    )
-  } catch (e) {
-    err.value = (e as Error).message
-  } finally {
-    progress.value = ''
-    busy.value = false
-    await load()
-  }
 }
+function profileAccess() {
+  closeImport()
+  showProfile.value = true
+}
+async function updated(review: boolean) {
+  await load()
+  if (review) opening.value = true
+}
+watch(
+  sharedMedia,
+  (media) => {
+    if (media?.reports?.length && current.value === pid) {
+      opening.value = false
+      imports.value = true
+    }
+  },
+  { immediate: true },
+)
 async function sync(deep = false) {
   if (!group.keys.sales) {
     imports.value = true
@@ -961,86 +925,17 @@ onMounted(load)
         </button>
       </div>
     </Modal>
-    <Modal title="Importer des ventes" v-if="imports" @close="!busy && ((imports = false), (pasted = ''))">
-      <div class="stack">
-        <p>
-          Les ventes sont ajoutées au profil <strong>{{ group.name }}</strong>. Les doublons sont ignorés et
-          les états de versement sont mis à jour.
-        </p>
-        <label class="drop" @dragover.prevent @drop.prevent="add($event.dataTransfer?.files || null)">
-          <FileSpreadsheet /><strong>{{ busy ? progress : 'Choisir ou déposer des relevés' }}</strong
-          ><small>CSV, ZIP ou JSON Roblox · plusieurs fichiers possibles</small>
-          <input
-            type="file"
-            accept=".csv,.zip,.json"
-            multiple
-            :disabled="busy"
-            @change="add(($event.target as HTMLInputElement).files)"
-          />
-        </label>
-        <a
-          target="_blank"
-          rel="noopener"
-          :href="'https://www.roblox.com/communities/configure?id=' + group.group + '#!/revenue/sales'"
-          >Ouvrir les ventes du groupe <ArrowUpRight
-        /></a>
-        <p class="muted">
-          Dans les revenus du groupe, sélectionne « Sales of Goods » puis télécharge les données. Le relevé
-          par courriel contient notamment les lieux d’achat et les prix.
-        </p>
-        <div class="note">
-          Depuis un navigateur connecté à Roblox, tu peux aussi ouvrir les
-          <a
-            :href="
-              'https://economy.roblox.com/v2/groups/' +
-              group.group +
-              '/transactions?transactionType=Sale&limit=100'
-            "
-            target="_blank"
-            rel="noopener"
-            >100 dernières ventes</a
-          >
-          et importer le fichier JSON. Les informations de lieu peuvent manquer.
-        </div>
-        <details class="paste">
-          <summary>Coller les ventes JSON du navigateur</summary>
-          <div class="stack tight">
-            <label
-              >Réponse JSON de Roblox<textarea
-                v-model="pasted"
-                rows="4"
-                placeholder="Colle ici la liste des transactions"
-                maxlength="4000000"
-                spellcheck="false"
-                autocomplete="off"
-              />
-            </label>
-            <small
-              >Copie uniquement le contenu de la page des transactions du groupe. Ne colle aucun cookie ni mot
-              de passe.</small
-            >
-            <button type="button" class="primary" :disabled="!pasted.trim() || busy" @click="pasteReport">
-              Importer le texte
-            </button>
-          </div>
-        </details>
-        <button v-if="group.keys.sales" @click="sync(true)" :disabled="busy">
-          <RefreshCw /> Récupérer l’historique complet
-        </button>
-        <button
-          v-else
-          @click="
-            () => {
-              imports = false
-              showProfile = true
-            }
-          "
-        >
-          Accès du profil
-        </button>
-        <div class="warn" v-if="err">{{ err }}</div>
-      </div>
-    </Modal>
+    <ImportSales
+      v-if="imports"
+      :group="group"
+      :syncing="busy"
+      :info="progress"
+      :problem="err"
+      @refresh="updated"
+      @close="closeImport"
+      @access="profileAccess"
+      @sync="sync(true)"
+    />
     <Modal
       v-if="interval && segment"
       :title="interval.slot ? 'Détail du créneau' : 'Détail de la période'"
@@ -1349,15 +1244,6 @@ onMounted(load)
   .periodMetrics b {
     font-size: 18px;
   }
-}
-.paste summary {
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--purple);
-}
-.paste[open] summary {
-  margin-bottom: 13px;
 }
 .live {
   width: 7px;

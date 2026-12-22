@@ -51,7 +51,7 @@ onMounted(() => {
     void receive(ref)
       .then((data) => {
         sharedMedia.value = data
-        navigate(data.files.length ? 'ugc' : 'video')
+        navigate(data.reports?.length ? 'analytics' : data.files.length ? 'ugc' : 'video')
       })
       .catch(notify)
   }

@@ -9,7 +9,7 @@ export async function registerSharing() {
   await navigator.serviceWorker.register(scope + 'relay.js', { scope, updateViaCache: 'none' })
 }
 
-export type Shared = { files: File[]; input: string }
+export type Shared = { files: File[]; input: string; reports?: File[] }
 export function commonLink(text: string): string {
   if (
     !text ||
@@ -40,14 +40,14 @@ export function commonLink(text: string): string {
 }
 
 const incompatible =
-  'Partage non reconnu. Ajoute jusqu’à 12 images PNG, JPG ou WebP (48 Mo au total) ou colle un lien direct du catalogue.'
+  'Partage non reconnu. Choisis jusqu’à 12 images ou 12 relevés (48 Mo au total), ou un lien direct du catalogue.'
 export async function receive(key: string): Promise<Shared> {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(key) || !('serviceWorker' in navigator))
     throw Error(incompatible)
   const worker = (await navigator.serviceWorker.getRegistration(scope))?.active
   if (!worker || new URL(worker.scriptURL).pathname !== scope + 'relay.js') throw Error(incompatible)
   const channel = new MessageChannel()
-  const media = await new Promise<{ files: File[]; text: string } | null>((resolve) => {
+  const media = await new Promise<{ files: File[]; reports?: File[]; text: string } | null>((resolve) => {
     const timeout = setTimeout(() => resolve(null), 5000)
     channel.port1.onmessage = (evt) => {
       clearTimeout(timeout)
@@ -60,6 +60,7 @@ export async function receive(key: string): Promise<Shared> {
     worker.postMessage({ action: 'receive', key }, [channel.port2])
   }).finally(() => channel.port1.close())
   if (!media) throw Error('Ce partage a expiré. Utilise à nouveau Partager sur ton appareil.')
+  if (media.reports?.length) return { files: [], input: '', reports: media.reports }
   if (media.files?.length) return { files: media.files, input: '' }
   const input = commonLink(media.text)
   if (!input)

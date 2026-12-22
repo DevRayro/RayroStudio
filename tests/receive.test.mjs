@@ -139,3 +139,23 @@ test('a malicious, empty or oversized handoff cannot become a texture', async ()
   const id = await post([['text', '@Roblox']])
   expect(receive(id)).toMatchObject({ text: '@Roblox', files: [] })
 })
+test('CSV, ZIP and JSON go only to the sales review route and cannot be shared with a texture', async () => {
+  const share = (name, type) => ['reports', new File(['csv-data'], name, { type })]
+  const docs = [
+    share('a.csv', 'text/csv'),
+    share('b.zip', 'application/zip'),
+    share('c.json', 'application/json'),
+  ]
+  const id = await post([...docs, ['text', 'not forwarded']])
+  const received = receive(id)
+  expect(received.files).toHaveLength(0)
+  expect(received.text).toBe('')
+  expect(received.reports.map((f) => f.name)).toEqual(['a.csv', 'b.zip', 'c.json'])
+  expect(receive(id)).toBeNull()
+  expect(await post([share('a.zip', 'text/html')])).toBe('refuse')
+  expect(await post([share('a.html', 'application/zip')])).toBe('refuse')
+  expect(await post([...docs, ['textures', new File(['img'], 'a.png', { type: 'image/png' })]])).toBe(
+    'refuse',
+  )
+  expect(await post(Array(13).fill(docs[0]))).toBe('refuse')
+})
