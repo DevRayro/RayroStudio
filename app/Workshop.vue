@@ -199,6 +199,8 @@ const states: Record<Step, string> = {
   texture: 'Traitement de l’image',
   mesh: 'Envoi du maillage',
   assemble: 'Copie dans UGC',
+  verifying: 'Vérification de la sauvegarde',
+  withdrawing: 'Retrait de la copie',
   ready: 'À soumettre dans Studio',
   archiving: 'Archivage en cours',
   archived: 'Dans old',
@@ -404,6 +406,7 @@ async function act() {
       const data = {
         id: target.value!.id,
         action: action.value,
+        version: target.value?.verifiedVersion,
         marketId: verified.value?.id,
         acceptName: verified.value?.name,
         confirm: confirm.value,
@@ -473,6 +476,7 @@ const titles: Record<string, string> = {
   market: 'Programmer la remise en vente',
   archive: 'Archiver après soumission',
   cancel: 'Annuler la préparation',
+  withdraw: 'Retirer la copie de la place',
   reschedule: 'Modifier la date',
   retry: 'Reprendre la préparation',
 }
@@ -696,6 +700,24 @@ watch(itemId, () => {
             >{{ states[j.step] }}</span
           >
         </div>
+        <p
+          v-if="j.verifiedVersion && (j.step === 'ready' || j.step === 'archived' || j.withdrew)"
+          class="row wraprow"
+        >
+          <Check class="positive" /> {{ j.withdrew ? 'Retrait vérifié' : 'Sauvegarde vérifiée' }} ·
+          <a
+            target="_blank"
+            rel="noopener"
+            :href="
+              'https://create.roblox.com/dashboard/creations/experiences/' +
+              j.universe +
+              '/places/' +
+              j.place +
+              '/version-history'
+            "
+            >Version {{ j.verifiedVersion }} <ArrowUpRight
+          /></a>
+        </p>
         <div v-if="j.step === 'ready'" class="note">
           Dans la place UGC, sélectionne « {{ j.name }} » puis
           <b>Save to Roblox → Avatar Asset → Face Accessory</b> pour {{ group.groupName }}. Vérifie les frais
@@ -733,6 +755,13 @@ watch(itemId, () => {
           </button>
           <button v-if="j.step === 'ready'" class="primary" @click="open('archive', j)">
             <Archive /> Archiver à +3 studs
+          </button>
+          <button
+            class="ghost danger"
+            v-if="j.step === 'ready' && j.verifiedVersion && !j.marketId"
+            @click="open('withdraw', j)"
+          >
+            <Trash2 /> Retirer de la place
           </button>
           <button v-if="j.step === 'scheduled'" @click="open('reschedule', j)"><Clock /> Reprogrammer</button>
           <button v-if="j.step === 'error'" @click="open('retry', j)"><RotateCcw /> Reprendre</button>
@@ -799,6 +828,16 @@ watch(itemId, () => {
         <p v-if="action === 'cancel'">
           Cette entrée passera dans les annulations. Les images déjà envoyées à Roblox seront conservées.
         </p>
+        <div v-if="action === 'withdraw'" class="stack">
+          <p>
+            Rayro retirera la copie préparée de Workspace après avoir vérifié son identifiant, sa texture, son
+            maillage et sa caméra. Le modèle, les masques de <b>old</b> et l’image Roblox seront conservés.
+          </p>
+          <label class="row"
+            ><input type="checkbox" v-model="confirm" /> Je n’ai pas soumis cette copie et je veux la retirer
+            de la place UGC.</label
+          >
+        </div>
         <p v-if="action === 'archive'">
           Confirme le lien de l’accessoire que tu viens de soumettre. Le serveur déplacera la copie
           correspondante dans <b>old</b>, à 3 studs à droite du dernier masque.
@@ -862,7 +901,8 @@ watch(itemId, () => {
           @click="act"
           :disabled="
             busy ||
-            ((['archive', 'market'].includes(action) || (action === 'retry' && target?.unsafeRetry)) &&
+            ((['archive', 'market', 'withdraw'].includes(action) ||
+              (action === 'retry' && target?.unsafeRetry)) &&
               !confirm)
           "
         >

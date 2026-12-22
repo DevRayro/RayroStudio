@@ -79,6 +79,8 @@ export type Step =
   | 'texture'
   | 'mesh'
   | 'assemble'
+  | 'verifying'
+  | 'withdrawing'
   | 'ready'
   | 'archiving'
   | 'archived'
@@ -108,7 +110,11 @@ export type Job = {
   next: number
   marketId?: string
   archiveZ?: number
-  stage?: 'checking' | 'mesh' | 'assemble' | 'archiving'
+  stage?: 'checking' | 'mesh' | 'assemble' | 'archiving' | 'withdrawing' | 'verifying'
+  verifyAfter?: 'assemble' | 'archiving' | 'withdrawing'
+  readbacks?: number
+  verifiedVersion?: string
+  withdrew?: boolean
   resume?: Step
   autoArchive?: boolean
   automatic?: boolean

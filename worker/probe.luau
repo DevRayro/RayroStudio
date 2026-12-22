@@ -19,6 +19,22 @@ test.marketId="1"
 local archived=prepare(sandbox,test)
 assert(copy.Parent==sandbox.old and #sandbox.old:GetChildren()==before+1,"OLD_MISSING")
 assert(prepare(sandbox,test).unchanged,"DUPLICATE")
+-- Exercise the read-back and undo code on a second disposable clone only.
+test.id=test.id.."-undo"
+test.marketId=nil
+test.archive=false
+test.review=true
+assert(prepare(sandbox,test).retry,"COPY_CONFLICT")
+test.review=false
+assert(prepare(sandbox,test).done,"COPY_MISSING")
+test.review=true
+assert(prepare(sandbox,test).unchanged,"COPY_CONFLICT")
+test.withdraw=true
+assert(prepare(sandbox,test).retry,"COPY_CONFLICT")
+test.review=false
+assert(prepare(sandbox,test).absent,"COPY_CONFLICT")
+test.review=true
+assert(prepare(sandbox,test).absent and sandbox.template and #sandbox.old:GetChildren()==before+1,"COPY_CONFLICT")
 local reference = source.Handle.Mesh.TextureId:match("%d+")
 sandbox:Destroy()
 return {done=true,original=reference,oldCount=before,nextZ=archived.z,version=game.PlaceVersion}

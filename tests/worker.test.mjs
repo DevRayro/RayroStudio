@@ -105,9 +105,11 @@ async function fake(req) {
         ? { oldCount: 66, nextZ: 11 }
         : script.includes('CreateAssetAsync')
           ? { mesh: '987' }
-          : config.archive
-            ? { z: 11 }
-            : { z: 2 }
+          : config.review
+            ? { unchanged: true, absent: config.withdraw, z: config.archive ? 11 : 2 }
+            : config.archive
+              ? { z: 11 }
+              : { z: 2 }
       tasks.set(
         '/cloud/v2/' + path,
         nextFailure
@@ -450,6 +452,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect(requests.some((r) => r.form)).toBe(false)
   const ready = await until(job.id, 'ready')
   expect(ready.image).toBe('981')
+  expect(ready.verifiedVersion).toBe('16')
   const upload = requests.find((r) => r.form)
   expect(upload.form).toMatchObject({
     assetType: 'Image',
@@ -464,14 +467,27 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   await until(job2.id, 'ready')
   expect(
     requests.filter((r) => r.config && [job.id, job2.id].includes(r.config.id)).map((r) => r.config.id),
-  ).toEqual([job.id, job.id, job2.id, job2.id])
-  expect(requests.filter((r) => r.config?.id === job.id).at(-1).script).toContain('SaveWithoutPublish=true')
+  ).toEqual([job.id, job.id, job.id, job2.id, job2.id, job2.id])
+  const current = requests.filter((r) => r.config?.id === job.id)
+  expect(current.at(-2).script).toContain('SaveWithoutPublish=true')
+  expect(current.at(-1).config.review).toBe(true)
+  expect(current.at(-1).script).not.toContain('SavePlaceAsync')
   expect((await send('jobs', { action: 'archive', id: job.id, marketId: '222', confirm: true })).status).toBe(
     400,
   )
   expect((await send('jobs', { action: 'archive', id: job.id, marketId: '111' })).status).toBe(400)
   await json('jobs', { action: 'archive', id: job.id, marketId: '111', confirm: true })
   expect((await until(job.id, 'archived')).archiveZ).toBe(11)
+  const remove = { action: 'withdraw', confirm: true, version: '16', id: job2.id }
+  expect((await send('jobs', { ...remove, id: job.id })).status).toBe(400)
+  expect((await send('jobs', { ...remove, version: '15' })).status).toBe(400)
+  expect((await send('jobs', { ...remove, confirm: false })).status).toBe(400)
+  await json('jobs', remove)
+  expect((await until(job2.id, 'cancelled')).withdrew).toBe(true)
+  const trace = requests.filter((r) => r.config?.id === job2.id && r.config.withdraw)
+  expect(trace).toHaveLength(2)
+  expect(trace[0].script).toContain('SaveWithoutPublish=true')
+  expect(trace[1].script).not.toContain('SavePlaceAsync')
   const fail = { ...newJob(), texture: id, image: undefined }
   nextFailure = true
   await json('jobs', fail)
@@ -492,7 +508,7 @@ test('real Durable Object alarms serialize preparation, only archive after confi
       )
     }),
   ).toBe(true)
-}, 95000)
+}, 135000)
 
 test('paid publishing accepts only a matching, fresh, owner-confirmed quote once', async () => {
   const listing = await json('listings')

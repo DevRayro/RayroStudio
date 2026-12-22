@@ -952,6 +952,27 @@ export class Studio extends DurableObject<Env> {
         const due = dueTime(b.due, now)
         j.next = j.due = due
         j.step = 'scheduled'
+      } else if (b.action === 'withdraw') {
+        check(
+          j.step === 'ready' &&
+            !j.marketId &&
+            j.verifiedVersion &&
+            j.image &&
+            b.confirm === true &&
+            b.version === j.verifiedVersion,
+          'Confirme la copie non soumise et sa version avant de la retirer.',
+        )
+        check(
+          j.universe === p.universe && j.place === p.place && p.secrets.place,
+          'Vérifie la place et sa clé.',
+        )
+        j.step = 'withdrawing'
+        j.started = undefined
+        j.reason = undefined
+        j.next = now
+        j.nextCheck = undefined
+        j.autoArchive = false
+        j.tries = 0
       } else if (b.action === 'cancel') {
         check(j.step === 'draft' || j.step === 'scheduled' || j.step === 'error', 'Cet envoi est déjà parti.')
         j.step = 'cancelled'
@@ -967,7 +988,19 @@ export class Studio extends DurableObject<Env> {
           j.op = undefined
         }
         if (b.mesh && j.image && j.geometry && !j.mesh && !j.task) j.mesh = numeric(b.mesh)
-        j.step = j.task && j.stage ? j.stage : j.op ? 'texture' : j.marketId ? 'archiving' : 'checking'
+        j.step =
+          j.task && j.stage
+            ? j.stage
+            : j.verifyAfter
+              ? 'verifying'
+              : j.resume === 'withdrawing'
+                ? 'withdrawing'
+                : j.op
+                  ? 'texture'
+                  : j.marketId
+                    ? 'archiving'
+                    : 'checking'
+        j.readbacks = 0
         j.reason = undefined
         j.next = now
         j.tries = 0
@@ -1121,6 +1154,8 @@ export class Studio extends DurableObject<Env> {
         j.step === 'checking' ||
         j.step === 'mesh' ||
         j.step === 'assemble' ||
+        j.step === 'verifying' ||
+        j.step === 'withdrawing' ||
         j.step === 'archiving'
       ) {
         const stage = j.step
@@ -1145,17 +1180,40 @@ export class Studio extends DurableObject<Env> {
             else if (stage === 'mesh') {
               j.mesh = numeric(String(out.mesh))
               j.step = 'assemble'
-            } else if (stage === 'archiving') {
-              if (out.unconfirmed && j.automatic) waitForId(j)
-              else {
-                check(Number.isFinite(out.z), 'Position de la copie non vérifiée.')
-                j.archiveZ = out.z
-                j.step = 'archived'
+            } else if (stage === 'archiving' && out.unconfirmed && j.automatic) {
+              waitForId(j)
+            } else if (stage === 'verifying') {
+              if (out.retry) {
+                j.readbacks = (j.readbacks || 0) + 1
+                check(
+                  j.readbacks < 4,
+                  'La dernière version ne confirme pas la modification. Relance la vérification pour relire la place sans réécrire.',
+                )
+              } else {
+                check(out.unchanged && j.verifyAfter, 'La dernière version n’a pas confirmé le résultat.')
+                if (j.verifyAfter === 'archiving') {
+                  check(Number.isFinite(out.z), 'Position de la copie non vérifiée.')
+                  j.archiveZ = out.z
+                  j.step = 'archived'
+                } else if (j.verifyAfter === 'withdrawing') {
+                  check(out.absent, 'La copie est toujours dans la place.')
+                  j.withdrew = true
+                  j.step = 'cancelled'
+                } else {
+                  j.step = 'ready'
+                  j.readyAt = Date.now()
+                  if (j.autoArchive) j.nextCheck = j.readyAt + 120000
+                }
+                j.verifiedVersion = j.version
+                j.readbacks = undefined
+                j.verifyAfter = undefined
               }
             } else {
-              j.step = 'ready'
-              j.readyAt = Date.now()
-              if (j.autoArchive) j.nextCheck = j.readyAt + 120000
+              // Never infer success from SavePlaceAsync alone. Read a fresh Roblox version
+              // in a second session, without a save instruction or another image upload.
+              j.verifyAfter = stage
+              j.step = 'verifying'
+              j.readbacks = 0
             }
             j.task = undefined
             j.stage = undefined
@@ -1163,7 +1221,9 @@ export class Studio extends DurableObject<Env> {
         }
       }
       j.tries = 0
-      j.next = Date.now() + (j.step === 'texture' || j.task ? 5000 : 1000)
+      j.next =
+        Date.now() +
+        (j.step === 'texture' || j.task ? 5000 : j.step === 'verifying' && j.readbacks ? 8000 : 1000)
     } catch (e) {
       if (e instanceof Fault && e.status === 429 && (j.tries || 0) < 4) {
         j.unsafeRetry = false

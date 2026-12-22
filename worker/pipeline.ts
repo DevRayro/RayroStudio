@@ -35,7 +35,9 @@ export function luau(job: Job, mode: NonNullable<Job['stage']>, version: string,
     name: job.name,
     mesh: job.mesh,
     image: job.image,
-    archive: mode === 'archiving',
+    archive: mode === 'archiving' || (mode === 'verifying' && job.verifyAfter === 'archiving'),
+    withdraw: mode === 'withdrawing' || (mode === 'verifying' && job.verifyAfter === 'withdrawing'),
+    review: mode === 'verifying',
     marketId: job.marketId,
     expectedMesh: MESH,
   })
@@ -50,6 +52,10 @@ export function luau(job: Job, mode: NonNullable<Job['stage']>, version: string,
     ' and game.PlaceVersion==' +
     numeric(version) +
     ',"VERSION_MISMATCH")\n'
+  if (mode === 'verifying') {
+    check(job.verifyAfter, 'Type de sauvegarde inconnu.')
+    return head + assemble + '\nreturn prepare(workspace,cfg)'
+  }
   if (mode === 'checking') return head + assemble + '\n' + probe
   if (mode === 'mesh') {
     check(model, 'Maillage introuvable.')
