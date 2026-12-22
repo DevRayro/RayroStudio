@@ -36,6 +36,7 @@ import {
   latest,
 } from './roblox'
 import { readAsset, wardrobe } from './library'
+import { texturePng } from './texture'
 import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
 
 type Env = {
@@ -50,7 +51,7 @@ type StoreRow = { v: string }
 const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers })
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
-const allowed = ['assets', 'market', 'place']
+const allowed = ['assets', 'market', 'place', 'catalog']
 const ttl = 30 * 24 * 3600 * 1000
 function dueTime(value: unknown, now: number) {
   if (value === undefined) return now
@@ -138,6 +139,7 @@ export class Studio extends DurableObject<Env> {
       ...info,
       keys: {
         assets: !!secrets.assets,
+        catalog: !!secrets.catalog,
         place: !!secrets.place,
         market: !!secrets.market,
         sales: !!this.env[('SALES_' + p.group) as `SALES_${string}`],
@@ -275,12 +277,12 @@ export class Studio extends DurableObject<Env> {
       return reply({ ok: true }, 200, { 'Set-Cookie': cookieFor('', 0) })
     }
     if (path === 'profile' && post) {
-      const b = await jsonBody(req, 36000)
+      const b = await jsonBody(req, 46000)
       const group = numeric(b.group)
       const credentials = b.credentials || {}
       check(typeof credentials === 'object' && !Array.isArray(credentials), 'Clés de profil invalides.')
       check(
-        !('assets' in b) && !('market' in b) && (!b.place || isId(b.place)),
+        !('assets' in b) && !('catalog' in b) && !('market' in b) && (!b.place || isId(b.place)),
         'Recharge la page avant de renseigner la clé Open Cloud.',
       )
       const info = await groupInfo(group)
@@ -342,7 +344,7 @@ export class Studio extends DurableObject<Env> {
       check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
       if (post) {
         const kind = q.get('type') || 'image'
-        const data = await smallBody(req, 6_000_000)
+        let data = await smallBody(req, 6_000_000)
         if (!fileId.test(id)) {
           await this.requireOwner(req)
           check(kind === (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' ? 'rig' : 'image'))
@@ -364,6 +366,7 @@ export class Studio extends DurableObject<Env> {
           )
           const view = new DataView(data)
           check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
+          if (fileId.test(id)) data = await texturePng(data)
         }
         check(
           !fileId.test(id) || !this.sql.exec('SELECT id FROM blobs WHERE id=?', id).toArray().length,
@@ -385,7 +388,7 @@ export class Studio extends DurableObject<Env> {
     if (path === 'asset' && !post) {
       const id = numeric(q.get('id') || '')
       return binary(
-        await readAsset(id, p.secrets.assets ? () => this.secret(p, 'assets') : undefined),
+        await readAsset(id, p.secrets.catalog ? () => this.secret(p, 'catalog') : undefined),
         'application/octet-stream',
       )
     }
@@ -405,7 +408,7 @@ export class Studio extends DurableObject<Env> {
       return reply(await this.cached('item:' + numeric(q.get('id')!), 3600000, () => product(q.get('id')!)))
     if (path === '3d' && !post) {
       const id = numeric(q.get('id')!)
-      const key = await this.secret(p, 'assets')
+      const key = await this.secret(p, 'catalog')
       const doc = await this.cached(
         '3d:' + p.id + ':' + id,
         900000,
@@ -984,6 +987,7 @@ export class Studio extends DurableObject<Env> {
       if (j.unsafeRetry && !j.task && !j.op)
         throw new Fault('Opération interrompue. Vérifie le Creator Hub avant de relancer.')
       if (j.step === 'upload') {
+        check(j.profile === p.group && j.group === p.group, 'Destination de la texture incorrecte.')
         const key = await this.secret(p, 'assets')
         const image = this.blob(j.texture!).data
         j.unsafeRetry = true

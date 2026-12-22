@@ -12,6 +12,7 @@ const owner = randomBytes(32).toString('base64url')
 const assets = 'testing-asset-key-only',
   place = 'testing-place-key-only',
   market = 'testing-market-key-only'
+const catalog = 'separate-catalog-test-key'
 const requests = [],
   tasks = new Map()
 const profile = {
@@ -203,6 +204,37 @@ test('profile secrets, scoping and dry inspection', async () => {
   expect(await json('verify')).toMatchObject({ pending: false, nextZ: 11, archiveCount: 66 })
   expect(requests.find((r) => r.script).script).not.toContain('SavePlaceAsync')
 })
+const tiny = Uint8Array.from(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  ),
+)
+
+test('only signed-in creation of a new PNG and polling its own result can use the image key', async () => {
+  const withData = new Uint8Array(tiny.length + 4)
+  withData.set(tiny)
+  const badCrc = tiny.slice()
+  badCrc[43] ^= 0x11
+  const wrongHeader = tiny.slice()
+  wrongHeader[7] = 0xff
+  const tooWide = tiny.slice()
+  new DataView(tooWide.buffer).setUint32(16, 3000)
+  for (const payload of [withData, badCrc, wrongHeader, tooWide, tiny.slice(0, -12)]) {
+    expect((await send('file/' + randomUUID(), payload)).status).toBe(400)
+  }
+  expect((await send('3d?id=999')).ok).toBe(false)
+  expect((await send('asset?id=999')).ok).toBe(false)
+  expect(requests.some((r) => r.key === assets)).toBe(false)
+  const out = await json('profile', { ...profile, credentials: { catalog } })
+  expect(out.keys).toMatchObject({ catalog: true, assets: true })
+  expect(JSON.stringify(await json('session'))).not.toContain(catalog)
+  await send('asset?id=999')
+  await send('3d?id=999')
+  expect(requests.some((r) => r.key === catalog && r.host === 'apis.roblox.com')).toBe(true)
+  expect(requests.some((r) => r.key === catalog && r.host === 'thumbnails.roblox.com')).toBe(true)
+  expect(requests.some((r) => r.key === assets)).toBe(false)
+})
 test('groups stay independent, overlapping reports enrich a pseudonym only once', async () => {
   const t = Date.parse('2026-03-08T10:00:00Z')
   const sale = {
@@ -350,12 +382,6 @@ const until = async (id, step) => {
 }
 test('real Durable Object alarms serialize preparation, only archive after confirmation, stop if the template is absent', async () => {
   const id = randomUUID()
-  const tiny = Uint8Array.from(
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      'base64',
-    ),
-  )
   await json('file/' + id, tiny)
   const job = { ...newJob(), texture: id, image: undefined, due: Date.now() + 1500 }
   const job2 = { ...newJob(), due: job.due + 500 }
@@ -372,6 +398,10 @@ test('real Durable Object alarms serialize preparation, only archive after confi
     creationContext: { creator: { groupId: JAPAN } },
   })
   expect(upload.size).toBe(tiny.byteLength)
+  expect(requests.filter((r) => r.key === assets).map((r) => [r.method, r.host, r.path])).toEqual([
+    ['POST', 'apis.roblox.com', '/assets/v1/assets'],
+    ['GET', 'apis.roblox.com', '/assets/v1/operations/image1'],
+  ])
   await until(job2.id, 'ready')
   expect(
     requests.filter((r) => r.config && [job.id, job2.id].includes(r.config.id)).map((r) => r.config.id),
@@ -389,7 +419,19 @@ test('real Durable Object alarms serialize preparation, only archive after confi
   expect((await until(fail.id, 'error')).reason).toContain('template')
   expect(requests.filter((r) => r.form)).toHaveLength(1)
   expect(
-    requests.every((r) => !r.key || ['apis.roblox.com', 'itemconfiguration.roblox.com'].includes(r.host)),
+    requests.every((r) => {
+      if (!r.key) return true
+      if (r.key === market) return r.host === 'itemconfiguration.roblox.com'
+      if (r.key === place)
+        return r.host === 'apis.roblox.com' && /^\/(place-version-history-api|cloud)\//.test(r.path)
+      if (r.key === assets) return r.host === 'apis.roblox.com' && r.path.startsWith('/assets/v1/')
+      return (
+        r.key === catalog &&
+        r.method === 'GET' &&
+        ((r.host === 'apis.roblox.com' && r.path.startsWith('/asset-delivery-api/v1/assetId/')) ||
+          (r.host === 'thumbnails.roblox.com' && r.path === '/v1/assets-thumbnail-3d'))
+      )
+    }),
   ).toBe(true)
 }, 95000)
 

@@ -44,7 +44,8 @@ Les clés se saisissent dans **Profils et accès** sur l’instance privée. Les
 
 | Champ | Droits à limiter au besoin réel |
 | --- | --- |
-| Images et objets 3D | `asset:read` et `asset:write` pour les textures du groupe. Selon les fichiers protégés, `legacy-asset:manage` ou `thumbnail:read` peuvent être nécessaires. |
+| Textures PNG du groupe | `asset:write` restreint à un seul créateur. Roblox autorise aussi la modification d’assets avec ce droit. Rayro réserve la clé à la création d’une nouvelle Image PNG et au suivi de son opération. Le serveur fixe le groupe depuis le profil et refuse les autres formats. |
+| Objets 3D protégés | Lecture publique par défaut. Clé distincte et facultative pour `legacy-asset:manage` ou `thumbnail:read`, selon les fichiers. |
 | Place UGC | `universe.place:read`, `universe.place.luau-execution-session:read` et `universe.place.luau-execution-session:write` sur l’univers UGC, avec les droits nécessaires à la sauvegarde. Pour créer un maillage personnalisé, prévoir aussi les droits de création d’assets du groupe pour cette tâche. |
 | Marketplace | `marketplace.item:read` pour consulter les créations et les frais. Ajouter `marketplace.item:write` pour reprogrammer une vente et `marketplace.item:publish` uniquement pour permettre les publications payantes. |
 

@@ -628,7 +628,7 @@ async function applyTo(c: Clip, p: Picked, method: string) {
       const test = await mounted(entry)
       disposeTree(test)
     } catch (error) {
-      if (!profile.value.keys.assets) throw error
+      if (!profile.value.keys.catalog) throw error
       entry = baseItem(p, 'object')
       if (renderer) {
         await renderer.prepare({ ...c, items: [entry] })
@@ -1154,7 +1154,7 @@ onUnmounted(() => {
             <b>{{ editorErr }}</b><button class="plain" @click="editorErr = ''"><X /></button>
           </div>
           <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
-          <button v-if="failures.length && !profile.keys.assets" @click="showProfile = true">
+          <button v-if="failures.length && !profile.keys.catalog" @click="showProfile = true">
             Accès Roblox
           </button>
         </div>

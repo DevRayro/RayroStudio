@@ -1,5 +1,6 @@
 import { MESH, isId, type Job } from '../shared/model'
 import { check, cloud, Fault, latest, numeric, remote } from './roblox'
+import { texturePng } from './texture'
 import assemble from './assemble.luau'
 import custom from './custom.luau'
 import probe from './probe.luau'
@@ -72,6 +73,8 @@ export function luau(job: Job, mode: NonNullable<Job['stage']>, version: string,
   )
 }
 export async function upload(job: Job, key: string, file: ArrayBuffer) {
+  check(job.profile === job.group, 'Le profil ne correspond pas au créateur.')
+  const png = await texturePng(file)
   const f = new FormData()
   // A Roblox Image gives the texture ID directly. A Decal would wrap a different ID.
   f.set(
@@ -83,7 +86,7 @@ export async function upload(job: Job, key: string, file: ArrayBuffer) {
       creationContext: { creator: { groupId: numeric(job.group) } },
     }),
   )
-  f.set('fileContent', new Blob([file], { type: 'image/png' }), 'texture.png')
+  f.set('fileContent', new Blob([png], { type: 'image/png' }), 'texture.png')
   const result = await remote(
     cloud + 'assets/v1/assets',
     { method: 'POST', headers: { 'x-api-key': key }, body: f },

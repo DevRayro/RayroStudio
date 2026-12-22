@@ -26,18 +26,23 @@ const blank = () => ({
   universe: UNIVERSE,
   name: '',
   syncAuto: false,
-  keys: { assets: false, place: false, market: false, sales: false },
+  keys: { assets: false, catalog: false, place: false, market: false, sales: false },
 })
 const fields = [
   {
     key: 'assets',
-    label: 'Images et objets 3D',
-    hint: 'Objets publics sans clé. Pour les autres, thumbnail:read ou legacy-asset:manage selon le fichier. Pour créer des textures, asset:read et asset:write sur le groupe.',
+    label: 'Textures PNG du groupe',
+    hint: 'Réserve une clé asset:write au groupe choisi. Roblox accorde des droits sur ses assets. Rayro utilise cette clé uniquement pour créer de nouvelles textures PNG et suivre leur envoi.',
   },
   {
     key: 'place',
     label: 'Place UGC',
     hint: 'Clé utilisateur limitée à l’univers UGC. Droits universe.place:read, universe.place.luau-execution-session:read et :write. Pour sauvegarder, active les sauvegardes par API, accorde les droits de sauvegarde et ferme Team Create.',
+  },
+  {
+    key: 'catalog',
+    label: 'Objets 3D protégés',
+    hint: 'Facultatif. Les objets publics et la bibliothèque fonctionnent sans clé. Si Roblox restreint la lecture, utilise une clé distincte avec thumbnail:read ou legacy-asset:manage selon le fichier.',
   },
   {
     key: 'market',
