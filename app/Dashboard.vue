@@ -52,6 +52,7 @@ import { hourTitle, indexOfHour, zoneName, slotFile, type HourSlot } from './hou
 import type { Bin } from './series'
 import ItemDetails from './ItemDetails.vue'
 import { avatarInsights, manageAvatar } from './creator'
+import Loyalty from './Loyalty.vue'
 import ReviewSales from './ReviewSales.vue'
 
 const group = profile.value,
@@ -90,6 +91,7 @@ const tabs = [
   ['items', 'Objets'],
   ['journal', 'Transactions'],
   ['sources', 'Provenance'],
+  ['loyalty', 'Fidélité'],
 ]
 const sources = ['Jeu', 'Site Roblox', 'Marketplace', 'Autre'] as const
 const icons = { Jeu: Gamepad2, 'Site Roblox': Globe2, Marketplace: Store, Autre: HelpCircle }
@@ -576,6 +578,8 @@ onMounted(load)
           @click="tab = t[0]"
         >
           <span v-if="t[0] === 'overview'">Vue<span class="fullOverview"> d’ensemble</span></span
+          ><span v-else-if="t[0] === 'sources'" class="originLabel"
+            ><span>Provenance</span><span>Origine</span></span
           ><template v-else>{{ t[1] }}</template>
         </button>
       </div>
@@ -665,6 +669,16 @@ onMounted(load)
       ><button v-else class="primary" @click="imports = true">Importer</button>
     </div>
     <div v-else class="stack">
+      <Loyalty
+        v-if="tab === 'loyalty'"
+        :rows="rows"
+        :history="sales"
+        :through="last"
+        :image="image"
+        :games="games"
+        :group="group.group"
+        @item="selected = $event"
+      />
       <div v-if="tab === 'overview'" class="metrics">
         <button
           class="card kpi"
@@ -790,7 +804,7 @@ onMounted(load)
           </div>
         </section>
       </div>
-      <div :class="{ split: tab === 'overview' }" v-if="tab !== 'journal'">
+      <div :class="{ split: tab === 'overview' }" v-if="tab !== 'journal' && tab !== 'loyalty'">
         <section class="card rank" v-if="tab === 'overview' || tab === 'items'">
           <div class="row between ranktop">
             <h2>{{ tab === 'items' ? 'Performance par objet' : 'Meilleures ventes' }}</h2>
@@ -1993,6 +2007,36 @@ onMounted(load)
   .subnav {
     justify-content: space-between;
     gap: 5px;
+  }
+}
+
+.originLabel span + span {
+  display: none;
+}
+@media (max-width: 550px) {
+  .subnav {
+    gap: 9px;
+    justify-content: space-between;
+  }
+  .subnav button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .subnav .fullOverview,
+  .originLabel span:first-child {
+    display: none;
+  }
+  .originLabel span + span {
+    display: inline;
+  }
+}
+@media (max-width: 360px) {
+  .subnav {
+    gap: 7px;
+  }
+  .subnav button {
+    font-size: 11px;
   }
 }
 </style>
