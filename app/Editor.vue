@@ -15,6 +15,7 @@ import {
   Pause,
   Plus,
   Clapperboard,
+  LayoutGrid,
   Trash2,
   Copy,
   Save,
@@ -105,6 +106,7 @@ import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
 import Finder from './Finder.vue'
 import Tempo from './Tempo.vue'
+import Board from './Board.vue'
 import CameraControls from './CameraControls.vue'
 import ProjectVersions from './ProjectVersions.vue'
 import LocalNotes from './LocalNotes.vue'
@@ -518,6 +520,25 @@ function seek(t: number) {
 function choose(i: number) {
   selectedObject.value = ''
   seek(project.value.clips.slice(0, i).reduce((a, c) => a + c.duration, 0) + 0.001)
+}
+function openBoard() {
+  pause()
+  modal.value = 'board'
+}
+function applyBoard(clips: Clip[], focus: string, changed: boolean) {
+  if (changed) {
+    remember()
+    project.value.clips = clips
+    remember()
+  }
+  choose(
+    Math.max(
+      0,
+      project.value.clips.findIndex((c) => c.id === focus),
+    ),
+  )
+  modal.value = ''
+  if (changed) notify('Montage mis à jour. Annuler rétablit les plans précédents.')
 }
 function showCamera(edge: 'start' | 'end') {
   pause()
@@ -2171,10 +2192,18 @@ onUnmounted(() => {
       </div>
       <section class="timeline card stack">
         <div class="row between wraprow">
-          <div class="row">
-            <h2>Tenues</h2>
-            <span class="tag gray">{{ project.clips.length }}</span>
-          </div>
+          <h2>
+            <button
+              type="button"
+              class="plain arrange"
+              title="Organiser les plans"
+              aria-label="Organiser les plans"
+              :disabled="adding || !!wearBusy || rendering"
+              @click="openBoard"
+            >
+              <LayoutGrid />Tenues <span class="tag gray">{{ project.clips.length }}</span>
+            </button>
+          </h2>
           <div class="row controls">
             <button
               type="button"
@@ -2267,6 +2296,16 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+    <Board
+      v-if="modal === 'board'"
+      :film="project"
+      :initial="current.id"
+      :caption="displayItem"
+      :transitions="options"
+      :poses="angles"
+      @close="close"
+      @apply="applyBoard"
+    />
     <Tempo v-if="modal === 'tempo' && project.audio" :film="project" @close="close" @apply="applyTiming" />
     <Finder
       v-if="modal === 'finder'"
@@ -2957,6 +2996,31 @@ onUnmounted(() => {
 }
 .timeline .controls {
   gap: 5px;
+}
+.timeline .arrange {
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: inherit;
+  min-height: 34px;
+  gap: 6px;
+}
+.timeline .arrange svg,
+.timeline .arrange:hover {
+  color: var(--purple);
+}
+@media (max-width: 480px) {
+  .timeline .arrange {
+    gap: 4px;
+    font-size: 14px;
+  }
+  .timeline .arrange .tag {
+    padding: 2px 6px;
+  }
+}
+@media (max-width: 385px) {
+  .timeline .arrange .tag {
+    display: none;
+  }
 }
 .timeline .series {
   background: var(--light);
