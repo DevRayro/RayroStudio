@@ -380,7 +380,7 @@ nav,
   gap: clamp(30px, 5vw, 110px);
 }
 .brand {
-  gap: 10px;
+  gap: 6px;
   color: var(--ink);
   font-size: 21px;
   font-weight: 850;
@@ -389,6 +389,11 @@ nav,
 }
 .brand:hover {
   text-decoration: none;
+}
+.brand img {
+  flex: none;
+  height: auto;
+  object-fit: contain;
 }
 .brand span span {
   font-weight: 550;
@@ -824,10 +829,10 @@ dialog label + small {
   }
   .brand {
     font-size: 19px;
-    gap: 8px;
+    gap: 4px;
   }
-  .brand img {
-    width: 30px;
+  .bar .brand img {
+    width: 38px;
   }
   nav {
     position: fixed;

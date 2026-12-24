@@ -129,7 +129,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification('Rayro Studio', {
       body: notice ? notifications[notice.kind] : 'Ouvre Rayro pour consulter les dernières nouvelles.',
       lang: 'fr',
-      icon: '/rayro-192.png',
+      icon: '/rayro-192.png?v=800e7ef0',
       tag: 'rayro-' + (notice?.kind || 'studio'),
       data: notice || {},
     }),

@@ -121,7 +121,9 @@ watch(showProfile, (visible) => {
     <header class="top">
       <div class="wrap bar">
         <a class="brand" href="#analytics"
-          ><img src="/mark.svg" alt="" width="34" /><span>Rayro<span>Studio</span></span></a
+          ><img src="/mark.svg?v=800e7ef0" alt="" width="42" height="42" /><span
+            >Rayro<span>Studio</span></span
+          ></a
         >
         <nav>
           <button
@@ -159,7 +161,9 @@ watch(showProfile, (visible) => {
   <div v-else class="gate">
     <form @submit.prevent="enter(code.trim())" class="card gateform">
       <a class="brand"
-        ><img src="/mark.svg" alt="" width="38" /><span>Rayro<span>Studio</span></span></a
+        ><img src="/mark.svg?v=800e7ef0" alt="" width="50" height="50" /><span
+          >Rayro<span>Studio</span></span
+        ></a
       >
       <div class="gateart">
         <div class="orbit" />

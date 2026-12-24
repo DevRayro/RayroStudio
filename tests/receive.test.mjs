@@ -178,7 +178,9 @@ test('only allow the dedicated profile and fixed notification destinations, neve
     expect(waitUntil).toHaveBeenLastCalledWith(expect.any(Promise))
     const [title, options] = showNotification.mock.lastCall
     expect(title).toBe('Rayro Studio')
-    expect(options).toMatchObject({ data: message, icon: '/rayro-192.png' })
+    const icon = manifest.icons.find((entry) => entry.sizes === '192x192')
+    expect(icon).toBeDefined()
+    expect(options).toMatchObject({ data: message, icon: icon.src })
     expect(JSON.stringify(options)).not.toContain('Confidentiel')
     expect(JSON.stringify(options)).not.toContain('outside.test')
     expect(options.body).not.toContain(message.group)
