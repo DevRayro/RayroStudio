@@ -65,6 +65,7 @@ function clip(c: Clip): Clip {
     id: c.id,
     title: '',
     card: c.card || undefined,
+    reveal: c.reveal || undefined,
     picture: c.card && c.picture ? displayURL(c.picture) : '',
     subtitle: c.card ? c.subtitle : '',
     code: c.code,

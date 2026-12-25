@@ -73,6 +73,7 @@ import {
   saleSchedule,
   latest,
 } from './roblox'
+import { inspectWearable } from './wearable'
 import { readAsset, wardrobe } from './library'
 import { namedAvatar, searchItems } from './finder'
 import { texturePng } from './texture'
@@ -178,6 +179,7 @@ export class Studio extends DurableObject<Env> {
       if (outcome !== 'remove') this.alerts.add(group, outcome === 'ready' ? 'video' : 'videoError', source)
     },
   )
+  private fittings = new Map<string, ReturnType<typeof inspectWearable>>()
   private salesCache = new SalesCache()
   private groupLookups = new Map<string, ReturnType<typeof groupInfo>>()
   lookupGroup(id: string) {
@@ -757,6 +759,41 @@ export class Studio extends DurableObject<Env> {
         type = q.get('type') || 'avatar'
       check(type === 'avatar' || type === 'outfit')
       return reply(await this.cached('wardrobe:' + type + ':' + id, 90000, () => wardrobe(type, id)))
+    }
+    if (path === 'wearable' && post) {
+      const id = numeric((await jsonBody(req, 160)).id)
+      const room = p.secrets.place && p.place === PLACE && p.universe === UNIVERSE && p.group === JAPAN
+      try {
+        return binary(
+          await readAsset(id, p.secrets.catalog ? () => this.secret(p, 'catalog') : undefined),
+          'application/octet-stream',
+        )
+      } catch (e) {
+        if (
+          !room ||
+          !(e instanceof Fault) ||
+          (e.status !== 403 && e.upstreamStatus !== 403 && e.upstreamStatus !== 401)
+        )
+          throw e
+      }
+      const productInfo = await this.cached('item:' + id, 3600000, () => product(id))
+      check(
+        [2, 8, 11, 12, 18, 41, 42, 43, 44, 45, 46, 47].includes(productInfo.kind),
+        'Choose an R6 accessory.',
+      )
+      const cacheKey = 'wear:' + p.id + ':' + p.place + ':' + id
+      const found = this.fittings.get(cacheKey)
+      if (found) return reply(await found)
+      const result = this.cached(cacheKey, 24 * 3600000, async () => {
+        const minute = Math.floor(now / 60000)
+        const quota = this.get<{ minute: number; used: number }>('fitting-window')
+        const used = quota?.minute === minute ? quota.used : 0
+        check(this.fittings.size < 2 && used < 12, 'Wait a moment before trying on more items.', 429)
+        this.put('fitting-window', { minute, used: used + 1 })
+        return inspectWearable(p, await this.secret(p, 'place'), id, productInfo.kind)
+      }).finally(() => this.fittings.delete(cacheKey))
+      this.fittings.set(cacheKey, result)
+      return reply(await result)
     }
     if (path === 'asset' && !post) {
       const id = numeric(q.get('id') || '')

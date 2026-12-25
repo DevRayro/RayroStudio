@@ -37,6 +37,7 @@ export type Framing = {
 }
 export type Clip = Framing & {
   card?: 'intro' | 'outro'
+  reveal?: boolean
   picture?: string
   subtitle?: string
   code?: string
@@ -149,6 +150,24 @@ export function priceFor(c: Clip) {
   }
   return sum
 }
+export function intro(picture = ''): Clip {
+  return {
+    ...clip(),
+    card: 'intro',
+    reveal: true,
+    picture,
+    title: 'Intro',
+    duration: 2.1,
+    text: 'OUTFITS',
+    textPos: 'center',
+  }
+}
+// Resolve on every edit so changes to the first outfit also change the opening.
+// Existing title cards keep their independent background and typography.
+export function leadOutfit(clips: Clip[], index: number) {
+  return clips.find((c, i) => i > index && !c.card) || clips.find((c) => !c.card)
+}
+
 export function card(kind: 'intro' | 'outro', group: string, picture: string): Clip {
   const open = kind === 'intro'
   return {
@@ -183,7 +202,7 @@ export function size(format: Format, short: number) {
 export function removeClip(f: Film, index: number) {
   if (index < 0 || index >= f.clips.length) return
   f.clips.splice(index, 1)
-  if (!f.clips.length) f.clips.push(clip())
+  if (!f.clips.length) f.clips.push(outfit())
 }
 export function seconds(value: number) {
   const tenths = Math.max(0, Math.floor(value * 10 + 1e-6))

@@ -17,7 +17,7 @@ const active = computed<Framing>(() =>
 const frames = [
   ['body', 'Full'],
   ['bust', 'Upper body'],
-  ['face', 'Visage'],
+  ['face', 'Face'],
 ] as const
 const moving = computed(() => props.clip.movement === 'path' && !!props.clip.destination)
 function edit(action: () => void) {
@@ -148,12 +148,7 @@ function inspect() {
         <option value="linear">Constant</option>
       </select></label
     >
-    <label
-      >Turns per shot · {{ clip.turns
-      }}<input type="range" min="-2" max="2" step=".25" v-model.number="clip.turns"
-    /></label>
-    <slot />
-    <button @click="emit('copy')">Apply to all outfits</button>
+    <button @click="emit('copy')">Apply camera and backdrop to all</button>
   </div>
 </template>
 <style scoped>

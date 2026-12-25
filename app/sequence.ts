@@ -1,4 +1,4 @@
-import { card, clip, outfit, type Clip, type EditItem, type Film } from './film'
+import { card, clip, intro as makeIntro, outfit, type Clip, type EditItem, type Film } from './film'
 
 export type MaskShot = {
   source: 'collection' | 'workshop'
@@ -38,7 +38,7 @@ export function makeSequence(
     throw Error('Edit can contain up to 60 shots.')
   if (!Number.isFinite(duration) || duration < 0.5 || duration > 12)
     throw Error('Choose a duration of 0.5 to 12 seconds.')
-  const source = base.card ? film.clips.find((c) => !c.card) || clip() : base
+  const source = base.card ? film.clips.find((c) => !c.card) || outfit() : base
   const next = picks.map(({ item }) => {
     if (item.mode !== 'mask' || (!item.texture && !item.privateFile))
       throw Error('The texture of ' + item.name + ' is unavailable.')
@@ -64,7 +64,7 @@ export function makeSequence(
     c.transition = transition
     return c
   })
-  if (intro) next.unshift({ ...card('intro', group.groupName, group.icon), subtitle: 'Mask collection' })
+  if (intro) next.unshift(makeIntro(group.icon))
   if (outro) next.push(card('outro', group.groupName, group.icon))
   const start = replace || base.card === 'outro' ? at : at + 1
   const clips = film.clips.slice()

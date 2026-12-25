@@ -106,7 +106,6 @@ export function cameraPreset(c: Clip, preset: Preset) {
   Object.assign(c, start)
   c.destination = { ...end, ease: 'smooth' }
   c.movement = 'path'
-  c.turns = 0
   delete c.segment
 }
 

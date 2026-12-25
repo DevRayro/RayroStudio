@@ -23,6 +23,8 @@ import {
   Music2,
   Camera,
   Shirt,
+  Activity,
+  Film as FilmIcon,
   Box,
   Type,
   ArrowLeft,
@@ -65,7 +67,6 @@ import {
   pendingAlert,
   sharedMedia,
   showProfile,
-  configureKey,
   textureUrl,
   notify,
   message,
@@ -79,6 +80,8 @@ import { videoNotice } from '../shared/alerts'
 import { MESH, type Job, type Product, type DocumentItem, type Mask } from '../shared/model'
 import {
   outfit,
+  intro,
+  leadOutfit,
   card,
   priceFor,
   attach,
@@ -101,7 +104,6 @@ import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
 import HexField from './HexField.vue'
 import MotionPicker from './MotionPicker.vue'
-import StudioColors from './StudioColors.vue'
 import Tempo from './Tempo.vue'
 import Board from './Board.vue'
 import CameraControls from './CameraControls.vue'
@@ -144,6 +146,7 @@ const stage = ref<HTMLCanvasElement>(),
 const expanded = ref(false)
 const cameraEdge = ref<'start' | 'end' | null>(null)
 const previewClip = ref(false)
+let openingCover = false
 let previewUntil = 0
 const cameraPoint = computed(() =>
   cameraEdge.value === 'end' && current.value.destination ? current.value.destination : current.value,
@@ -215,8 +218,9 @@ const quality = ref(720),
   outputFile = shallowRef<File>(),
   exportError = ref('')
 const tabs = [
-  { key: 'style', label: 'Outfit', icon: Shirt },
-  { key: 'camera', label: 'Camera', icon: Camera },
+  { key: 'style', label: 'Avatar', icon: Shirt },
+  { key: 'motion', label: 'Motion', icon: Activity },
+  { key: 'camera', label: 'Scene', icon: Camera },
   { key: 'text', label: 'Text', icon: Type },
   { key: 'sound', label: 'Audio', icon: Music2 },
 ]
@@ -365,19 +369,27 @@ async function repaint() {
     )
     renderer.resize(w, h)
     const pos = position(project.value, time.value)
-    await renderer.prepare(pos.c)
-    if (rev !== revision) return
     const edge = !playing.value && cameraEdge.value
     const initial = !playing.value && pos.fraction * pos.c.duration < 0.01
     const previewTitle = initial && pos.c.card && pos.c.transition !== 'cut'
-    const fraction = edge
-      ? edge === 'end'
-        ? 1
-        : 0
-      : previewTitle
-        ? Math.min(0.5, 0.52 / pos.c.duration)
-        : pos.fraction
-    renderer.render(pos.c, fraction, time.value, !!edge || (initial && !pos.c.card))
+    const fraction =
+      !playing.value && openingCover && pos.c.reveal
+        ? 0.65
+        : edge
+          ? edge === 'end'
+            ? 1
+            : 0
+          : previewTitle
+            ? Math.min(0.5, 0.52 / pos.c.duration)
+            : pos.fraction
+    await renderer.present(
+      project.value.clips,
+      pos.index,
+      fraction,
+      time.value,
+      !!edge || (initial && !pos.c.card),
+    )
+    if (rev !== revision) return
     failure.value = ''
   } catch (e) {
     if (rev === revision) {
@@ -388,6 +400,7 @@ async function repaint() {
 }
 function pause() {
   previewClip.value = false
+  previewOpening = false
   playRun++
   buffering.value = false
   playing.value = false
@@ -413,6 +426,11 @@ async function tick(t: number) {
   lastRefresh = t
   time.value = Math.min(length.value, Math.max(0, (t - startTime) / 1000))
   if (previewClip.value && time.value >= previewUntil) {
+    if (previewOpening) {
+      previewOpening = false
+      seek(previewUntil)
+      return
+    }
     showCamera('end')
     return
   }
@@ -427,7 +445,7 @@ async function tick(t: number) {
   }
   const run = playRun
   // Pause the clock and soundtrack while the next outfit downloads on a slow connection.
-  const loading = renderer && !renderer.has(pos.c)
+  const loading = renderer && !renderer.has(project.value.clips, pos.index)
   const before = performance.now()
   if (loading) {
     buffering.value = true
@@ -451,6 +469,7 @@ function play() {
     pause()
     return
   }
+  openingCover = false
   if (cameraEdge.value === 'end') choose(index.value)
   cameraEdge.value = null
   if (time.value >= length.value - 0.01) {
@@ -462,8 +481,9 @@ function play() {
   audioSync(true)
   raf = requestAnimationFrame(tick)
 }
-function seek(t: number) {
+function seek(t: number, cover = false) {
   pause()
+  openingCover = cover
   cameraEdge.value = null
   time.value = Math.max(0, Math.min(t, length.value))
   index.value = position(project.value, time.value).index
@@ -472,7 +492,9 @@ function seek(t: number) {
 }
 function choose(i: number) {
   selectedObject.value = ''
-  seek(project.value.clips.slice(0, i).reduce((a, c) => a + c.duration, 0) + 0.001)
+  const c = project.value.clips[i]
+  const start = project.value.clips.slice(0, i).reduce((a, b) => a + b.duration, 0)
+  seek(start + 0.001, !!c?.reveal)
 }
 function openBoard() {
   pause()
@@ -501,6 +523,15 @@ function showCamera(edge: 'start' | 'end') {
   audioSync()
   void repaint()
 }
+let previewOpening = false
+function playOpening() {
+  if (playing.value) return pause()
+  seek(project.value.clips.slice(0, index.value).reduce((n, c) => n + c.duration, 0))
+  previewUntil = Math.min(length.value, time.value + current.value.duration + 0.7)
+  play()
+  previewClip.value = true
+  previewOpening = true
+}
 function previewMotion() {
   if (previewClip.value) {
     pause()
@@ -515,7 +546,7 @@ function resetCamera() {
   if (current.value.card) return
   remember()
   const c = current.value
-  Object.assign(c, { angle: 0, zoom: 1, tilt: 0, focus: 'body', turns: 0, movement: 'still' })
+  Object.assign(c, { angle: 0, zoom: 1, tilt: 0, focus: 'body', movement: 'still' })
   delete c.destination
   delete c.segment
   showCamera('start')
@@ -541,7 +572,7 @@ function add(c?: Clip) {
     return
   }
   remember()
-  const n = project.value.clips.length
+  const n = project.value.clips.filter((x) => !x.card).length
   const next: Clip = c ? JSON.parse(JSON.stringify(c)) : outfit(n)
   next.id = crypto.randomUUID()
   if (c) next.title = (next.title + ' · copy').slice(0, 44)
@@ -551,11 +582,13 @@ function add(c?: Clip) {
 }
 function erase() {
   remember()
+  const label =
+    current.value.card === 'intro' ? 'Intro' : current.value.card === 'outro' ? 'End screen' : 'Outfit'
   if (project.value.clips.length === 1) project.value.clips = [outfit()]
   else removeClip(project.value, index.value)
   choose(Math.min(index.value, project.value.clips.length - 1))
   remember()
-  notify('Outfit deleted. Use Undo to restore it.')
+  notify(label + ' deleted. Use Undo to restore it.')
 }
 function move(from: number, to: number) {
   if (from < 0 || to < 0 || to >= project.value.clips.length || from === to) return
@@ -625,6 +658,7 @@ function split() {
   remember()
 }
 function down(e: PointerEvent) {
+  if (current.value.card) return
   pause()
   stage.value!.setPointerCapture(e.pointerId)
   dragOrigin = e.clientX
@@ -639,7 +673,14 @@ function turn(e: PointerEvent) {
 function openPanel(p: string) {
   mobile.value = p
   if (p !== 'library') panel.value = p
-  if (p === 'camera' && !current.value.card && !playing.value && !cameraEdge.value) showCamera('start')
+  if (
+    p === 'camera' &&
+    scenePanel.value === 'camera' &&
+    !current.value.card &&
+    !playing.value &&
+    !cameraEdge.value
+  )
+    showCamera('start')
   if (innerWidth <= 860)
     nextTick(() =>
       document.querySelector('.editgrid .isMobile')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
@@ -658,11 +699,6 @@ function skinTone(hex: string) {
   Object.assign(current.value, { skin: hex, arms: hex, top: hex, pants: hex })
   remember()
 }
-function setBackdrop(hex: string) {
-  remember()
-  current.value.bg = hex
-  remember()
-}
 function removeItem(i: number) {
   remember()
   current.value.items.splice(i, 1)
@@ -675,24 +711,51 @@ function resetFit() {
   Object.assign(editable.value, { y: 0, z: 0, angle: 0, scale: 1 })
   remember()
 }
+const hasOpening = computed(() => project.value.clips.some((c) => c.card === 'intro'))
+const nextOutfit = computed(() => leadOutfit(project.value.clips, index.value))
+const scenePanel = ref<'background' | 'camera'>('background')
+function editOutfit() {
+  const target = nextOutfit.value
+  if (target) choose(project.value.clips.indexOf(target))
+  else add()
+  openPanel('style')
+}
 function titleCard(type: 'intro' | 'outro') {
+  if (type === 'intro' && hasOpening.value) {
+    choose(project.value.clips.findIndex((c) => c.card === 'intro'))
+    return
+  }
   if (project.value.clips.length >= 60) {
     notify('Maximum of 60 shots per project.', true)
     return
   }
   remember()
   const at = type === 'intro' ? 0 : project.value.clips.length
-  project.value.clips.splice(at, 0, card(type, group.groupName, group.icon))
+  project.value.clips.splice(at, 0, type === 'intro' ? intro() : card(type, group.groupName, group.icon))
   choose(at)
   remember()
-  openPanel('text')
+  if (innerWidth <= 860)
+    nextTick(() =>
+      document.querySelector('.editgrid .inspector')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
+    )
 }
+function upgradeIntro() {
+  const c = current.value
+  remember()
+  Object.assign(c, intro(c.picture), { id: c.id })
+  delete c.segment
+  choose(index.value)
+  remember()
+}
+const pictureBusy = ref(false)
 let pictureRevision = 0
 async function picture(input: HTMLInputElement) {
   const f = input.files?.[0],
     c = current.value
   input.value = ''
   if (!f) return
+  pause()
+  pictureBusy.value = true
   const request = ++pictureRevision
   const original = c.picture
   try {
@@ -700,9 +763,14 @@ async function picture(input: HTMLInputElement) {
     if (request !== pictureRevision || disposed) return
     if (c.picture !== original || !project.value.clips.includes(c))
       throw Error('The card changed while loading the photo.')
+    remember()
     c.picture = url
+    remember()
+    if (c.reveal && c === current.value) choose(index.value)
   } catch (e) {
     notify(e)
+  } finally {
+    if (request === pictureRevision) pictureBusy.value = false
   }
 }
 function duplicateToAll() {
@@ -1444,7 +1512,7 @@ onUnmounted(() => {
         <button @click="save()" :disabled="saving">
           <LoaderCircle v-if="saving" class="spin" /><Save v-else />Save
         </button>
-        <button class="primary" @click="startExport" :disabled="!!failure || adding">
+        <button class="primary" @click="startExport" :disabled="!!failure || adding || pictureBusy">
           <Download />Export
         </button>
       </div>
@@ -1480,13 +1548,25 @@ onUnmounted(() => {
       <button v-else :disabled="saving" @click="save(true, true)">Save Copy</button>
     </div>
     <div class="editgrid">
-      <section class="library card stack" :class="{ isMobile: mobile === 'library' }">
-        <div class="row between">
-          <h2>Roblox items</h2>
-          <span class="tag gray">R6</span>
-        </div>
-        <p v-if="current.card" class="muted">Select an outfit to add items.</p>
+      <section class="library card stack" :class="{ isMobile: mobile === 'library' && !current.card }">
+        <template v-if="current.card">
+          <div class="row between">
+            <h2>{{ current.card === 'intro' ? 'Intro' : 'End screen' }}</h2>
+            <span class="tag gray">{{ current.duration }} s</span>
+          </div>
+          <div class="card-summary stack tight" v-if="current.reveal">
+            <FilmIcon />
+            <b>First outfit</b>
+            <span class="truncate">{{ nextOutfit?.title || 'No outfit selected' }}</span>
+            <small>Changes to this outfit appear in the blurred preview.</small>
+          </div>
+          <button @click="editOutfit"><Shirt />{{ nextOutfit ? 'Edit outfit' : 'Add outfit' }}</button>
+        </template>
         <template v-else>
+          <div class="row between">
+            <h2>Roblox items</h2>
+            <span class="tag gray">R6</span>
+          </div>
           <form class="row url" @submit.prevent="importItem()">
             <input
               v-model="link"
@@ -1504,17 +1584,14 @@ onUnmounted(() => {
               <LoaderCircle v-if="adding" class="spin" /><Plus v-else />
             </button>
           </form>
-          <small v-if="adding" role="status" class="truncate">Loading · {{ progressImport }}</small>
+          <small v-if="adding" role="status" class="truncate">Fitting {{ progressImport }} on R6…</small>
           <div class="warn issues" v-if="editorErr">
             <div class="row between">
               <b>{{ editorErr }}</b><button class="plain" @click="editorErr = ''"><X /></button>
             </div>
             <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
-            <button v-if="failures.length && !profile.keys.catalog" @click="configureKey('catalog')">
-              Roblox access
-            </button>
           </div>
-          <small>Paste several links or IDs separated by spaces to add them together.</small>
+          <small>Separate multiple IDs or links with spaces.</small>
           <div class="worn-list stack tight">
             <h3>Wearing</h3>
             <div
@@ -1523,7 +1600,7 @@ onUnmounted(() => {
               "
               class="wear-empty"
             >
-              <Shirt /><b>No items yet</b><small>Add a Roblox item above to try it on.</small>
+              <Shirt /><b>No items yet</b><small>Add hair, clothing or accessories.</small>
             </div>
             <template v-for="[layer, label] of layers" :key="layer">
               <div class="row worn" v-if="current.clothing?.[layer]">
@@ -1700,8 +1777,8 @@ onUnmounted(() => {
           />
         </section>
       </Teleport>
-      <section class="inspector card stack" :class="{ isMobile: mobile !== 'library' }">
-        <div class="toolsnav">
+      <section class="inspector card stack" :class="{ isMobile: mobile !== 'library' || !!current.card }">
+        <div class="toolsnav" v-if="!current.card">
           <button
             v-for="t in tabs"
             :key="t.key"
@@ -1711,8 +1788,71 @@ onUnmounted(() => {
             <component :is="t.icon" />{{ t.label }}
           </button>
         </div>
-        <div class="stack" v-if="current.card && panel !== 'sound'">
+        <div class="stack intro-form" v-if="current.reveal">
+          <div class="row between">
+            <button class="return-outfit icon" title="Return to outfit" @click="editOutfit">
+              <ArrowLeft />
+            </button>
+            <h3 class="grow">Intro</h3>
+            <button type="button" class="try-intro" @click="playOpening" :disabled="pictureBusy">
+              <Pause v-if="playing" /><Play v-else />{{ playing ? 'Pause' : 'Preview intro' }}
+            </button>
+          </div>
+          <label class="logo-input" :class="{ filled: current.picture }">
+            <LoaderCircle v-if="pictureBusy" class="spin" />
+            <img v-else-if="current.picture" :src="current.picture" alt="Intro logo" />
+            <ImageIcon v-else />
+            <strong>{{
+              pictureBusy ? 'Uploading…' : current.picture ? 'Replace logo' : 'Add anime logo'
+            }}</strong>
+            <small v-if="!current.picture">Transparent PNG, JPG or WebP</small>
+            <input
+              aria-label="Intro logo"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              :disabled="pictureBusy"
+              @change="picture($event.target as HTMLInputElement)"
+            />
+          </label>
+          <div class="row between logo-actions">
+            <button
+              class="plain"
+              v-if="group.icon && current.picture !== group.icon"
+              :disabled="pictureBusy"
+              @click="
+                () => {
+                  current.picture = group.icon
+                  choose(index)
+                }
+              "
+            >
+              Use group icon
+            </button>
+            <button
+              class="plain"
+              v-if="current.picture"
+              :disabled="pictureBusy"
+              @click="current.picture = ''"
+            >
+              Remove logo
+            </button>
+          </div>
+          <label
+            >Intro title<input class="code-field" v-model="current.text" maxlength="60" placeholder="OUTFITS"
+          /></label>
+          <small v-if="current.picture"
+            >Your logo rises over the blurred outfit, then cuts to the full look.</small
+          >
+          <small v-else>Add a logo to animate it or keep a title-only intro.</small>
+          <button class="primary" @click="editOutfit">
+            <ArrowRight />{{ nextOutfit ? 'Back to outfit' : 'Add outfit' }}
+          </button>
+          <button class="plain danger" @click="erase"><Trash2 />Remove intro</button>
+        </div>
+        <div class="stack" v-else-if="current.card">
+          <button @click="editOutfit"><ArrowLeft />Back to outfit</button>
           <h3>{{ current.card === 'intro' ? 'Introduction' : 'End screen' }}</h3>
+          <button v-if="current.card === 'intro'" @click="upgradeIntro"><FilmIcon />Use blurred intro</button>
           <label>Title<input maxlength="60" v-model="current.text" /></label>
           <label>Subtitle<input maxlength="90" v-model="current.subtitle" /></label>
           <label>Text<input type="color" v-model="current.ink" /></label>
@@ -1768,8 +1908,18 @@ onUnmounted(() => {
           <div class="row between">
             <b>Skin tone</b><HexField label="Skin tone" :value="current.skin" @change="skinTone" />
           </div>
-          <StudioColors v-if="!current.backdrop" :clip="current" @set="setBackdrop" />
-          <button v-else type="button" @click="openPanel('camera')">Edit background image</button>
+          <hr class="panel-rule" />
+          <div class="row between">
+            <h3>Opening</h3>
+            <span v-if="hasOpening" class="tag">Added</span>
+          </div>
+          <button class="intro-link" @click="titleCard('intro')">
+            <FilmIcon /><span class="grow"
+              >{{ hasOpening ? 'Edit intro' : 'Add intro' }}<small>Logo over a blurred outfit</small></span
+            ><ChevronRight />
+          </button>
+        </div>
+        <div class="stack" v-else-if="panel === 'motion'">
           <MotionPicker
             :clip="current"
             :playing="previewClip"
@@ -1777,21 +1927,29 @@ onUnmounted(() => {
             @pause="pause"
             @preview="previewMotion"
           />
-          <button v-if="project.clips.length > 1" @click="duplicateToAll">
+          <button v-if="severalOutfits" @click="duplicateToAll">
             Apply timing and motion to all outfits
           </button>
         </div>
-        <CameraControls
-          v-else-if="panel === 'camera'"
-          :clip="current"
-          :edge="cameraEdge"
-          :preview="previewClip"
-          @mark="remember"
-          @show="showCamera"
-          @play="previewMotion"
-          @copy="applyCameras"
-        >
+        <div class="stack" v-else-if="panel === 'camera'">
+          <div class="tabs scene-tabs" role="group" aria-label="Scene settings">
+            <button :class="{ active: scenePanel === 'background' }" @click="scenePanel = 'background'">
+              <ImageIcon />Backdrop
+            </button>
+            <button
+              :class="{ active: scenePanel === 'camera' }"
+              @click="
+                () => {
+                  scenePanel = 'camera'
+                  showCamera('start')
+                }
+              "
+            >
+              <Camera />Camera
+            </button>
+          </div>
           <BackdropControls
+            v-if="scenePanel === 'background'"
             :clip="current"
             :format="project.format"
             :multiple="severalOutfits"
@@ -1799,11 +1957,26 @@ onUnmounted(() => {
             @pause="pause"
             @batch="applyBackdrops"
           />
-        </CameraControls>
+          <CameraControls
+            v-else
+            :clip="current"
+            :edge="cameraEdge"
+            :preview="previewClip"
+            @mark="remember"
+            @show="showCamera"
+            @play="previewMotion"
+            @copy="applyCameras"
+          />
+        </div>
         <div class="stack" v-else-if="panel === 'text'">
+          <h3>Outfit details</h3>
           <div class="fields">
             <label
-              >Outfit code<input v-model.trim="current.code" maxlength="24" placeholder="e.g. BE1AED"
+              >Outfit code<input
+                class="code-field"
+                v-model.trim="current.code"
+                maxlength="24"
+                placeholder="e.g. BE1AED"
             /></label>
             <label
               >Price in Robux<input
@@ -1848,10 +2021,7 @@ onUnmounted(() => {
           <button class="ghost danger" v-if="current.text" @click="current.text = ''">
             <Trash2 /> Clear Text
           </button>
-          <div class="fields">
-            <button @click="titleCard('intro')"><Plus />Intro</button
-            ><button @click="titleCard('outro')"><Plus />End screen</button>
-          </div>
+          <button @click="titleCard('outro')"><Plus />End screen</button>
         </div>
         <div class="stack" v-else>
           <h3>Audio track</h3>
@@ -1892,7 +2062,7 @@ onUnmounted(() => {
                 "
             /></label>
             <label
-              >Audio fondue · {{ project.audio.fade ?? 0.3 }} s<input
+              >Audio fade · {{ project.audio.fade ?? 0.3 }} s<input
                 type="range"
                 min="0"
                 max="3"
@@ -1900,7 +2070,7 @@ onUnmounted(() => {
                 v-model.number="project.audio.fade"
                 @input="audioSync()"
             /></label>
-            <small>The loop track if it is shorter than edit.</small>
+            <small>Short tracks loop to match the video.</small>
             <button
               :disabled="audioBusy"
               @click="
@@ -1910,7 +2080,7 @@ onUnmounted(() => {
                 }
               "
             >
-              <Music2 /> Rhythming
+              <Music2 /> Sync to beat
             </button>
             <button
               class="ghost danger"
@@ -1926,7 +2096,7 @@ onUnmounted(() => {
           </template>
         </div>
       </section>
-      <div class="mobiletools toolsnav card">
+      <div v-if="!current.card" class="mobiletools toolsnav card">
         <button :class="{ active: mobile === 'library' }" @click="openPanel('library')"><Box />Items</button>
         <button
           v-for="t in tabs"
@@ -1948,7 +2118,7 @@ onUnmounted(() => {
               :disabled="adding || rendering"
               @click="openBoard"
             >
-              <LayoutGrid />Outfits <span class="tag gray">{{ project.clips.length }}</span>
+              <LayoutGrid />Timeline <span class="tag gray">{{ project.clips.length }}</span>
             </button>
           </h2>
           <div class="row controls">
@@ -1970,6 +2140,15 @@ onUnmounted(() => {
         </div>
         <div class="strip" ref="strip">
           <button
+            v-if="!hasOpening"
+            class="plustile intro-tile"
+            aria-label="Add video intro"
+            :disabled="adding"
+            @click="titleCard('intro')"
+          >
+            <FilmIcon />Intro
+          </button>
+          <button
             v-for="(c, i) in project.clips"
             :class="{ selected: index === i }"
             :key="c.id"
@@ -1981,7 +2160,8 @@ onUnmounted(() => {
             @click="choose(i)"
             :style="{ '--tint': c.bg, width: Math.min(270, 148 + 12 * c.duration) + 'px' }"
           >
-            <img v-if="displayItem(c)" class="thumb" :src="displayItem(c)" /><span v-else class="shirt"
+            <span v-if="c.reveal && !c.picture" class="shirt"><FilmIcon /></span>
+            <img v-else-if="displayItem(c)" class="thumb" :src="displayItem(c)" /><span v-else class="shirt"
               ><Shirt :fill="c.top" :color="c.top"
             /></span>
             <span class="grow truncate"
@@ -1989,7 +2169,13 @@ onUnmounted(() => {
               }}<small
                 >{{ c.duration }} s ·
                 {{
-                  c.card ? 'Title' : c.movement === 'path' ? 'Path' : angles.find((a) => a[0] === c.pose)?.[1]
+                  c.reveal
+                    ? 'Reveal'
+                    : c.card
+                      ? 'Title'
+                      : c.movement === 'path'
+                        ? 'Path'
+                        : angles.find((a) => a[0] === c.pose)?.[1]
                 }}</small
               ></span
             >
@@ -2024,7 +2210,7 @@ onUnmounted(() => {
             title="Split or trim shot"
             :aria-expanded="cutting"
             @click="startCut"
-            :disabled="current.duration < 1"
+            :disabled="current.duration < 1 || current.reveal"
           >
             <Scissors />Split
           </button>
@@ -2284,6 +2470,126 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+@media (min-width: 861px) {
+  .return-outfit {
+    display: none;
+  }
+}
+.panel-rule {
+  border: 0;
+  border-top: 1px solid var(--border);
+  width: 100%;
+  margin: 3px 0;
+}
+.intro-link {
+  padding: 14px;
+  text-align: left;
+  gap: 12px;
+  background: var(--raised);
+}
+.intro-link svg,
+.card-summary svg,
+.try-intro svg {
+  color: var(--purple);
+}
+.intro-link small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 450;
+}
+.scene-tabs button {
+  flex: 1;
+}
+.intro-form {
+  gap: 14px;
+}
+.try-intro {
+  padding: 8px 11px;
+  font-size: 12px;
+}
+.logo-input,
+.card-summary {
+  background: #14141c;
+  position: relative;
+  border: 1px dashed #524a71;
+  border-radius: 14px;
+  min-height: 145px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 7px;
+}
+.logo-input {
+  cursor: pointer;
+}
+.logo-input:focus-within,
+.logo-input:hover {
+  background: var(--light);
+  border-color: var(--purple);
+}
+.logo-input svg,
+.card-summary svg {
+  width: 27px;
+  height: 27px;
+  color: var(--purple);
+}
+.logo-input strong {
+  color: #dfd7ff;
+  font-size: 14px;
+}
+.logo-input input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.logo-input img {
+  width: 100%;
+  height: 100px;
+  object-fit: contain;
+}
+.logo-actions {
+  margin-top: -9px;
+  min-height: 0;
+}
+.logo-actions:empty {
+  display: none;
+}
+.logo-actions button {
+  color: var(--purple);
+  font-size: 12px;
+  min-height: 28px;
+}
+.code-field {
+  font-family: OutfitDisplay, sans-serif;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+.code-field::placeholder {
+  font-family: DM, sans-serif;
+  font-weight: 450;
+}
+.strip .intro-tile {
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.inspector .toolsnav button,
+.mobiletools.toolsnav button {
+  padding-inline: 1px;
+  min-width: 0;
+}
+@media (max-width: 370px) {
+  .mobiletools.toolsnav button {
+    font-size: 10px;
+  }
+}
+
 .video-access {
   min-height: 30px;
   border: 0;
@@ -2754,6 +3060,18 @@ video {
   .inspector select {
     font-size: 12px;
     padding: 7px;
+  }
+}
+@media (min-width: 861px) and (max-width: 960px) {
+  .monitorTop {
+    gap: 4px;
+  }
+  .monitorTop .icon {
+    width: 30px;
+  }
+  .formats button {
+    min-width: 35px;
+    padding: 6px 8px;
   }
 }
 @media (max-width: 860px) {

@@ -1,4 +1,4 @@
-import { clip, type Clip } from './film'
+import { outfit, type Clip } from './film'
 
 export type Board = { clips: Clip[]; selected: string[]; focus: string }
 export type Adjustment = {
@@ -58,7 +58,7 @@ export function organize(state: Board, action: Operation): Board {
       }
     }
     case 'delete': {
-      if (!free.length) free.push(clip())
+      if (!free.length) free.push(outfit())
       const i = state.clips.indexOf(chosen[0])
       const next = free[Math.min(i, free.length - 1)]
       return { clips: free, selected: [], focus: next.id }
@@ -72,7 +72,11 @@ export function organize(state: Board, action: Operation): Board {
         const next = { ...c }
         if (duration !== undefined) next.duration = +duration.toFixed(1)
         if (transition) next.transition = transition
-        if (pose && !next.card) next.pose = pose
+        if (pose && !next.card) {
+          if (pose === 'spin') next.turns = 0
+          else if (next.pose === 'spin') next.turns = 1
+          next.pose = pose
+        }
         return next
       })
       return { clips, selected: [...ids], focus }
@@ -88,6 +92,7 @@ export function sameClips(a: Clip[], b: Clip[]) {
         (c.id === b[i].id &&
           c.duration === b[i].duration &&
           c.pose === b[i].pose &&
+          c.turns === b[i].turns &&
           c.transition === b[i].transition),
     )
   )

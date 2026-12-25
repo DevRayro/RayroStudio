@@ -153,6 +153,7 @@ export function validateFilm(value: unknown): asserts value is Film {
       reason,
     )
     check(!c.card || ['intro', 'outro'].includes(c.card), reason)
+    check(c.reveal === undefined || (c.reveal === true && c.card === 'intro'), reason)
     if (c.backdrop !== undefined) {
       const b = c.backdrop
       check(

@@ -60,7 +60,7 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
     )
     response = await retrieve(guardCDN(info.location))
   }
-  check(response.ok, 'Access to the file refused by Roblox. Check the key and read rights.', 403)
+  check(response.ok, 'Roblox hasn’t made this file available to this profile.', 403)
   const bytes = await collect(response)
   const sample = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength))
   if (sample[0] === 31 && sample[1] === 139) {

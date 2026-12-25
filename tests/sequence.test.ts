@@ -57,7 +57,7 @@ it('keeps the selected rig and clothing in each independent shot, with only the 
   expect(start).toBe(0)
   expect(clips).toHaveLength(5)
   const shots = clips.slice(1, 4)
-  expect(clips[0]).toMatchObject({ card: 'intro', text: 'Studio' })
+  expect(clips[0]).toMatchObject({ card: 'intro', text: 'OUTFITS', reveal: true })
   expect(clips[4]).toMatchObject({ card: 'outro', text: 'Studio' })
   expect(shots.map((c) => c.items.map((x) => x.id))).toEqual([['21'], ['22'], ['23']])
   expect(shots.map((c) => [c.showPrice, priceFor(c)])).toEqual([

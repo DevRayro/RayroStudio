@@ -23,7 +23,11 @@ async function start(params: Ticket) {
   if (videoProblem(plan)) throw Error('invalid settings')
   engine = new Renderer(document.querySelector('canvas')!)
   engine.resize(width, height)
-  await Promise.all([document.fonts.load('800 32px Manrope'), document.fonts.load('600 20px DM')])
+  await Promise.all([
+    document.fonts.load('900 32px OutfitDisplay'),
+    document.fonts.load('800 32px Manrope'),
+    document.fonts.load('600 20px DM'),
+  ])
   await document.fonts.ready
   track = await mixAudio(film)
   return { width, height, frames: Math.ceil(seconds * fps), fps, samples: track?.length || 0 }

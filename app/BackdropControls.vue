@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue'
-import StudioColors from './StudioColors.vue'
+import HexField from './HexField.vue'
 import { ImagePlus, Trash2, RotateCcw, Copy, LoaderCircle } from '@lucide/vue'
 import { file, fileUrl, notify, profile } from './state'
 import { backdropPng } from './mesh'
@@ -123,7 +123,10 @@ function nudge(e: KeyboardEvent) {
         </select></label
       >
     </div>
-    <StudioColors v-if="!b" :clip="clip" @set="(value) => commit(() => (clip.bg = value))" />
+    <div v-if="!b" class="row between">
+      <b>Color</b
+      ><HexField label="Backdrop" :value="clip.bg" @change="(value) => commit(() => (clip.bg = value))" />
+    </div>
     <template v-else>
       <div class="row between">
         <strong>Background image</strong>

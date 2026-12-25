@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, reactive, watch, type Ref } from 'vue'
-import { size, type Film } from './film'
+import { leadOutfit, size, type Film } from './film'
 import type { timeline } from './board'
 import { Renderer } from './renderer'
 
@@ -21,7 +21,17 @@ export function boardThumbs(
   let unavailable = false
   type Row = ReturnType<typeof timeline>[number]
   // These are the only visual attributes modified inside the organizer.
-  const key = ({ c, time }: Row) => [c.id, c.pose, c.duration, c.transition, time].join(':')
+  const clips = () => rows.value.map((row) => row.c)
+  const key = ({ c, time, index }: Row) =>
+    [
+      c.id,
+      c.pose,
+      c.turns,
+      c.duration,
+      c.transition,
+      time,
+      c.reveal ? JSON.stringify(leadOutfit(clips(), index)) : '',
+    ].join(':')
   function remove(id: string) {
     if (pictures[id]) URL.revokeObjectURL(pictures[id])
     delete pictures[id]
@@ -54,9 +64,8 @@ export function boardThumbs(
           return
         }
       }
-      await renderer.prepare(target.c)
+      await renderer.present(clips(), target.index, target.c.reveal ? 0.65 : 0.5, target.time)
       if (!alive || keys.get(id) !== token) return
-      renderer.render(target.c, 0.5, target.time)
       const result = await new Promise<Blob | null>((resolve) =>
         renderer!.canvas.toBlob(resolve, 'image/jpeg', 0.9),
       )

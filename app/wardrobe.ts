@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { imageReference, model } from './rbxm'
+import { imageReference, model, type Node } from './rbxm'
 import { describe } from './fit'
 import { file, profile } from './state'
 import { makeTexture, loadImage, png } from './mesh'
@@ -41,8 +41,36 @@ async function image(id: string) {
     URL.revokeObjectURL(src)
   }
 }
+// The server returns either a readable catalogue model, or just its validated
+// fitting data from the Roblox engine. Meshes and images use normal asset reads.
+const wearables = new Map<string, Promise<Node[]>>()
+async function wearable(id: string) {
+  const pid = profile.value.id
+  const key = pid + ':' + id
+  const cached = wearables.get(key)
+  if (cached) return cached
+  const pending = fetch('/api/wearable?p=' + pid, {
+    method: 'POST',
+    headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+    redirect: 'error',
+  }).then(async (r) => {
+    if (!r.ok) {
+      const body = (await r.json().catch(() => ({}))) as { error?: string }
+      throw Error(body.error || 'Roblox could not load this item.')
+    }
+    if (r.headers.get('Content-Type')?.startsWith('application/json')) return (await r.json()) as Node[]
+    return model(await r.arrayBuffer())
+  })
+  wearables.set(key, pending)
+  pending.catch(() => {
+    if (wearables.get(key) === pending) wearables.delete(key)
+  })
+  if (wearables.size > 40) wearables.delete(wearables.keys().next().value!)
+  return pending
+}
 export async function clothingPng(p: Product) {
-  const id = imageReference(model(await source(p.id)), p.kind)
+  const id = imageReference(await wearable(p.id), p.kind)
   const raw = await source(id)
   const type = new DataView(raw).getUint16(0)
   const fileType = type === 0x8950 ? 'image/png' : type === 0xffd8 ? 'image/jpeg' : 'image/webp'
@@ -55,7 +83,7 @@ export async function clothing(p: Product, pid: string) {
 
 export { describe } from './fit'
 export async function inspect(id: string) {
-  return describe(model(await source(id)))
+  return describe(await wearable(id))
 }
 
 export async function mounted(item: EditItem) {

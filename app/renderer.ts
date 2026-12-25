@@ -7,7 +7,8 @@ import { slate, details } from './captions'
 import { accessory } from './character'
 import { baseModel, disposeTree, loadImage, getBytes } from './mesh'
 import { fileUrl, textureUrl } from './state'
-import { position, total, size, priceFor, type Film, type Clip } from './film'
+import { IntroLayer } from './intro'
+import { leadOutfit, position, total, size, priceFor, type Film, type Clip } from './film'
 type Frame = {
   box: T.Box3
   actor: Awaited<ReturnType<typeof avatar>>
@@ -32,6 +33,11 @@ function key(c: Clip) {
   ])
 }
 export class Renderer {
+  private opening = new IntroLayer()
+  private ready = Promise.all([
+    document.fonts.load('900 32px OutfitDisplay'),
+    document.fonts.load('800 32px Manrope'),
+  ])
   private gl: T.WebGLRenderer
   private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.05, 60)
   private scene = new T.Scene()
@@ -62,8 +68,10 @@ export class Renderer {
     this.canvas.height = this.height = h
     this.gl.setSize(w, h, false)
   }
-  has(c: Clip) {
-    return this.cache.has(key(c))
+  has(clips: Clip[], index: number) {
+    const c = clips[index]
+    const scene = c.reveal ? leadOutfit(clips, index) : c
+    return !!scene && this.cache.has(key(scene)) && (!c.reveal || this.opening.has(c.picture))
   }
   async prepare(c: Clip) {
     const stamp = key(c),
@@ -119,7 +127,7 @@ export class Renderer {
       this.cache.delete(first[0])
     }
   }
-  render(c: Clip, f: number, t: number, showFraming = false) {
+  render(c: Clip, f: number, t: number, showFraming = false, behindIntro = false) {
     if (!this.outfit) return
     const { actor, poster, background, box } = this.outfit
     const ctx = this.ctx,
@@ -253,7 +261,7 @@ export class Renderer {
         ctx.drawImage(poster, x + 0.02 * u, y + 0.02 * u, s - 0.04 * u, s - 0.04 * u)
         ctx.restore()
       }
-      if (c.text) {
+      if (c.text && !behindIntro) {
         const x = w / 2,
           y =
             h *
@@ -276,7 +284,7 @@ export class Renderer {
         ctx.fillText(c.text, x, y, 0.88 * w)
         ctx.restore()
       }
-      details(ctx, c)
+      details(ctx, c, behindIntro)
     }
     if (!showFraming && edge < 0.18 && c.transition !== 'cut') {
       const a = 1 - edge / 0.18
@@ -289,10 +297,28 @@ export class Renderer {
     }
     ctx.restore()
   }
+  async present(clips: Clip[], index: number, fraction: number, time: number, framing = false) {
+    const card = clips[index]
+    const opening = card.reveal && card.card === 'intro'
+    const scene = opening
+      ? leadOutfit(clips, index) || { ...card, card: undefined, picture: '', text: '' }
+      : card
+    const preparation = this.prepare(scene)
+    const token = this.revision
+    const [, , picture] = await Promise.all([
+      preparation,
+      this.ready,
+      opening ? this.opening.load(card.picture) : undefined,
+    ])
+    if (token !== this.revision) return
+    if (opening) {
+      const { progress } = motionTime(card, fraction)
+      this.opening.draw(this.ctx, card, progress, picture, scene, () => this.render(scene, 0, 0, true, true))
+    } else this.render(scene, fraction, time, framing)
+  }
   async frame(film: Film, time: number) {
-    const { c, fraction } = position(film, time)
-    await this.prepare(c)
-    this.render(c, fraction, time)
+    const { index, fraction } = position(film, time)
+    await this.present(film.clips, index, fraction, time)
   }
   release() {
     this.revision++

@@ -34,7 +34,8 @@ for (const engine of [chromium, webkit]) {
   }
   const headers = { Origin: host, 'X-Rayro': 'studio' }
   let docs = [],
-    delayed = 0
+    delayed = 0,
+    introImage = ''
   try {
     const response = await page.request.post(host + '/api/login', {
       headers,
@@ -54,7 +55,14 @@ for (const engine of [chromium, webkit]) {
         docs = [saved, ...docs.filter((x) => x.id !== saved.id)]
         return route.fulfill({ json: saved })
       }
+      if (req.method() === 'POST' && /^\/api\/file\/[a-f0-9-]{36}$/.test(path)) {
+        introImage = path
+        return route.fulfill({ json: { id: path.slice(10) } })
+      }
+      if (req.method() === 'POST' && path === '/api/media-match') return route.fulfill({ json: { id: null } })
       if (req.method() !== 'GET') return route.abort()
+      if (path === introImage)
+        return route.fulfill({ contentType: 'image/png', body: readFileSync('public/rayro-512.png') })
       if (path === '/api/file/template-mesh') {
         delayed++
         await delay(1450)
@@ -64,7 +72,7 @@ for (const engine of [chromium, webkit]) {
     await page.goto(host + '/#video')
     await canvas.waitFor()
     await page.waitForFunction(() => document.querySelector('.stage canvas')?.toDataURL().length > 22000)
-    if (phone) await button('Outfit').click()
+    if (phone) await button('Avatar').click()
     const normal = await image()
     assert.deepEqual(await page.locator('.torso .tabs button').allTextContents(), ['Normal', 'Girl', 'Woman'])
     await button('Woman').click()
@@ -82,6 +90,38 @@ for (const engine of [chromium, webkit]) {
     assert(girl === (await image()), 'Resized preview changed the outfit')
     await button('Normal').click()
     assert(normal === (await image()), 'Reset did not restore Normal')
+    await button('Motion').click()
+    const turn = page.getByRole('checkbox', { name: 'Turn 360°' })
+    assert(await turn.isChecked())
+    await button('Still').click()
+    assert(await turn.isChecked())
+    await button('R6 idle').click()
+    await button('Scene').click()
+    assert(await page.getByLabel('Backdrop hex').isVisible())
+    assert.equal(await page.locator('.swatches').count(), 0)
+    await button('Text').click()
+    await page.getByPlaceholder('e.g. BE1AED').fill('BE1AED')
+    const withCode = await image()
+    assert(withCode !== normal)
+    await button('Add video intro').click()
+    await page.getByLabel('Intro logo', { exact: true }).setInputFiles('public/rayro-512.png')
+    await page.locator('.logo-input img').waitFor()
+    const frameAt = async (t) => {
+      await page.getByLabel('Playback position').evaluate((slider, value) => {
+        slider.value = String(value)
+        slider.dispatchEvent(new Event('input', { bubbles: true }))
+      }, t)
+      return image()
+    }
+    const start = await frameAt(0)
+    const rise = await frameAt(0.55)
+    const title = await frameAt(1.25)
+    assert.equal(new Set([start, rise, title, withCode]).size, 4)
+    assert(title === (await frameAt(2.05)), 'Intro should hold its last frame')
+    assert(withCode === (await frameAt(2.1)), 'Intro must reveal the same outfit')
+    await page.locator('.strip button[draggable]').first().click()
+    await button('Remove intro').click()
+    assert.equal(await page.locator('.strip button[draggable]').count(), 1)
     await page.getByTitle('Duplicate outfit').click()
     await page.getByTitle('Delete outfit').click()
     assert.equal(await page.locator('.strip button[draggable]').count(), 1)
@@ -129,7 +169,7 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(errors, [])
     console.log(
       engine.name(),
-      '· 3 R6, agrandissement, suppression, annulation et lecture ralentie vérifiés.',
+      '· 3 R6, rotation, intro, code, agrandissement, suppression, annulation et lecture ralentie vérifiés.',
     )
   } finally {
     await page.request.post(host + '/api/logout', { headers, data: {}, maxRedirects: 0 }).catch(() => {})

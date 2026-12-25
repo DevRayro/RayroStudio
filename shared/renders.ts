@@ -31,8 +31,20 @@ export const exportLimit = 3
 export const videoDuration = 90
 export const activeExport = (v: VideoJob) => v.phase !== 'ready' && v.phase !== 'error'
 
+export const riseEnd = 1 / 2.1
+export function logoBox(w: number, h: number, sourceW: number, sourceH: number, progress: number) {
+  const p = Math.min(1, Math.max(0, progress / riseEnd))
+  const start = Math.min(w / sourceW, (h * 0.83) / sourceH)
+  const end = Math.min((w * 0.8) / sourceW, (h * 0.39) / sourceH)
+  const scale = start + (end - start) * p
+  const width = sourceW * scale,
+    height = sourceH * scale
+  return { x: (w - width) / 2, y: (0.5 - p * 0.279) * h - height / 2, width, height }
+}
+
 export function frozen(c: Clip, fraction: number) {
-  const { elapsed, edge } = motionTime(c, fraction)
+  const { elapsed, edge, progress } = motionTime(c, fraction)
+  if (c.reveal) return progress >= riseEnd
   const steady = c.card ? elapsed >= 0.52 : c.pose === 'static' && !c.turns && c.movement === 'still'
   return steady && (c.transition === 'cut' || edge >= 0.18)
 }

@@ -38,7 +38,7 @@ function update(p: Partial<Clip>) {
 }
 function pose(value: Clip['pose']) {
   const old = props.clip.pose
-  update({ pose: value, ...(value === 'spin' || value === 'static' || old === 'spin' ? { turns: 0 } : {}) })
+  update({ pose: value, ...(value === 'spin' ? { turns: 0 } : old === 'spin' ? { turns: 1 } : {}) })
 }
 </script>
 <template>
@@ -50,6 +50,17 @@ function pose(value: Clip['pose']) {
           <Pause v-if="playing" /><Play v-else />{{ playing ? 'Pause' : 'Preview shot' }}
         </button>
       </div>
+      <label class="turn-option">
+        <Rotate3D />
+        <span class="grow">Turn 360°</span>
+        <input
+          type="checkbox"
+          :checked="clip.pose === 'spin' || !!clip.turns"
+          @change="
+            update(clip.pose === 'spin' ? { pose: 'static', turns: 0 } : { turns: clip.turns ? 0 : 1 })
+          "
+        />
+      </label>
       <div class="picks" role="group" aria-label="Animation">
         <button
           v-for="[key, name, icon] in poses"
@@ -61,10 +72,12 @@ function pose(value: Clip['pose']) {
           <component :is="icon" />{{ name }}
         </button>
       </div>
-      <label v-if="clip.pose !== 'spin'" class="row"
-        ><input type="checkbox" :checked="!!clip.turns" @change="update({ turns: clip.turns ? 0 : 1 })" />Turn
-        360°</label
-      >
+      <details v-if="clip.pose !== 'spin' && clip.turns" class="adjust">
+        <summary>Rotation · {{ clip.turns === 1 ? 'One turn' : clip.turns + ' turns' }}</summary>
+        <label
+          >Turns per shot<input type="range" min="-2" max="2" step=".25" v-model.number="clip.turns"
+        /></label>
+      </details>
     </template>
     <b>Transition</b>
     <div class="picks joins" role="group" aria-label="Transition">
@@ -83,6 +96,35 @@ function pose(value: Clip['pose']) {
   </div>
 </template>
 <style scoped>
+.turn-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  color: var(--ink);
+  background: var(--raised);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.turn-option:has(input:checked) {
+  background: var(--light);
+  color: #e4dcff;
+}
+.turn-option input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.adjust {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 7px;
+}
+.adjust summary {
+  cursor: pointer;
+}
 .picks {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

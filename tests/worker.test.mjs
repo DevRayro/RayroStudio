@@ -2234,3 +2234,57 @@ test('one automatic sale requires separate consent, exact terms, a verified arch
     await server.dispose()
   }
 }, 110000)
+
+test('R6 fallback accepts only catalog wearables in UGC, reads the attachment once and never saves', async () => {
+  let scripts = 0
+  const nodes = [
+    { id: 1, parent: -1, kind: 'Accessory', props: {} },
+    { id: 2, parent: 1, kind: 'MeshPart', props: { MeshId: 'rbxassetid://65' } },
+  ]
+  const root = 'universes/' + UNIVERSE + '/places/' + PLACE + '/versions/16'
+  const task = root + '/luau-execution-sessions/test/tasks/1'
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.host === 'assetdelivery.roblox.com') {
+      expect(req.headers.has('x-api-key')).toBe(false)
+      if (url.searchParams.get('id') === '321') return new Reply('model')
+      return new Reply('Private file', { status: 401 })
+    }
+    if (url.host === 'economy.roblox.com' && url.pathname.includes('/711/'))
+      return Reply.json({ Name: 'Audio', AssetId: 711, AssetTypeId: 3 })
+    if (
+      url.host === 'apis.roblox.com' &&
+      url.pathname === '/cloud/v2/' + root + '/luau-execution-session-tasks'
+    ) {
+      expect(req.headers.get('x-api-key')).toBe(place)
+      const { script } = await req.json()
+      expect(script).toContain('local itemId=333')
+      expect(script).toContain('InsertService')
+      expect(script).toContain('container:Destroy()')
+      expect(script).not.toMatch(/\.Parent\s*=|SavePlace|Publish|CreateAsset|require\(/)
+      scripts++
+      return Reply.json({ path: task })
+    }
+    if (url.host === 'apis.roblox.com' && url.pathname === '/cloud/v2/' + task)
+      return Reply.json({ state: 'COMPLETE', output: { results: [{ done: true, nodes }] } })
+    return fake(req)
+  })
+  try {
+    const cookie = readCookie(await send('login', { code: owner }, {}, '', server))
+    const fit = (id) => send('wearable', { id }, {}, cookie, server)
+    await json('profile', profile, {}, cookie, server)
+    expect((await send('wearable', { id: '333' }, {}, '', server)).status).toBe(401)
+    expect((await fit('333')).status).toBe(403)
+    expect(await (await fit('321')).text()).toBe('model')
+    await json('profile', ugcProfile, {}, cookie, server)
+    expect((await fit('711')).status).toBe(400)
+    expect((await fit('333;print()')).status).toBe(400)
+    expect(scripts).toBe(0)
+    const results = await Promise.all([fit('333'), fit('333')])
+    for (const r of results) expect(await r.json()).toEqual(nodes)
+    expect(await (await fit('333')).json()).toEqual(nodes)
+    expect(scripts).toBe(1)
+  } finally {
+    await server.dispose()
+  }
+}, 20000)
