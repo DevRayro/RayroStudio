@@ -66,7 +66,7 @@ describe('organiser un montage R6', () => {
     const state = base()
     state.clips[1].title = 'm'.repeat(35) + '🍊 🍊'
     const result = organize(state, { op: 'duplicate' })
-    expect(result.clips[4].title).toBe('m'.repeat(35) + ' · copie')
+    expect(result.clips[4].title).toBe('m'.repeat(35) + ' · copy')
   })
   it('times selected shots precisely and never animates a title', () => {
     const state = base()

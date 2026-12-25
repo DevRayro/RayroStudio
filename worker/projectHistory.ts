@@ -4,8 +4,8 @@ import { fileId, requireFilmFiles, validateFilm } from './project'
 import { check, limited } from './roblox'
 import type { Film } from '../app/film'
 
-const stale = 'Ce montage a changé sur un autre appareil. Recharge ou enregistre une copie.'
-const missing = 'Cette version n’est plus disponible. Recharge l’historique.'
+const stale = 'This assembly has changed on another device. Reload or save a copy.'
+const missing = 'This version is no longer available. Reload history.'
 function ensure(sql: SqlStorage) {
   sql.exec(
     'CREATE TABLE IF NOT EXISTS project_history(g TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,modified INTEGER NOT NULL,prioritized INTEGER NOT NULL,v TEXT NOT NULL,PRIMARY KEY(g,id,version))',
@@ -93,7 +93,7 @@ export function saveProject(
   if (!previous)
     check(
       !sql.exec('SELECT k FROM meta WHERE k=?', removed).toArray().length,
-      'Ce montage a été supprimé. Tu peux conserver ta saisie dans une copie.',
+      'This editing has been deleted. You can keep your entry in a copy.',
       409,
     )
   const base = b.version ?? 0

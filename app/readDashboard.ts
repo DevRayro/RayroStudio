@@ -2,8 +2,8 @@ import type { Sale } from '../shared/model'
 import { decodeSalesView, type SalesResult } from '../shared/salesView'
 
 type Read = <T>(path: string) => Promise<T>
-const changed = 'Les ventes ont changé pendant le chargement. Relance la lecture.'
-const invalid = 'La liste de ventes reçue est incomplète. Relance la lecture.'
+const changed = 'Sales have changed during loading.'
+const invalid = 'The sales list received is incomplete.'
 async function readPages(read: Read) {
   const all: Sale[] = []
   const seen = new Set<string>()

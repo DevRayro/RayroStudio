@@ -87,25 +87,25 @@ function change(action: Parameters<typeof organize>[1]) {
   try {
     const result = organize(previous, action)
     if (sameClips(previous.clips, result.clips)) {
-      notice.value = 'Ces plans sont déjà réglés ainsi.'
+      notice.value = 'These shots are already in that position.'
       return
     }
     undo.value = [...undo.value.slice(-29), previous]
     redo.value = []
     board.value = result
     const verb = {
-      move: 'déplacé',
-      adjust: 'modifié',
-      delete: 'supprimé',
-      duplicate: 'dupliqué',
-      reverse: 'inversé',
+      move: 'moved',
+      adjust: 'amended',
+      delete: 'deleted',
+      duplicate: 'duplicated',
+      reverse: 'reversed',
     }[action.op]
     notice.value = empty
-      ? 'Tout a été retiré. Une tenue vierge reste disponible.'
-      : n + (n === 1 ? ' plan ' : ' plans ') + verb + (n === 1 ? '' : 's') + '.'
+      ? 'Everything has been removed, and a blank outfit is available.'
+      : n + (n === 1 ? ' shot ' : ' shots ') + verb + '.'
     reveal()
   } catch (err) {
-    problem.value = err instanceof Error ? err.message : 'Impossible de modifier la sélection.'
+    problem.value = err instanceof Error ? err.message : 'Could not modify selection.'
   }
 }
 function back(reverse = false) {
@@ -117,7 +117,7 @@ function back(reverse = false) {
   to.value = [...to.value, board.value]
   from.value = from.value.slice(0, -1)
   board.value = last
-  notice.value = reverse ? 'Modification rétablie.' : 'Modification annulée.'
+  notice.value = reverse ? 'Change reinstated.' : 'Change cancelled.'
   reveal()
 }
 function startMove() {
@@ -140,34 +140,33 @@ function close() {
 }
 function apply() {
   if (original !== JSON.stringify(props.film.clips)) {
-    problem.value =
-      'Le montage vient de changer. Ferme cette fenêtre et rouvre les plans pour retrouver la version à jour.'
+    problem.value = 'The project changed. Reopen this view to see the latest shots.'
     return
   }
   emit('apply', clips.value, board.value.focus, dirty.value)
 }
 </script>
 <template>
-  <Modal title="Organiser les plans" wide @close="close">
+  <Modal title="Arrange shots" wide @close="close">
     <div class="board">
       <div class="selectors">
         <div class="presets">
-          <button type="button" :disabled="!!mode || all" @click="select(clips)">Tous</button>
+          <button type="button" :disabled="!!mode || all" @click="select(clips)">All</button>
           <button
             v-if="outfits.length !== clips.length"
             type="button"
             :disabled="!!mode || !outfits.length"
             @click="select(outfits)"
           >
-            Tenues
+            Outfits
           </button>
-          <button type="button" :disabled="!!mode || !count" @click="select([])">Aucun</button>
+          <button type="button" :disabled="!!mode || !count" @click="select([])">None</button>
         </div>
         <div class="history">
           <button
             type="button"
             class="icon"
-            title="Annuler dans l’organisateur"
+            title="Cancel in organizer"
             :disabled="!undo.length || !!mode"
             @click="back()"
           >
@@ -176,7 +175,7 @@ function apply() {
           <button
             type="button"
             class="icon"
-            title="Rétablir dans l’organisateur"
+            title="Restore in the organizer"
             :disabled="!redo.length || !!mode"
             @click="back(true)"
           >
@@ -197,7 +196,7 @@ function apply() {
           :key="r.c.id"
           class="tile"
           :data-plan="r.c.id"
-          :aria-label="'Plan ' + (r.index + 1) + ' · ' + r.c.title"
+          :aria-label="'Shot ' + (r.index + 1) + ' · ' + r.c.title"
           :aria-pressed="board.selected.includes(r.c.id)"
           @click="toggle(r.c.id)"
         >
@@ -206,49 +205,49 @@ function apply() {
             <span v-else-if="pictures[r.c.id] === ''" class="missing">
               <img v-if="caption(r.c)" :src="caption(r.c)" alt="" />
               <Shirt v-else :fill="r.c.top" :color="r.c.top" />
-              <span>Aperçu indisponible</span>
+              <span>Overview unavailable</span>
             </span>
-            <LoaderCircle v-else aria-label="Chargement" class="wait" />
+            <LoaderCircle v-else aria-label="Loading" class="wait" />
             <span class="number">{{ r.index + 1 }}</span>
             <span class="mark"><Check v-if="board.selected.includes(r.c.id)" /></span>
             <span class="length">{{ String(r.c.duration).replace('.', ',') }} s</span>
           </span>
-          <span class="caption">{{ r.c.title || 'Sans titre' }}</span>
+          <span class="caption">{{ r.c.title || 'Untitled' }}</span>
         </button>
       </div>
       <div class="bottom">
         <div class="summary">
           <strong v-if="count"
-            >{{ count }} / {{ clips.length }} {{ count === 1 ? 'sélectionné' : 'sélectionnés' }}</strong
+            >{{ count }} / {{ clips.length }} {{ count === 1 ? 'selected' : 'selected' }}</strong
           >
-          <span v-else>Sélectionne des plans</span>
+          <span v-else>Select shots</span>
           <span class="time"><Clock3 />{{ seconds(duration) }}</span>
         </div>
         <div v-if="mode === 'leave'" class="sub">
           <b>Fermer sans appliquer les modifications&nbsp;?</b>
           <div class="finish">
-            <button type="button" @click="reset">Rester</button>
-            <button type="button" class="danger" @click="emit('close')">Ignorer les changements</button>
+            <button type="button" @click="reset">Stay</button>
+            <button type="button" class="danger" @click="emit('close')">Ignore Changes</button>
           </div>
         </div>
         <div v-else-if="mode === 'move'" class="sub">
           <label
-            >Déplacer la sélection
-            <select aria-label="Position des plans" v-model="before">
+            >Move Selection
+            <select aria-label="Shot position" v-model="before">
               <option v-for="row in targets" :value="row.c.id" :key="row.c.id">
-                Avant le {{ row.index + 1 }} · {{ row.c.title || 'Sans titre' }}
+                Before {{ row.index + 1 }} · {{ row.c.title || 'Untitled' }}
               </option>
-              <option value="">À la fin du montage</option>
+              <option value="">At the end of the project</option>
             </select>
           </label>
           <div class="finish">
-            <button type="button" @click="reset">Annuler</button>
+            <button type="button" @click="reset">Cancel</button>
             <button
               type="button"
               class="primary"
               @click="change({ op: 'move', before: before || undefined })"
             >
-              Déplacer ici
+              Move here
             </button>
           </div>
         </div>
@@ -260,7 +259,7 @@ function apply() {
                   type="checkbox"
                   :checked="adjust.duration !== undefined"
                   @change="adjust.duration = adjust.duration === undefined ? chosen[0].duration : undefined"
-                />Durée commune</label
+                />Common duration</label
               >
               <label v-if="adjust.duration !== undefined" class="row">
                 <input
@@ -268,67 +267,67 @@ function apply() {
                   min="0.5"
                   max="12"
                   step=".1"
-                  aria-label="Durée commune en secondes"
+                  aria-label="Common duration in seconds"
                   v-model.number="adjust.duration"
                 />
                 <b>{{ String(adjust.duration).replace('.', ',') }} s</b>
               </label>
             </div>
             <label v-if="selectedOutfits.length"
-              >Animation des tenues
+              >Animation of outfits
               <select v-model="adjust.pose">
-                <option :value="undefined">Inchangée</option>
+                <option :value="undefined">Unchanged</option>
                 <option v-for="[value, label] in poses" :key="value" :value="value">{{ label }}</option>
               </select>
             </label>
             <label
               >Transition
               <select v-model="adjust.transition">
-                <option :value="undefined">Inchangée</option>
+                <option :value="undefined">Unchanged</option>
                 <option v-for="[value, label] in transitions" :key="value" :value="value">{{ label }}</option>
               </select>
             </label>
           </div>
           <div class="finish">
-            <button type="button" @click="reset">Annuler</button>
+            <button type="button" @click="reset">Cancel</button>
             <button
               type="button"
               class="primary"
               :disabled="!adjust.duration && !adjust.pose && !adjust.transition"
               @click="change({ op: 'adjust', value: adjust })"
             >
-              Valider les réglages
+              Validate settings
             </button>
           </div>
         </div>
         <div v-else class="sub">
           <div class="commands">
-            <button type="button" :disabled="!count || all" @click="startMove"><Move />Déplacer</button>
+            <button type="button" :disabled="!count || all" @click="startMove"><Move />Move</button>
             <button type="button" :disabled="!count" @click="change({ op: 'duplicate' })">
-              <Copy />Dupliquer
+              <Copy />Duplicate
             </button>
             <button type="button" :disabled="count < 2" @click="change({ op: 'reverse' })">
-              <ArrowLeftRight />Inverser
+              <ArrowLeftRight />Reverse
             </button>
             <button type="button" :disabled="!count" @click="startAdjust">
-              <SlidersHorizontal />Réglages
+              <SlidersHorizontal />Settings
             </button>
             <button type="button" class="danger" :disabled="!count" @click="change({ op: 'delete' })">
-              <Trash2 />Supprimer
+              <Trash2 />Delete
             </button>
           </div>
           <div class="feedback" aria-live="polite">
             <span v-if="problem" class="problem">{{ problem }}</span>
             <span v-else-if="notice">{{ notice }}</span>
-            <span v-else-if="dirty">Applique les modifications pour mettre à jour le montage.</span>
-            <span v-else-if="count > 1">Les plans se déplacent dans l’ordre du montage.</span>
-            <span v-else-if="!count">Touche une image pour choisir un plan.</span>
+            <span v-else-if="dirty">Apply the changes to update the project.</span>
+            <span v-else-if="count > 1">Shots move in timeline order.</span>
+            <span v-else-if="!count">Touch an image to choose a plan.</span>
           </div>
           <div class="finish">
-            <button type="button" @click="close">{{ dirty ? 'Annuler' : 'Fermer' }}</button>
+            <button type="button" @click="close">{{ dirty ? 'Cancel' : 'Close' }}</button>
             <button type="button" class="primary" :disabled="!dirty && count !== 1" @click="apply">
               <Check v-if="dirty" />{{
-                dirty ? 'Appliquer' : count === 1 ? 'Ouvrir le plan ' + single : 'Ouvrir un plan'
+                dirty ? 'Apply' : count === 1 ? 'Open the plan ' + single : 'Open Plan'
               }}
             </button>
           </div>
@@ -417,7 +416,7 @@ function apply() {
   object-fit: contain;
 }
 .shot > svg {
-  color: white;
+  color: #ffffff;
   filter: drop-shadow(0 1px 2px #0005);
 }
 .wait {
@@ -437,7 +436,7 @@ function apply() {
   inset: 0;
   gap: 6px;
   color: var(--muted);
-  background: #ffffffe3;
+  background: var(--surface);
   font-size: 10px;
   text-align: center;
 }
@@ -456,7 +455,7 @@ function apply() {
   align-items: center;
   justify-content: center;
   background: #171727a8;
-  color: #fff;
+  color: #ffffff;
   line-height: 1;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -473,8 +472,8 @@ function apply() {
 }
 .mark {
   right: 7px;
-  border: 1.5px solid #fff;
-  box-shadow: 0 1px 4px #18204435;
+  border: 1.5px solid var(--border);
+  box-shadow: 0 1px 4px #00000033;
   background: #08061820;
 }
 .mark svg {
@@ -484,7 +483,7 @@ function apply() {
 }
 .tile[aria-pressed='true'] .mark,
 .tile[aria-pressed='true'] .number {
-  background: var(--purple);
+  background: var(--accent);
 }
 .length {
   bottom: 6px;
@@ -532,7 +531,7 @@ function apply() {
   font-size: 12px;
 }
 .problem {
-  color: #bb273c;
+  color: var(--danger);
 }
 .finish .primary {
   min-width: 155px;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue'
+import StudioColors from './StudioColors.vue'
 import { ImagePlus, Trash2, RotateCcw, Copy, LoaderCircle } from '@lucide/vue'
 import { file, fileUrl, notify, profile } from './state'
 import { backdropPng } from './mesh'
@@ -115,19 +116,19 @@ function nudge(e: KeyboardEvent) {
   <div class="stack decor">
     <div v-if="!b" class="row">
       <label class="grow"
-        >Arrière-plan<select v-model="clip.back">
-          <option value="gradient">Dégradé</option>
-          <option value="solid">Uni</option>
-          <option value="grid">Grille</option>
+        >Background<select v-model="clip.back">
+          <option value="gradient">Studio gradient</option>
+          <option value="solid">Solid</option>
+          <option value="grid">Grid</option>
         </select></label
       >
-      <label>Couleur<input type="color" v-model="clip.bg" /></label>
     </div>
+    <StudioColors v-if="!b" :clip="clip" @set="(value) => commit(() => (clip.bg = value))" />
     <template v-else>
       <div class="row between">
-        <strong>Image de fond</strong>
+        <strong>Background image</strong>
         <button class="plain" :disabled="saving" @click="commit(() => delete clip.backdrop)">
-          <Trash2 />Retirer le fond
+          <Trash2 />Remove the background
         </button>
       </div>
       <div class="photo">
@@ -135,7 +136,7 @@ function nudge(e: KeyboardEvent) {
           class="source"
           role="group"
           tabindex="0"
-          aria-label="Zone visible du fond. Déplacer avec les flèches."
+          aria-label="Visible backdrop area. Adjust with the arrow keys."
           @pointerdown="start"
           @pointermove="move"
           @lostpointercapture="end"
@@ -163,10 +164,10 @@ function nudge(e: KeyboardEvent) {
           ></div>
         </div>
       </div>
-      <small v-if="failed" class="warn">Photo inaccessible. Réessaie ou retire le fond.</small>
-      <small v-else-if="loaded">Déplace le cadre sur la photo pour choisir la zone visible.</small>
+      <small v-if="failed" class="warn">Photo inaccessible. Retry or remove the background.</small>
+      <small v-else-if="loaded">Move the frame on the photo to select the visible area.</small>
       <label
-        >Zoom du fond · {{ b.scale.toFixed(2) }}×<input
+        >Zoom in the background · {{ b.scale.toFixed(2) }}×<input
           type="range"
           min="1"
           max="3"
@@ -175,7 +176,7 @@ function nudge(e: KeyboardEvent) {
           @input="emit('pause')"
       /></label>
       <label
-        >Assombrir · {{ Math.round(b.shade * 100) }} %<input
+        >Darkening · {{ Math.round(b.shade * 100) }} %<input
           type="range"
           min="0"
           max=".8"
@@ -185,14 +186,14 @@ function nudge(e: KeyboardEvent) {
       /></label>
       <div class="row">
         <button @click="commit(() => Object.assign(clip.backdrop!, stock))">
-          <RotateCcw />Réinitialiser le fond
+          <RotateCcw />Reset Background
         </button>
-        <label class="tone">Sous l’image<input type="color" v-model="clip.bg" /></label>
+        <label class="tone">Under image<input type="color" v-model="clip.bg" /></label>
       </div>
     </template>
     <label class="drop photo-input">
       <LoaderCircle v-if="saving" class="spin" /><ImagePlus v-else />
-      {{ saving ? 'Import de la photo…' : b ? 'Changer la photo' : 'Ajouter une photo de fond' }}
+      {{ saving ? 'Import photo…' : b ? 'Change Photo' : 'Add Background Photo' }}
       <input
         type="file"
         accept="image/png,image/jpeg,image/webp"
@@ -201,7 +202,7 @@ function nudge(e: KeyboardEvent) {
       />
     </label>
     <button v-if="multiple" class="copy" :disabled="saving" @click="emit('batch')">
-      <Copy />Appliquer ce fond aux tenues
+      <Copy />Apply this background to outfits
     </button>
   </div>
 </template>
@@ -231,7 +232,7 @@ function nudge(e: KeyboardEvent) {
 }
 .photo {
   min-width: 0;
-  background: #f3f1f8;
+  background: var(--raised);
   padding: 8px;
   display: grid;
   place-items: center;
@@ -266,9 +267,9 @@ function nudge(e: KeyboardEvent) {
 .area {
   position: absolute;
   box-shadow:
-    0 0 0 2000px #100f2177,
-    inset 0 0 0 2px white,
-    inset 0 0 0 3px #0005;
+    0 0 0 2000px #00000033,
+    inset 0 0 0 2px var(--border),
+    inset 0 0 0 3px #00000033;
   cursor: grab;
 }
 .area:active {

@@ -13,7 +13,7 @@ const busy = ref(false),
 const applied = ref<SaleMatch[]>([])
 const reports = ref<Statement[]>([])
 const monthName = (month: string) =>
-  new Date(month + '-01T00:00:00Z').toLocaleString('fr-FR', {
+  new Date(month + '-01T00:00:00Z').toLocaleString('en-GB', {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
@@ -38,7 +38,7 @@ async function preference(r: Statement) {
 }
 const suggestions = computed(() => matches(props.rows))
 const stamp = (at: number) =>
-  new Date(at).toLocaleString('fr-FR', {
+  new Date(at).toLocaleString('en-GB', {
     timeZone: 'UTC',
     day: '2-digit',
     month: 'short',
@@ -79,34 +79,32 @@ async function change(s: SaleMatch, action: 'link' | 'unlink') {
 <template>
   <div class="stack tight review">
     <div v-if="reports.length" class="stack tight">
-      <h3>Relevés mensuels vérifiés</h3>
+      <h3>Monthly audited statements</h3>
       <p class="muted">
-        Les dates, articles, prix, revenus et provenances ont été comparés aux fichiers importés. Les lignes
-        sans prix restent disponibles.
+        The dates, items, prices, revenues and provenances were compared to the imported files. The priceless
+        lines remain available.
       </p>
       <div v-for="r in reports" :key="r.month" class="month">
         <div class="row between wraprow">
-          <b>{{ monthName(r.month) }}</b
-          ><span>{{ fmt(r.count) }} ventes · {{ fmt(r.net) }} R$</span>
+          <b>{{ monthName(r.month) }}</b><span>{{ fmt(r.count) }} sales · {{ fmt(r.net) }} R$</span>
         </div>
         <details v-if="r.candidates.length" :open="!r.preferred">
           <summary>
-            {{ r.candidates.length }} ligne{{ r.candidates.length > 1 ? 's' : '' }}
-            {{ r.preferred ? 'hors total' : 'à vérifier' }}
+            {{ r.candidates.length }} row{{ r.candidates.length > 1 ? 's' : '' }}
+            {{ r.preferred ? 'excluding total' : 'to be checked' }}
           </summary>
           <div class="card review-item">
             <small
-              >Des lignes plus anciennes sans prix correspondent à des ventes du relevé. Leurs horaires ou
-              leurs identifiants diffèrent. Donner la priorité au relevé les écarte des totaux sans fusionner
-              les acheteurs.</small
+              >Longer lines without prices correspond to sales of the statement. Their schedules or
+              identifiers differ. Prioritizing the statement excludes them from totals without merging
+              buyers.</small
             >
             <div v-for="row in r.candidates" :key="row.item + ':' + row.at">
-              <b>{{ row.name }}</b
-              ><small>{{ stamp(row.at) }} UTC · {{ fmt(row.net) }} R$</small>
+              <b>{{ row.name }}</b><small>{{ stamp(row.at) }} UTC · {{ fmt(row.net) }} R$</small>
             </div>
             <button type="button" :disabled="busy" @click="preference(r)">
               <Undo2 v-if="r.preferred" />{{
-                r.preferred ? 'Réintégrer les anciennes lignes' : 'Donner priorité au relevé'
+                r.preferred ? 'Reintegrate old lines' : 'Prioritize the statement'
               }}
             </button>
           </div>
@@ -114,30 +112,29 @@ async function change(s: SaleMatch, action: 'link' | 'unlink') {
       </div>
     </div>
     <div class="row between">
-      <h3>Rapprochement des ventes</h3>
+      <h3>Reconciliation of sales</h3>
       <LoaderCircle v-if="busy || checking" class="spin" />
     </div>
     <p v-if="error" class="warn" role="alert">{{ error }}</p>
     <p v-if="!checking && !suggestions.length && !error" class="muted">
-      Aucun doublon probable entre les ventes JSON et les relevés détaillés.
+      There is no likely duplication between JSON sales and detailed records.
     </p>
     <p v-if="suggestions.length" class="muted">
-      Même acheteur, objet et revenu net à moins de 10 minutes d’écart. Confirme seulement s’il s’agit du même
-      achat.
+      Same buyer, object and net income less than 10 minutes apart. Confirms only if it is the same purchase.
     </p>
     <div class="card review-item" v-for="match in suggestions" :key="match.statement.id + match.feed.id">
       <b>{{ match.statement.name }} · {{ fmt(match.statement.net) }} R$</b>
-      <small>Relevé · {{ stamp(match.statement.at) }} UTC · {{ match.statement.source }}</small>
+      <small>Report · {{ stamp(match.statement.at) }} UTC · {{ match.statement.source }}</small>
       <small>JSON · {{ stamp(match.feed.at) }} UTC</small>
-      <button :disabled="busy" @click="change(match, 'link')"><Link2 /> Compter comme une vente</button>
+      <button :disabled="busy" @click="change(match, 'link')"><Link2 /> Count as a sale</button>
     </div>
     <details v-if="applied.length">
-      <summary>Rapprochements manuels ({{ applied.length }})</summary>
+      <summary>Manual reconciliations ({{ applied.length }})</summary>
       <div class="card review-item" v-for="match in applied" :key="match.feed.id">
         <b>{{ match.statement.name }} · {{ fmt(match.statement.net) }} R$</b>
-        <small>Relevé · {{ stamp(match.statement.at) }} UTC · {{ match.statement.source }}</small>
+        <small>Report · {{ stamp(match.statement.at) }} UTC · {{ match.statement.source }}</small>
         <small>JSON · {{ stamp(match.feed.at) }} UTC</small>
-        <button :disabled="busy" @click="change(match, 'unlink')"><Undo2 /> Compter séparément</button>
+        <button :disabled="busy" @click="change(match, 'unlink')"><Undo2 /> Count separately</button>
       </div>
     </details>
   </div>

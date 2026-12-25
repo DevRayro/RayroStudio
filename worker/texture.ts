@@ -3,7 +3,7 @@ import { check } from './roblox'
 
 // Canvas exports non-interlaced, 8-bit PNGs. Keep pixel data and colour information only.
 // Do this again at dispatch for old drafts saved before the strict checks were introduced.
-const invalid = 'Texture invalide. Choisis une image PNG, JPG ou WebP dans l’atelier.'
+const invalid = 'Invalid texture. Choose a PNG, JPG or WebP in the workshop.'
 const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
   for (let bit = 0; bit < 8; bit++) i = (i >>> 1) ^ (i & 1 ? 0xedb88320 : 0)
   return i
@@ -36,12 +36,12 @@ export async function texturePng(
   if (purpose === 'backdrop')
     check(
       width && width <= 1920 && height && height <= 1920 && width * height <= 1920 * 1080,
-      'Image de fond trop grande.',
+      'The background image is too big.',
     )
   else
     check(
       width && width <= 1024 && height && height <= 1024,
-      'Texture de 1 à 1 024 pixels par côté attendue.',
+      'Texture from 1 to 1,024 pixels per expected side.',
     )
   check(channels && view.getUint8(24) === 8 && view.getUint16(26) === 0 && view.getUint8(28) === 0, invalid)
   const encoded = new Uint8Array(data),

@@ -14,22 +14,22 @@ const minute = 60_000,
 const encoder = new TextEncoder()
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('')
-const unavailable = 'L’export à distance est indisponible. Tu peux toujours exporter sur cet appareil.'
+const unavailable = 'Remote export is unavailable. You can still export to this device.'
 type Item = { sid: string; g: string; job: VideoJob }
 type Ticket = { cap: string; hash: string; next: number; attempts: number }
 type Budget = { id: string; at: number; minutes: number }
 type Config = { secret: string; url: string; origin: string }
-const missing = 'Cette vidéo a expiré ou a été supprimée.'
+const missing = 'This video has expired or been deleted.'
 const errors: Record<string, string> = {
-  audio: 'La piste audio est illisible. Essaie un fichier MP3 ou WAV.',
-  engine: 'Le moteur vidéo n’a pas pu démarrer. Réessaie dans quelques instants.',
-  media: 'Un objet, une texture ou un vêtement n’a pas pu être affiché. Vérifie l’aperçu de chaque tenue.',
-  encoding: 'L’encodage vidéo a échoué. Essaie une résolution plus basse.',
-  transfer: 'La vérification du fichier a échoué. Réessaie l’export.',
-  inputs: 'Un média du montage est inaccessible ou l’ensemble dépasse 80 Mo. Vérifie les aperçus.',
-  timeout: 'Le délai de calcul est dépassé. Raccourcis le montage ou réduis la résolution.',
-  size: 'Le MP4 dépasse 32 Mo. Réduis la durée ou la résolution.',
-  stopped: 'Le calcul a été interrompu.',
+  audio: 'The audio track is unreadable. Trys an MP3 or WAV file.',
+  engine: 'The video engine couldn’t start. Try again in a few moments.',
+  media: 'An object, texture or garment could not be displayed. Check the overview of each outfit.',
+  encoding: 'Video encoding failed. Try a lower resolution.',
+  transfer: 'Checking the file failed. Retry exporting.',
+  inputs: 'A edit media is inaccessible or the project exceeds 80 MB. Check the previews.',
+  timeout: 'The calculation time is exceeded. Shorten the project or reduce the resolution.',
+  size: 'The MP4 exceeds 32 MB. Reduce the duration or resolution.',
+  stopped: 'The calculation was interrupted.',
 }
 export function allowanceVideo(entries: Budget[], now: number) {
   const valid = entries.filter((e) => e.at + 30 * day > now)
@@ -217,14 +217,14 @@ export class VideoStore {
     if (data.action === 'remove') {
       check(
         existing && !activeExport(existing.job),
-        'La vidéo est encore en cours de calcul ou a été supprimée.',
+        'The video is still being calculated or has been deleted.',
         409,
       )
       this.close(existing, 'remove')
       return
     }
     if (data.action === 'cancel') {
-      check(existing && activeExport(existing.job), 'Cette vidéo n’est plus en cours de calcul.', 409)
+      check(existing && activeExport(existing.job), 'This video is no longer being calculated.', 409)
       if (existing.job.phase === 'queued' && !this.ticket(existing.sid)?.attempts) {
         this.close(existing, 'remove')
       } else {
@@ -247,22 +247,18 @@ export class VideoStore {
       if (rows.some((r) => r.g === g && r.job.id === data.id)) return false
       check(
         !rows.some((r) => activeExport(r.job)),
-        'Un export est déjà en cours. Attends la fin du calcul.',
+        'An export is already under way, wait till the calculation is over.',
         409,
       )
-      check(
-        rows.filter((r) => r.g === g).length < exportLimit,
-        'Supprime une ancienne vidéo pour libérer une place.',
-        409,
-      )
+      check(rows.filter((r) => r.g === g).length < exportLimit, 'Remove an old video to free up a seat.', 409)
       check(
         this.minutes(Date.now()).remaining >= reservation,
-        'Temps de calcul insuffisant. Exporte sur cet appareil.',
+        'Insufficient calculation time. Exports to this device.',
         429,
       )
       check(
         !this.sql.exec('SELECT id FROM video_minutes WHERE id=?', data.id).toArray().length,
-        'Cet export a déjà été supprimé.',
+        'This export has already been abolished.',
         409,
       )
       return true
@@ -270,21 +266,21 @@ export class VideoStore {
     if (!available()) return
     const spec = await videoFiles(data, async () => {
       const key = this.catalog(g)
-      check(key, 'Un objet requiert une clé de lecture du catalogue.')
+      check(key, 'An object requires a key to read the catalogue.')
       return key
     })
     for (const src of spec.inputs)
       if (src.startsWith('/api/file/')) {
         check(
           this.sql.exec('SELECT id FROM blobs WHERE id=?', src.slice(10)).toArray().length,
-          'Une ressource du montage est introuvable. Vérifie les tenues et la piste sonore.',
+          'An assembly resource could not be found. Check the outfits and the soundtrack.',
           404,
         )
       }
     const manifest = JSON.stringify(spec)
     check(
       encoder.encode(manifest).byteLength <= 1_640_000,
-      'Ce montage contient trop de données. Raccourcis-le.',
+      'This assembly contains too much data. Shorten it.',
       413,
     )
     const sid = crypto.randomUUID().replaceAll('-', ''),
@@ -321,7 +317,7 @@ export class VideoStore {
     const part = this.sql
       .exec<{ data: ArrayBuffer }>('SELECT data FROM video_parts WHERE sid=? AND n=?', sid, n)
       .toArray()[0]
-    check(part, 'Vidéo incomplète.', 409)
+    check(part, 'Incomplete video.', 409)
     return new Uint8Array(part.data)
   }
   private async checksum(sid: string, size: number) {
@@ -329,7 +325,7 @@ export class VideoStore {
     check(
       this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM video_parts WHERE sid=?', sid).one().n ===
         count,
-      'Vidéo incomplète.',
+      'Incomplete video.',
       409,
     )
     const workers = crypto as Crypto & { DigestStream: typeof DigestStream }
@@ -337,7 +333,7 @@ export class VideoStore {
     const writer = stream.getWriter()
     for (let n = 0; n < count; n++) {
       const data = this.read(sid, n)
-      check(data.byteLength === Math.min(partSize, size - n * partSize), 'Longueur de bloc incorrecte.', 409)
+      check(data.byteLength === Math.min(partSize, size - n * partSize), 'Incorrect block length.', 409)
       await writer.write(data)
     }
     await writer.close()
@@ -346,9 +342,9 @@ export class VideoStore {
   async callback(req: Request, q: URLSearchParams) {
     const sid = q.get('job') || ''
     const bearer = req.headers.get('Authorization') || ''
-    check(/^[a-f0-9]{32}$/.test(sid) && /^Bearer [\w-]{43}$/.test(bearer), 'Accès refusé.', 401)
+    check(/^[a-f0-9]{32}$/.test(sid) && /^Bearer [\w-]{43}$/.test(bearer), 'Access denied.', 401)
     const ticket = this.ticket(sid)
-    check(ticket && (await verifyCode(bearer.slice(7), ticket.hash)), 'Accès refusé.', 401)
+    check(ticket && (await verifyCode(bearer.slice(7), ticket.hash)), 'Access denied.', 401)
     const row = this.current(sid)
     const send = q.get('send'),
       get = q.get('get')
@@ -375,7 +371,7 @@ export class VideoStore {
       }
       const result = await videoInput(spec, index(), this.media, async () => {
         const key = this.catalog(row.g)
-        check(key, 'Média privé.', 403)
+        check(key, 'Private media.', 403)
         return key
       })
       check(this.current(sid).job.phase !== 'cancelling', missing, 410)
@@ -398,7 +394,7 @@ export class VideoStore {
       const found = this.sql
         .exec<{ sha: string }>('SELECT sha FROM video_parts WHERE sid=? AND n=?', sid, n)
         .toArray()[0]
-      if (found) check(found.sha === hash, 'Bloc déjà reçu avec un contenu différent.', 409)
+      if (found) check(found.sha === hash, 'Block already received with different content.', 409)
       else this.sql.exec('INSERT INTO video_parts VALUES(?,?,?,?)', sid, n, part, hash)
       current.job.percent = Math.max(current.job.percent, 94 + Math.floor(n / 10))
       this.save(current)
@@ -434,7 +430,7 @@ export class VideoStore {
         body.frames === Math.ceil(active.job.duration * active.job.fps),
     )
     const sha = await this.checksum(sid, body.size)
-    check(sha === body.sha, 'Vidéo incomplète.', 409)
+    check(sha === body.sha, 'Incomplete video.', 409)
     const completed = this.current(sid)
     if (completed.job.phase === 'cancelling') return Response.json({ stop: true })
     completed.job.size = body.size

@@ -25,7 +25,7 @@ const mode = ref<Grouping>('auto')
 const compare = ref(false)
 const days = computed(() => (props.end - props.start) / dayMs)
 const kind = computed(() => granularity(days.value, mode.value))
-const units = { hour: 'Heure', day: 'Jour', week: 'Semaine', month: 'Mois' }
+const units = { hour: 'Hour', day: 'Day', week: 'Week', month: 'Month' }
 const choices = computed(() =>
   (['hour', 'day', 'week', 'month'] as const).filter((k) => granularity(days.value, k) === k),
 )
@@ -41,10 +41,10 @@ const value = (n: number) =>
   (props.metric === 'net' || props.metric === 'average'
     ? ' R$'
     : props.metric === 'buyers'
-      ? ' acheteurs'
-      : ' ventes')
-const date = new Intl.DateTimeFormat('fr-FR', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const month = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+      ? ' buyers'
+      : ' sales')
+const date = new Intl.DateTimeFormat('en-GB', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const month = new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' })
 const startLabel = (stamp: number) => {
   if (kind.value === 'month') return month.format(stamp)
   if (kind.value !== 'hour') return date.format(stamp)
@@ -121,7 +121,7 @@ let keyboardAt = 0
 const focusTitle = computed(() =>
   hover.value
     ? fullLabel(hover.value) + ' · ' + value(hover.value[props.metric])
-    : 'Évolution du ' + day(props.start) + ' au ' + day(props.end - 1),
+    : 'Developments in ' + day(props.start) + ' au ' + day(props.end - 1),
 )
 function point(e: PointerEvent) {
   if (e.type === 'pointermove' && performance.now() - keyboardAt < 250) return
@@ -163,15 +163,15 @@ watch(
   <div v-if="!mini" class="curvebar">
     <label class="periodPicker">
       <CalendarRange />
-      <select aria-label="Regrouper la courbe par" v-model="mode">
+      <select aria-label="Grouping the curve by" v-model="mode">
         <option value="auto">Auto · {{ units[granularity(days)] }}</option>
         <option v-for="k in choices" :key="k" :value="k">{{ units[k] }}</option>
       </select>
     </label>
     <button v-if="previous" type="button" class="compare" :aria-pressed="compare" @click="compare = !compare">
-      <ArrowLeftRight />{{ compare ? 'Période préc.' : 'Comparer' }}
+      <ArrowLeftRight />{{ compare ? 'Prec. period' : 'Compare' }}
     </button>
-    <small v-if="isPartial" class="partialNote"><i />Période partielle</small>
+    <small v-if="isPartial" class="partialNote"><i />Partial period</small>
   </div>
   <div class="curve" :class="{ mini, compact }" :style="{ '--line': color || '#6947f8' }">
     <div v-if="!mini" class="axis">
@@ -181,7 +181,7 @@ watch(
       class="plot"
       :tabindex="mini ? undefined : 0"
       :role="mini ? undefined : 'slider'"
-      :aria-label="mini ? undefined : 'Parcourir la courbe'"
+      :aria-label="mini ? undefined : 'Browse the Curve'"
       :aria-valuemin="mini ? undefined : 1"
       :aria-valuemax="mini ? undefined : Math.max(1, coords.length)"
       :aria-valuenow="mini ? undefined : (active ?? Math.max(0, coords.length - 1)) + 1"
@@ -207,7 +207,7 @@ watch(
         viewBox="0 0 800 200"
         preserveAspectRatio="none"
         role="img"
-        :aria-label="'Évolution du ' + day(start) + ' au ' + day(end - 1)"
+        :aria-label="'Developments in ' + day(start) + ' au ' + day(end - 1)"
       >
         <defs>
           <linearGradient :id="uid" x1="0" x2="0" y1="0" y2="1">
@@ -220,7 +220,7 @@ watch(
             v-for="y in [0, 50, 100, 150, 200]"
             :key="y"
             :d="'M0,' + y + 'H800'"
-            stroke="#e4e6ee"
+            stroke="#343441"
             stroke-dasharray="4 5"
             vector-effect="non-scaling-stroke"
           />
@@ -271,11 +271,11 @@ watch(
         <div class="tip" :style="{ left: 'clamp(86px,' + selected.x / 8 + '%,100% - 86px)' }">
           <span>{{ fullLabel(hover) }} · UTC</span>
           <strong>{{ value(hover[metric]) }}</strong>
-          <span v-if="comparison">Préc. {{ value(comparison[metric]) }}</span>
-          <span v-if="metric !== 'net'">{{ fmt(hover.net) }} R$ nets</span>
-          <span v-else>{{ fmt(hover.count) }} ventes · {{ fmt(hover.buyers) }} acheteurs</span>
-          <span v-if="hover.partial" class="hint">Période partielle</span>
-          <span v-if="drill" class="hint">Ouvrir le détail <ChevronRight /></span>
+          <span v-if="comparison">Prev. {{ value(comparison[metric]) }}</span>
+          <span v-if="metric !== 'net'">{{ fmt(hover.net) }} Net R$</span>
+          <span v-else>{{ fmt(hover.count) }} sales · {{ fmt(hover.buyers) }} buyers</span>
+          <span v-if="hover.partial" class="hint">Partial period</span>
+          <span v-if="drill" class="hint">View details <ChevronRight /></span>
         </div>
       </template>
     </div>
@@ -318,7 +318,7 @@ watch(
   border-radius: 8px;
   font-weight: 600;
   box-shadow: none;
-  background-color: #fff;
+  background-color: var(--surface);
   width: auto;
   cursor: pointer;
 }
@@ -328,8 +328,8 @@ watch(
 }
 .curvebar button[aria-pressed='true'] {
   color: var(--purple);
-  background: #f3f1ff;
-  border-color: #e4ddff;
+  background: var(--raised);
+  border-color: #54487c;
 }
 .partialNote {
   margin-left: auto;
@@ -339,7 +339,7 @@ watch(
   font-size: 11px;
 }
 .partialNote i {
-  border-top: 2px dashed #898da3;
+  border-top: 2px dashed #515368;
   width: 19px;
 }
 .endDot {
@@ -349,7 +349,7 @@ watch(
   border-radius: 50%;
   width: 9px;
   height: 9px;
-  background: #fff;
+  background: var(--surface);
   border: 2px solid var(--line);
   pointer-events: none;
 }
@@ -357,7 +357,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 3px;
-  color: #ffdcaa;
+  color: var(--gold);
 }
 .tip svg {
   width: 12px;
@@ -367,7 +367,7 @@ watch(
   cursor: crosshair;
 }
 .plot:focus-visible {
-  outline: 1.5px solid #aa9bf1;
+  outline: 1.5px solid #54487c;
   outline-offset: 4px;
   border-radius: 3px;
 }
@@ -379,7 +379,7 @@ watch(
   gap: 12px 14px;
   margin-top: 22px;
   font-size: 11px;
-  color: #818496;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .curve.compact {
@@ -431,8 +431,8 @@ watch(
   background: var(--line);
   width: 12px;
   height: 12px;
-  border: 2px solid #fff;
-  box-shadow: 0 0 0 4px #6545ee28;
+  border: 2px solid var(--border);
+  box-shadow: 0 0 0 4px #00000033;
   border-radius: 100%;
 }
 .tip {
@@ -441,9 +441,9 @@ watch(
   bottom: 60%;
   transform: translateX(-50%);
   background: #202130;
-  color: white;
+  color: #ffffff;
   padding: 10px 12px;
-  box-shadow: 0 5px 16px #26243a20;
+  box-shadow: 0 5px 16px #00000033;
   border-radius: 10px;
   width: max-content;
   max-width: min(178px, 100%);
@@ -455,7 +455,7 @@ watch(
   font-size: 15px;
 }
 .tip span {
-  color: #cbc6ee;
+  color: var(--purple);
 }
 @media (max-width: 760px) {
   .curve {

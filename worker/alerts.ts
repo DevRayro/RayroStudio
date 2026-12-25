@@ -3,8 +3,8 @@ import { desktopNotice, videoNotice, type AlertKind, type Alerts, type AlertSett
 import { check } from './roblox'
 import { digest, jsonBody, Vault } from './vault'
 
-const unsupported = 'Ce service de notifications n’est pas reconnu. Essaie Safari, Chrome, Edge ou Firefox.'
-const invalid = 'Cet abonnement est invalide ou a expiré. Réactive les alertes sur cet appareil.'
+const unsupported = 'This notification service is not recognized. Try Safari, Chrome, Edge or Firefox.'
+const invalid = 'This subscription is invalid or has expired. Reactivates alerts on this device.'
 const vapidTag = 'notifications:v1'
 const contact = 'https://studio.rayro.moe'
 const url64 = (bytes: ArrayBuffer) =>
@@ -110,7 +110,7 @@ export class AlertStore {
     const row = this.sql
       .exec<{ expires: number }>('SELECT expires FROM sessions WHERE k=? AND expires>?', k, Date.now())
       .toArray()[0]
-    check(row, 'Connexion requise.', 401)
+    check(row, 'Connection required.', 401)
     return row.expires
   }
   private remove(k: string, g: string) {

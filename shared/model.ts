@@ -67,6 +67,16 @@ export type Product = {
   onSale?: boolean
 }
 export type Origin = 'Marketplace' | 'Site Roblox' | 'Jeu' | 'Autre'
+// These source values are part of the original persisted sales format.
+export function originLabel(value: string) {
+  return value === 'Jeu'
+    ? 'In experience'
+    : value === 'Site Roblox'
+      ? 'Roblox website'
+      : value === 'Autre'
+        ? 'Unspecified'
+        : value
+}
 export type Sale = {
   linked?: boolean
   id: string
@@ -116,6 +126,7 @@ export type JobMilestone = {
   version?: string
 }
 export type Job = {
+  sale?: import('./release').SalePlan
   revision?: number
   editedAt?: number
   history?: JobMilestone[]

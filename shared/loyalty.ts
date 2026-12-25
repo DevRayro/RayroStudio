@@ -139,18 +139,18 @@ export function delayLabel(val?: number) {
 export function loyaltyCsv(periods: Period[], through: number) {
   const lines = [
     [
-      'Premier achat observé UTC',
-      'Horizon (jours)',
-      'Acheteurs',
-      'Suivi complet',
-      'Suivi incomplet',
-      'Racheteurs',
-      'Taux (%)',
-      'Racheteurs après au moins 24 h',
-      'Achats suivants',
-      'Net suivant (R$)',
-      'Délai médian (ms)',
-      'Dernière vente importée UTC',
+      'First observed purchase UTC',
+      'Window (days)',
+      'Buyers',
+      'Full monitoring',
+      'Incomplete monitoring',
+      'Repeat buyers',
+      'Repeat rate (%)',
+      'Repurchasers after at least 24 hours',
+      'Repeat purchases',
+      'Repeat revenue (R$)',
+      'Median time (ms)',
+      'Last Imported UTC',
     ],
   ]
   for (const p of periods)

@@ -2,13 +2,13 @@
   "id": "/",
   "name": "Rayro Studio",
   "short_name": "Rayro",
-  "description": "Ventes Roblox, montage R6 et atelier UGC privé.",
-  "lang": "fr",
+  "description": "Your private Roblox sales dashboard, R6 video editor and UGC workshop.",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f6f7fa",
-  "theme_color": "#6044ed",
+  "background_color": "#0e0e13",
+  "theme_color": "#0e0e13",
   "share_target": {
     "action": "/reception/",
     "method": "POST",
@@ -17,7 +17,10 @@
       "text": "text",
       "url": "url",
       "files": [
-        { "name": "textures", "accept": ["image/png", "image/jpeg", "image/webp"] },
+        {
+          "name": "textures",
+          "accept": ["image/png", "image/jpeg", "image/webp"]
+        },
         {
           "name": "reports",
           "accept": [
@@ -34,8 +37,16 @@
     }
   },
   "icons": [
-    { "src": "/rayro-192.png?v=800e7ef0", "sizes": "192x192", "type": "image/png" },
-    { "src": "/rayro-512.png?v=800e7ef0", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/rayro-192.png?v=800e7ef0",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/rayro-512.png?v=800e7ef0",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
     {
       "src": "/rayro-maskable.png?v=800e7ef0",
       "sizes": "512x512",
@@ -44,8 +55,17 @@
     }
   ],
   "shortcuts": [
-    { "name": "Atelier UGC", "url": "/#ugc" },
-    { "name": "Montage vidéo", "url": "/#video" },
-    { "name": "Analyse des ventes", "url": "/#analytics" }
+    {
+      "name": "UGC workshop",
+      "url": "/#ugc"
+    },
+    {
+      "name": "Video editor",
+      "url": "/#video"
+    },
+    {
+      "name": "Sales analytics",
+      "url": "/#analytics"
+    }
   ]
 }

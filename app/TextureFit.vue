@@ -209,7 +209,7 @@ function turn() {
 }
 function lost(e: Event) {
   e.preventDefault()
-  graphics.value = 'La vue 3D a été interrompue. Le gabarit et le PNG restent disponibles.'
+  graphics.value = 'The 3D view has been interrupted. The template and PNG remain available.'
 }
 function restored() {
   graphics.value = ''
@@ -274,7 +274,7 @@ onMounted(async () => {
       renderer = new T.WebGLRenderer({ canvas: stage.value!, alpha: true, antialias: true })
       renderer.setSize(640, 640, false)
     } catch {
-      graphics.value = 'Vue 3D indisponible sur cet appareil.'
+      graphics.value = '3D view unavailable on this device.'
     }
     refresh()
     measure()
@@ -326,10 +326,10 @@ async function finish(action: 'guide' | 'save' | 'apply') {
 </script>
 
 <template>
-  <Modal :title="hasTexture ? 'Ajuster la texture' : 'Gabarit du masque'" wide @close="emit('close')">
+  <Modal :title="hasTexture ? 'Adjust texture' : 'Mask Template'" wide @close="emit('close')">
     <div class="stack tight fit-tool" :aria-busy="loading || saving">
       <div v-if="error" class="warn" role="alert">{{ error }}</div>
-      <div class="row" v-if="loading"><LoaderCircle class="spin" />Lecture du modèle…</div>
+      <div class="row" v-if="loading"><LoaderCircle class="spin" />Reading the model…</div>
       <div class="fit-views" v-show="!loading && !error">
         <section>
           <div class="row between caption">
@@ -343,7 +343,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
               class="art"
               :class="{ editable: hasTexture }"
               :tabindex="hasTexture ? 0 : -1"
-              aria-label="Déplacer la texture. Les flèches déplacent le dessin d’un pixel."
+              aria-label="Move texture. The arrows move the drawing of a pixel."
               @pointerdown="start"
               @pointermove="drag"
               @pointerup="fingers.delete($event.pointerId)"
@@ -365,7 +365,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
         </section>
         <section>
           <div class="row between caption">
-            <span class="row"><Box />Masque 3D</span
+            <span class="row"><Box />3D mask</span
             ><small v-if="selected" class="row"
               ><Crosshair />{{ Math.round(selected.x * size) }} · {{ Math.round(selected.y * size) }}</small
             >
@@ -373,7 +373,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
           <div class="plane solid">
             <canvas
               ref="stage"
-              aria-label="Tourner le masque ou toucher un point pour le repérer sur la texture"
+              aria-label="Turn the mask or touch a point to spot it on the texture"
               @pointerdown="hold3d"
               @pointermove="rotate3d"
               @pointerup="release3d"
@@ -389,12 +389,12 @@ async function finish(action: 'guide' | 'save' | 'apply') {
       </div>
       <template v-if="!loading && !error">
         <small v-if="hasTexture"
-          >Glisse le dessin à gauche ou pince pour le redimensionner. À droite, touche le masque pour repérer
-          un point sur la texture.</small
+          >Slide the drawing to the left or clamp to resize it. To the right, touch the mask to spot a point
+          on the texture.</small
         >
         <small v-else
-          >Touche le masque pour retrouver un point sur le gabarit. Ajoute une texture dans l’atelier pour la
-          déplacer et l’ajuster.</small
+          >Touch the mask to find a point on the template. Adds a texture in the workshop to move and adjust
+          it.</small
         >
         <div class="row wraprow switches">
           <button
@@ -403,7 +403,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
             :class="{ selected: showGuide }"
             @click="showGuide = !showGuide"
           >
-            <Grid3X3 />Gabarit UV
+            <Grid3X3 />UV Gabarit
           </button>
           <button
             v-if="hasTexture && !model && template"
@@ -411,23 +411,23 @@ async function finish(action: 'guide' | 'save' | 'apply') {
             :class="{ selected: reference }"
             @click="reference = !reference"
           >
-            <Eye />Superposer le modèle
+            <Eye />Overlay the model
           </button>
-          <button v-if="selected" @click="clearMarker"><Crosshair />Retirer le repère</button>
-          <button class="plain" :disabled="saving" @click="finish('guide')"><Download />Gabarit PNG</button>
+          <button v-if="selected" @click="clearMarker"><Crosshair />Remove marker</button>
+          <button class="plain" :disabled="saving" @click="finish('guide')"><Download />PNG Template</button>
         </div>
         <template v-if="hasTexture">
           <div v-if="rectangular" class="row wraprow">
-            <label for="aspect-choice">Image rectangulaire</label>
+            <label for="aspect-choice">Rectangular image</label>
             <select id="aspect-choice" v-model="fit.shape">
-              <option value="stretch">Étirer sur le masque</option>
-              <option value="contain">Conserver le dessin entier</option>
-              <option value="cover">Remplir le carré</option>
+              <option value="stretch">Pull off the mask</option>
+              <option value="contain">Keep the entire drawing</option>
+              <option value="cover">Fill the place</option>
             </select>
           </div>
           <div class="sliders">
             <label
-              >Échelle <output>{{ percent }} %</output
+              >Scale <output>{{ percent }} %</output
               ><input type="range" min="25" max="300" step="1" :value="percent" @input="setScale"
             /></label>
             <label
@@ -437,40 +437,38 @@ async function finish(action: 'guide' | 'save' | 'apply') {
           </div>
           <div class="row wraprow actions">
             <button :class="{ selected: fit.flip }" :aria-pressed="fit.flip" @click="fit.flip = !fit.flip">
-              <FlipHorizontal2 />Miroir
+              <FlipHorizontal2 />Mirror
             </button>
             <button @click="turn"><RotateCw />90°</button>
-            <button @click="reset"><RotateCcw />Réinitialiser</button>
-            <button class="plain" v-if="fit.x || fit.y" @click="move(fit, 0, 0)"><Move />Centrer</button>
+            <button @click="reset"><RotateCcw />Reset</button>
+            <button class="plain" v-if="fit.x || fit.y" @click="move(fit, 0, 0)"><Move />Center</button>
           </div>
           <label class="row"
-            ><input type="checkbox" v-model="fit.extend" /> Prolonger la couleur des bords</label
+            ><input type="checkbox" v-model="fit.extend" /> Extend the color of the edges</label
           >
           <small v-if="metrics && metrics.hidden > 0.001" :class="{ warn: metrics.hidden > 0.05 }">
-            Environ {{ statistic(metrics.hidden) }} de la zone du masque est transparente. Vérifie le résultat
-            sur le R6.
+            About {{ statistic(metrics.hidden) }} of the mask area is transparent. Check the result on the R6.
           </small>
           <small v-else-if="metrics && metrics.soft > 0.01"
-            >Le dessin contient des zones translucides. Vérifie le rendu dans Roblox.</small
+            >The drawing contains translucent zones. Check the rendering in Roblox.</small
           >
         </template>
         <small v-if="outside" class="warn"
-          >Des coordonnées UV sortent de l’image. Le gabarit montre seulement la partie à l’intérieur du
-          carré.</small
+          >UV coordinates come out of the picture. The template shows only the part inside the place.</small
         >
         <small v-if="notice" class="warn" role="alert">{{ notice }}</small>
         <small v-if="hasTexture"
-          >PNG 1 024 × 1 024, sans les repères. L’application crée une nouvelle texture locale. Aucun envoi à
-          Roblox ici.</small
+          >PNG 1 024 × 1 024, without the markers. The application creates a new local texture. No shipping to
+          Roblox here.</small
         >
         <small v-else
-          >Le gabarit est un PNG transparent de 1 024 × 1 024 pixels. Place-le au-dessus de ton dessin et
-          masque ce calque avant l’export.</small
+          >The template is a transparent PNG of 1,024 × 1,024 pixels. Place it above your drawing and hide
+          this layer before exporting.</small
         >
         <div class="row submit-fit" v-if="hasTexture">
           <button class="grow" :disabled="saving" @click="finish('save')"><Download />PNG</button>
           <button class="primary grow" :disabled="saving || !changed || noPixels" @click="finish('apply')">
-            <LoaderCircle v-if="saving" class="spin" /><Check v-else />Appliquer
+            <LoaderCircle v-if="saving" class="spin" /><Check v-else />Apply
           </button>
         </div>
       </template>
@@ -531,7 +529,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
   outline-offset: -3px;
 }
 .flat {
-  background: conic-gradient(#e9ecf2 25%, #fff 0 50%, #e9ecf2 0 75%, #fff 0) 0 0/22px 22px;
+  background: conic-gradient(#333543 25%, #252734 0 50%, #333543 0 75%, #252734 0) 0 0/22px 22px;
 }
 .reference {
   opacity: 0.42;
@@ -540,7 +538,7 @@ async function finish(action: 'guide' | 'save' | 'apply') {
   opacity: 0.72;
 }
 .solid {
-  background: radial-gradient(ellipse at 42% 28%, #f2f4ff, #d6def3);
+  background: radial-gradient(ellipse at 42% 28%, #373846, #252533);
   cursor: grab;
 }
 .solid:active {
@@ -558,10 +556,10 @@ async function finish(action: 'guide' | 'save' | 'apply') {
   transform: translate(-50%, -50%);
   width: 16px;
   height: 16px;
-  border: 2px solid #fff;
+  border: 2px solid var(--border);
   box-shadow:
     0 0 0 2px var(--purple),
-    0 0 0 4px #fff5;
+    0 0 0 4px #00000033;
   border-radius: 50%;
   background: #6745ff55;
 }
@@ -600,9 +598,9 @@ async function finish(action: 'guide' | 'save' | 'apply') {
 .submit-fit {
   position: sticky;
   bottom: -1px;
-  background: white;
+  background: var(--surface);
   padding: 9px 0 6px;
-  box-shadow: 0 -4px 8px #fff;
+  box-shadow: 0 -4px 8px var(--border);
 }
 @media (min-width: 730px) and (max-height: 900px) {
   .fit-views {

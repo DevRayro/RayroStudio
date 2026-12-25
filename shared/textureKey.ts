@@ -11,7 +11,7 @@ export async function visibleKey(width: number, height: number, rgba: Uint8Array
     height > 1024 ||
     rgba.length !== width * height * 4
   )
-    throw Error('Dimensions de texture invalides.')
+    throw Error('Invalid texture dimensions.')
   const data = new Uint8Array(rgba.length + 4)
   const header = new DataView(data.buffer)
   header.setUint16(0, width)

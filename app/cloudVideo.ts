@@ -39,7 +39,7 @@ export function useCloudVideo(group: string) {
       const data = await api<VideoList>('renders', undefined, group)
       if (seq === revision) update(data)
     } catch {
-      if (seq === revision) error.value = 'Suivi indisponible. Actualise quand la connexion revient.'
+      if (seq === revision) error.value = 'Follow-up not available. Refresh when the connection returns.'
     } finally {
       if (seq === revision) {
         loading.value = false
@@ -66,7 +66,7 @@ export function useCloudVideo(group: string) {
       const status = (e as { status?: number }).status
       if (!status || status >= 500) {
         pending.value = frozen
-        error.value = 'Réponse perdue. Vérifie la liste ou réessaie la même demande.'
+        error.value = 'Lost response. Check the list or try the same request again.'
       } else {
         pending.value = undefined
         error.value = (e as Error).message

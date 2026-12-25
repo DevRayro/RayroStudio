@@ -31,6 +31,7 @@ export function configureKey(role: NonNullable<typeof openCredential.value>) {
 }
 export const screen = ref('analytics')
 export function navigate(next: string) {
+  if (next !== screen.value && !error.value) message.value = ''
   location.hash = next
   screen.value = next
   window.scrollTo({ top: 0, behavior: 'instant' })
@@ -89,7 +90,9 @@ export async function api<T = any>(path: string, body?: unknown, p = current.val
   if (!r.ok) {
     if (r.status === 401) auth.value = false
     const err: any = await r.json().catch(() => ({}))
-    throw Object.assign(Error(err.error || 'Connexion interrompue. Réessaie.'), { status: r.status })
+    throw Object.assign(Error(err.error || 'The server could not complete this request. Try again.'), {
+      status: r.status,
+    })
   }
   return r.json()
 }
@@ -160,14 +163,14 @@ export async function enter(code?: string) {
     auth.value = true
     activate(current.value)
   } catch (e) {
-    if (code || (e as Error).message !== 'Connexion requise.') notify(e)
+    if (code || (e as Error).message !== 'Connection required.') notify(e)
   } finally {
     loading.value = false
   }
 }
-export const fmt = (n: number, d = 0) => n.toLocaleString('fr-FR', { maximumFractionDigits: d })
+export const fmt = (n: number, d = 0) => n.toLocaleString('en-GB', { maximumFractionDigits: d })
 export const stamp = (n: number) =>
-  new Date(n).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  new Date(n).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 export const dtLocal = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 export function download(blob: Blob, name: string) {

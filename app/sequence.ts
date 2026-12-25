@@ -1,4 +1,4 @@
-import { card, clip, type Clip, type EditItem, type Film } from './film'
+import { card, clip, outfit, type Clip, type EditItem, type Film } from './film'
 
 export type MaskShot = {
   source: 'collection' | 'workshop'
@@ -17,8 +17,7 @@ export type SequenceOptions = {
   replace: boolean
 }
 export function blankOutfit(c: Clip) {
-  const clean = clip()
-  return JSON.stringify({ ...c, id: clean.id }) === JSON.stringify(clean)
+  return [clip(), outfit()].some((clean) => JSON.stringify({ ...c, id: clean.id }) === JSON.stringify(clean))
 }
 
 export function remainingShots(film: Film, settings: Pick<SequenceOptions, 'intro' | 'outro' | 'replace'>) {
@@ -34,18 +33,18 @@ export function makeSequence(
 ) {
   const { duration, transition, focus, names, prices, intro, outro, replace } = settings
   const base = film.clips[at]
-  if (!base || (base.card && replace)) throw Error('Sélectionne la tenue à utiliser.')
+  if (!base || (base.card && replace)) throw Error('Select the outfit to use.')
   if (!picks.length || picks.length > remainingShots(film, settings))
-    throw Error('Le montage peut contenir jusqu’à 60 plans.')
+    throw Error('Edit can contain up to 60 shots.')
   if (!Number.isFinite(duration) || duration < 0.5 || duration > 12)
-    throw Error('Choisis une durée de 0,5 à 12 s.')
+    throw Error('Choose a duration of 0.5 to 12 seconds.')
   const source = base.card ? film.clips.find((c) => !c.card) || clip() : base
   const next = picks.map(({ item }) => {
     if (item.mode !== 'mask' || (!item.texture && !item.privateFile))
-      throw Error('La texture de ' + item.name + ' est indisponible.')
+      throw Error('The texture of ' + item.name + ' is unavailable.')
     const c: Clip = JSON.parse(JSON.stringify(source))
     c.items = c.items.filter((x) => x.id !== item.id && x.mode !== 'mask' && x.mode !== 'poster')
-    if (c.items.length >= 24) throw Error('Retire un objet de la tenue pour faire de la place au masque.')
+    if (c.items.length >= 24) throw Error('Remove an object from the outfit to make room for the mask.')
     c.items.push({ ...item })
     delete c.face
     delete c.code
@@ -65,8 +64,7 @@ export function makeSequence(
     c.transition = transition
     return c
   })
-  if (intro)
-    next.unshift({ ...card('intro', group.groupName, group.icon), subtitle: 'Collection de masques' })
+  if (intro) next.unshift({ ...card('intro', group.groupName, group.icon), subtitle: 'Mask collection' })
   if (outro) next.push(card('outro', group.groupName, group.icon))
   const start = replace || base.card === 'outro' ? at : at + 1
   const clips = film.clips.slice()

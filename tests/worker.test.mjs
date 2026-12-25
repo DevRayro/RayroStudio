@@ -2133,3 +2133,104 @@ test('storage only reuses matching file types in the same group, keeps the libra
   expect((await json(project, { ...doc, id: randomUUID() })).version).toBe(1)
   expect((await json('storage?p=' + other)).group.types.image).toEqual({ count: 0, bytes: 0 })
 })
+test('one automatic sale requires separate consent, exact terms, a verified archive and moderation', async () => {
+  const paid = []
+  let approvedAt, createdTime
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.host === 'itemconfiguration.roblox.com') {
+      const listing = {
+        id: '958',
+        creator: { Group: { GroupId: +JAPAN } },
+        name: 'Mask',
+        createdTime: (createdTime ??= new Date().toISOString()),
+        description: 'Go',
+        moderationStatus: 3,
+        marketplaceItemDetails: { assetDetails: { assetType: 42 } },
+        saleStatus: 1,
+        cannotBePublishedReason: 0,
+        isCollectible: false,
+      }
+      if (url.pathname === '/v1/items/by-creator') return Reply.json({ items: [listing] })
+      if (url.pathname === '/v1/items') {
+        approvedAt ??= Date.now()
+        return Reply.json({ item: listing })
+      }
+      if (url.pathname === '/v1/collectibles' && req.method === 'POST') paid.push(await req.clone().json())
+    }
+    return fake(req)
+  })
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const call = (name, body) => json(name, body, {}, c, server)
+    const attempt = (body) => send('jobs', body, {}, c, server)
+    await call('profile', ugcProfile)
+    const sale = {
+      start: Date.now() + 3600_000,
+      price: 61,
+      regional: false,
+      authorization: { fee: 125, payer: '295' },
+    }
+    const body = { ...newJob(), draft: false, autoArchive: true, confirmSale: JAPAN, sale }
+    expect((await attempt(body)).status).toBe(403)
+    const data = { ...body, ownerCode: owner }
+    expect((await attempt({ ...data, confirmSale: '9' })).status).toBe(403)
+    expect((await attempt({ ...data, sale: { ...sale, price: 0 } })).status).toBe(400)
+    expect((await attempt({ ...data, autoArchive: false })).status).toBe(400)
+    const later = { ...data, id: randomUUID(), due: Date.now() + 180000 }
+    const scheduled = await call('jobs', later)
+    expect(scheduled.sale.state).toBe('waiting')
+    expect(JSON.stringify(scheduled)).not.toContain(owner)
+    expect((await attempt({ action: 'cancel', id: later.id })).status).toBe(409)
+    const stop = await call('jobs', {
+      action: 'stopSale',
+      id: later.id,
+      expectedRevision: scheduled.revision,
+    })
+    expect(stop.sale.state).toBe('stopped')
+    await call('jobs', { action: 'cancel', id: later.id })
+    const review = await call('jobs', {
+      ...later,
+      id: randomUUID(),
+      ownerCode: undefined,
+      sale: { ...sale, authorization: undefined, state: 'waiting' },
+    })
+    expect(review.sale.state).toBe('review')
+    await call('jobs', { action: 'cancel', id: review.id })
+    expect(paid.length).toBe(0)
+    const job = await call('jobs', data)
+    const get = async () => (await call('jobs')).find((j) => j.id === job.id)
+    const waitFor = async (ok) => {
+      const end = Date.now() + 50000
+      do {
+        const result = await get()
+        if (ok(result)) return result
+        if (result.step === 'error' || result.sale.state === 'stopped')
+          throw Error(result.reason || result.sale.note)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      } while (Date.now() < end)
+      throw Error('Timed out waiting for ' + (await get()).step)
+    }
+    await waitFor((j) => j.step === 'ready')
+    expect(paid.length).toBe(0)
+    await call('jobs', { action: 'checkListing', id: job.id })
+    const result = await waitFor((j) => j.sale.state === 'accepted')
+    expect(result).toMatchObject({ marketId: '958', automatic: true, archiveZ: 11, step: 'archived' })
+    expect(approvedAt).toBeGreaterThanOrEqual(result.submittedAt)
+    expect(paid).toHaveLength(1)
+    expect(paid[0]).toMatchObject({
+      targetId: 958,
+      creatorGroupId: +JAPAN,
+      publisherUserId: 295,
+      agreedPublishingFee: 125,
+      priceInRobux: 61,
+      optOutFromRegionalPricing: true,
+      onSaleTime: new Date(sale.start).toISOString(),
+    })
+    expect((await call('offer', { action: 'estimate', id: '958' })).receipt.state).toBe('accepted')
+    await call('jobs', data)
+    expect(paid).toHaveLength(1)
+  } finally {
+    await server.dispose()
+  }
+}, 110000)

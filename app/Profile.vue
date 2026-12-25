@@ -39,28 +39,28 @@ const blank = () => ({
 const fields = [
   {
     key: 'assets',
-    label: 'Textures PNG du groupe',
-    hint: 'Réserve une clé asset:write au groupe choisi. Roblox accorde des droits sur ses assets. Rayro utilise cette clé uniquement pour créer de nouvelles textures PNG et suivre leur envoi.',
+    label: 'Group PNG Textures',
+    hint: 'Use an asset:write key scoped to this group. Roblox grants broader access to its assets. Rayro uses this key only to create new PNG textures and check their upload status.',
   },
   {
     key: 'place',
-    label: 'Place UGC',
-    hint: 'Clé utilisateur limitée à l’univers UGC. Droits universe.place:read, universe.place.luau-execution-session:read et :write. Pour sauvegarder, active les sauvegardes par API, accorde les droits de sauvegarde et ferme Team Create.',
+    label: 'UGC place',
+    hint: 'Limit this user key to the UGC universe. Grant universe.place:read, universe.place.luau-execution-session:read and universe.place.luau-execution-session:write. Enable API saves, grant save permissions and close Team Create.',
   },
   {
     key: 'catalog',
-    label: 'Objets 3D protégés',
-    hint: 'Facultatif. Les objets publics et la bibliothèque fonctionnent sans clé. Si Roblox restreint la lecture, utilise une clé distincte avec thumbnail:read ou legacy-asset:manage selon le fichier.',
+    label: 'Protected 3D objects',
+    hint: 'Optional for public assets. For restricted files, use a separate key with thumbnail:read or legacy-asset:manage, depending on the asset.',
   },
   {
     key: 'mesh',
-    label: 'Nouveaux maillages 3D',
-    hint: 'Facultatif. Uniquement pour envoyer un nouveau fichier OBJ ou GLB. Utilise une clé distincte avec les droits Luau de la place et la création d’assets du groupe. Le masque habituel et les ID de maillage existants fonctionnent sans cette clé.',
+    label: 'New 3D meshes',
+    hint: 'Optional for OBJ or GLB uploads. Use a separate key with Luau access to this place and group asset creation rights. The existing template and mesh IDs work without this key.',
   },
   {
     key: 'market',
     label: 'Marketplace',
-    hint: 'marketplace.item:read pour les créations et les frais. :write pour reprogrammer un article déjà publié. :publish uniquement si tu souhaites autoriser la première mise en vente, qui peut coûter des Robux.',
+    hint: 'Use marketplace.item:read to check items and fees. Add marketplace.item:write to reschedule published items. Grant marketplace.item:publish only to allow paid publication.',
   },
 ] as const
 const secrets = reactive<Record<string, string | null>>({})
@@ -73,9 +73,9 @@ type Role = (typeof fields)[number]['key']
 type Section = 'group' | 'access' | 'devices'
 type Lookup = Pick<Profile, 'id' | 'icon' | 'groupName' | 'members'>
 const sections = [
-  { id: 'group', title: 'Groupe' },
+  { id: 'group', title: 'Group' },
   { id: 'access', title: 'Roblox' },
-  { id: 'devices', title: 'Appareils' },
+  { id: 'devices', title: 'Devices' },
 ] as const
 const section = ref<Section>(openCredential.value && openCredential.value !== 'sales' ? 'access' : 'group')
 const open = ref<Role | undefined>(openCredential.value === 'sales' ? undefined : openCredential.value)
@@ -197,11 +197,11 @@ async function reload() {
   try {
     const s = await api<{ profiles: Profile[] }>('session')
     const latest = s.profiles.find((p) => p.id === requested.value)
-    if (!latest) throw Error('Ce profil est introuvable.')
+    if (!latest) throw Error('This profile could not be found.')
     remember(latest)
     busy.value = false
     choose(latest, true)
-    notify('Profil actualisé.')
+    notify('Updated profile.')
   } catch (e) {
     err.value = (e as Error).message
   } finally {
@@ -214,13 +214,13 @@ async function submit() {
   err.value = ''
   try {
     const group = requested.value
-    if (!group) throw Error('Indique l’ID ou le lien du groupe Roblox.')
+    if (!group) throw Error('Enter a Roblox group ID or link.')
     if (!form.value.id && existingGroup.value)
-      throw Error('Ce groupe possède déjà un profil. Ouvre-le dans la liste.')
+      throw Error('This group already has a profile. Open it in the list.')
     const { name, universe, place, syncAuto } = form.value
     if (!isId(place) || !isId(universe)) {
       section.value = 'access'
-      throw Error('Vérifie les identifiants de la place et de l’univers.')
+      throw Error('Check the place and universe identifiers.')
     }
     const saved = await api<Profile>('profile', {
       group,
@@ -234,11 +234,11 @@ async function submit() {
     })
     remember(saved)
     activate(saved.id)
-    notify('Profil ' + saved.name + ' enregistré.')
+    notify('Profile ' + saved.name + ' registered.')
     showProfile.value = false
   } catch (e) {
     conflict.value =
-      (e as { status?: number }).status === 409 && (e as Error).message.startsWith('Les réglages du groupe')
+      (e as { status?: number }).status === 409 && (e as Error).message.startsWith('Group settings')
     err.value = (e as Error).message
   } finally {
     busy.value = false
@@ -257,9 +257,8 @@ async function verify() {
     let res = await api('verify', { inspect: true }, id)
     const start = Date.now()
     while (res.pending && !stop && id === form.value.id) {
-      result.value = 'Lecture de la version ' + res.version + ' · Test sur une copie temporaire…'
-      if (Date.now() - start > 180000)
-        throw Error('Le test prend plus de trois minutes. Relance le diagnostic.')
+      result.value = 'Play version ' + res.version + ' · Test on a temporary copy…'
+      if (Date.now() - start > 180000) throw Error('The test takes more than three minutes.')
       await new Promise((resolve) => setTimeout(resolve, 3500))
       if (stop || id !== form.value.id) return
       res = await api('verify', undefined, id)
@@ -269,11 +268,11 @@ async function verify() {
       result.value =
         'Version ' +
         res.version +
-        ' · modèle, caméra et archivage vérifiés sur une copie. ' +
+        ' · model, camera and archiving checked on a copy. ' +
         res.archiveCount +
-        ' masques dans old. Prochain Z = ' +
+        ' masks in old. Next Z = ' +
         res.nextZ.toFixed(2) +
-        '. Aucune sauvegarde.'
+        '. No save.'
     }
   } catch (e) {
     if (id === form.value.id) {
@@ -297,9 +296,9 @@ async function logout() {
 }
 </script>
 <template>
-  <Modal title="Profils et accès" @close="emit('close')">
+  <Modal title="Profiles and access" @close="emit('close')">
     <div class="stack panel" ref="tabRoot">
-      <div role="group" class="tabs profiles-tabs" aria-label="Réglages">
+      <div role="group" class="tabs profiles-tabs" aria-label="Settings">
         <button
           type="button"
           v-for="tab in sections"
@@ -315,22 +314,20 @@ async function logout() {
       <template v-if="section === 'devices'">
         <Pair />
         <section class="close-account stack tight">
-          <h3>Déconnexion</h3>
+          <h3>Sign out</h3>
           <div class="row wraprow" v-if="!others">
-            <button type="button" @click="others = 'each'"><LogOut />Cet appareil</button>
-            <button type="button" class="ghost danger" @click="others = 'all'">
-              Fermer toutes les sessions
-            </button>
+            <button type="button" @click="others = 'each'"><LogOut />This device</button>
+            <button type="button" class="ghost danger" @click="others = 'all'">Close all sessions</button>
           </div>
           <div class="warn stack tight" v-else>
-            <b>{{ others === 'all' ? 'Fermer toutes les sessions' : 'Déconnecter cet appareil' }}</b>
+            <b>{{ others === 'all' ? 'Close all sessions' : 'Disconnect this device' }}</b>
             <span
-              >Les copies locales des sessions fermées ne seront plus accessibles. Les préparations
-              programmées et les vidéos en cours continueront sur le serveur.</span
+              >Local copies of closed sessions will no longer be accessible. Scheduled preparations and
+              ongoing videos will continue on the server.</span
             >
             <div class="row wraprow">
-              <button :disabled="busy" @click="others = ''">Annuler</button>
-              <button class="danger" :disabled="busy" @click="logout">Confirmer la déconnexion</button>
+              <button :disabled="busy" @click="others = ''">Cancel</button>
+              <button class="danger" :disabled="busy" @click="logout">Confirm disconnection</button>
             </div>
           </div>
         </section>
@@ -349,13 +346,13 @@ async function logout() {
             <img v-if="p.icon" class="thumb" :src="p.icon" alt="" /><span class="truncate">{{ p.name }}</span>
           </button>
           <button type="button" :class="{ selected: !form.id }" @click="choose()" :disabled="busy">
-            <Plus />Nouveau groupe
+            <Plus />New group
           </button>
         </div>
         <div class="warn stack tight" v-if="pendingGroup !== undefined">
-          <span>Changer de groupe efface les réglages non enregistrés.</span>
+          <span>Changing groups erases unrecorded settings.</span>
           <div class="row wraprow">
-            <button @click="pendingGroup = undefined">Annuler</button>
+            <button @click="pendingGroup = undefined">Cancel</button>
             <button
               class="danger"
               @click="
@@ -365,7 +362,7 @@ async function logout() {
                 )
               "
             >
-              Changer sans enregistrer
+              Change without saving
             </button>
           </div>
         </div>
@@ -373,11 +370,11 @@ async function logout() {
           <div class="group-info row" v-if="selected || section === 'access'">
             <img class="thumb" v-if="preview?.icon" :src="preview.icon" alt="" /><UsersRound v-else />
             <div class="grow">
-              <strong class="truncate">{{ preview?.groupName || 'Nouveau groupe' }}</strong>
+              <strong class="truncate">{{ preview?.groupName || 'New group' }}</strong>
               <small v-if="preview"
                 >{{ preview.members ? fmt(preview.members) + ' membres · ' : '' }}{{ preview.id }}</small
               >
-              <small v-else>Choisis le groupe avant de créer le profil.</small>
+              <small v-else>Choose the group before creating the profile.</small>
             </div>
             <button
               v-if="selected && selected.id !== profile.id"
@@ -386,7 +383,7 @@ async function logout() {
               :disabled="busy || changed"
               @click="goTo(selected)"
             >
-              Utiliser
+              Use
             </button>
             <button
               type="button"
@@ -395,24 +392,22 @@ async function logout() {
               @click="choose()"
               :disabled="busy"
             >
-              <Plus />Nouveau groupe
+              <Plus />New group
             </button>
-            <span v-else-if="selected" class="tag positive"><Check /> Actif</span>
-            <button v-else-if="!requested" type="button" @click="selectSection('group')">Choisir</button>
+            <span v-else-if="selected" class="tag positive"><Check /> Active</span>
+            <button v-else-if="!requested" type="button" @click="selectSection('group')">Choose</button>
           </div>
           <template v-if="section === 'group'">
             <template v-if="!form.id">
               <label
-                >Groupe Roblox<input
+                >Roblox group<input
                   v-model.trim="form.group"
-                  placeholder="ID ou lien de la communauté"
+                  placeholder="Community ID or link"
                   :disabled="busy || !!changedKey.length"
                   autocomplete="off"
                   maxlength="512"
               /></label>
-              <small v-if="changedKey.length"
-                >Efface les clés saisies dans Roblox pour changer de groupe.</small
-              >
+              <small v-if="changedKey.length">Clear the keys you just entered before switching groups.</small>
               <div v-if="preview" class="row preview-group">
                 <img v-if="preview.icon" class="thumb" :src="preview.icon" alt="" />
                 <div class="grow">
@@ -422,30 +417,28 @@ async function logout() {
                   }}</small>
                 </div>
                 <button v-if="existingGroup" type="button" @click="choose(existingGroup)">
-                  Ouvrir ce profil
+                  Open this profile
                 </button>
               </div>
               <small v-else-if="checking" class="row" role="status"
-                ><LoaderCircle class="spin" />Recherche du groupe…</small
+                ><LoaderCircle class="spin" />Group search…</small
               >
               <small v-else-if="previewProblem" role="alert"
                 >{{ previewProblem }}
-                <button type="button" class="plain" @click="retryLookup++">Réessayer</button></small
+                <button type="button" class="plain" @click="retryLookup++">Retry</button></small
               >
-              <small v-else-if="form.group && !requested"
-                >Utilise un lien de groupe Roblox ou son numéro.</small
-              >
+              <small v-else-if="form.group && !requested">Use a Roblox group link or its number.</small>
             </template>
             <label
-              >Nom du profil<input
+              >Profile Name<input
                 v-model="form.name"
-                :placeholder="preview?.groupName || 'Nom du groupe'"
+                :placeholder="preview?.groupName || 'Name of group'"
                 :disabled="busy"
                 maxlength="60"
             /></label>
             <label
-              >Fuseau de l’atelier<ZonePicker v-model="form.timeZone" device :disabled="busy" />
-              <small>Les préparations déjà enregistrées gardent leur heure de départ.</small>
+              >Workshop time zone<ZonePicker v-model="form.timeZone" device :disabled="busy" />
+              <small>Existing scheduled uploads will keep their original time.</small>
             </label>
             <div v-if="selected" class="stack tight options">
               <Alerts :key="selected.id" :group="selected" />
@@ -456,35 +449,35 @@ async function logout() {
               />
             </div>
             <p v-else class="note">
-              Le groupe suffit pour les ventes et le montage. Les accès de l’atelier se règlent dans Roblox.
+              Choose a group for analytics and video. Add Roblox permissions to enable the workshop.
             </p>
             <div class="sales-settings stack tight">
-              <strong>Ventes</strong>
+              <strong>Sales</strong>
               <label v-if="form.keys.sales" class="row"
-                ><input type="checkbox" v-model="form.syncAuto" :disabled="busy" /> Synchroniser toutes les 15
+                ><input type="checkbox" v-model="form.syncAuto" :disabled="busy" /> Sync every 15
                 minutes</label
               >
               <small v-else
-                >Import CSV, ZIP ou JSON disponible. La synchronisation automatique nécessite l’accès aux
-                transactions du groupe sur le serveur privé.</small
+                >CSV, ZIP or JSON import available. Automatic synchronization requires access to group
+                transactions on the private server.</small
               >
             </div>
           </template>
           <div class="note" v-else-if="!selected && (!requested || existingGroup || !preview)">
-            <p v-if="checking">Vérification du groupe…</p>
-            <p v-else-if="existingGroup">Ouvre le profil existant depuis Groupe pour modifier ses clés.</p>
-            <p v-else>Pour ajouter des clés, indique d’abord un groupe valide dans Groupe.</p>
+            <p v-if="checking">Checking the group…</p>
+            <p v-else-if="existingGroup">Open the existing profile from Group to change its keys.</p>
+            <p v-else>Choose a valid group before adding keys.</p>
           </div>
           <template v-else>
             <div class="row between wraprow credentials-heading">
-              <h3><LockKeyhole /> Clés Open Cloud</h3>
+              <h3><LockKeyhole /> Open Cloud Keys</h3>
               <a href="https://create.roblox.com/dashboard/credentials" target="_blank" rel="noopener"
-                >Créer une clé <ArrowUpRight
+                >Create a key <ArrowUpRight
               /></a>
             </div>
             <small
-              >Les clés restent chiffrées sur ton serveur. Un champ vide conserve la clé. Ne saisis jamais de
-              cookie Roblox ici.</small
+              >The keys remain encrypted on your server. An empty field keeps the key. Never enter a Roblox
+              cookie here.</small
             >
             <div class="stack tight">
               <section
@@ -508,12 +501,12 @@ async function logout() {
                     }"
                     >{{
                       secrets[f.key] === null
-                        ? 'À retirer'
+                        ? 'To be withdrawn'
                         : secrets[f.key]
-                          ? 'À enregistrer'
+                          ? 'To be recorded'
                           : form.keys[f.key]
-                            ? 'Enregistrée'
-                            : 'Facultative'
+                            ? 'Registered'
+                            : 'Optional'
                     }}</small
                   >
                   <ChevronDown />
@@ -529,15 +522,15 @@ async function logout() {
                       :disabled="busy"
                       autocomplete="off"
                       maxlength="10000"
-                      :placeholder="form.keys[f.key] ? 'Remplacer la clé' : 'Clé Open Cloud'"
+                      :placeholder="form.keys[f.key] ? 'Replace key' : 'Open Cloud Key'"
                     />
-                    <span v-else class="grow">Retrait au prochain enregistrement.</span>
+                    <span v-else class="grow">Withdrawal on next registration.</span>
                     <button
                       v-if="form.keys[f.key]"
                       type="button"
                       :disabled="busy"
                       class="icon"
-                      title="Retirer ou rétablir la clé"
+                      title="Remove or restore the key"
                       @click="secrets[f.key] = secrets[f.key] === null ? '' : null"
                     >
                       <Undo2 v-if="secrets[f.key] === null" /><Trash2 v-else />
@@ -546,21 +539,20 @@ async function logout() {
                 </div>
               </section>
             </div>
-            <h3 class="row"><Settings2 /> Destination des masques</h3>
+            <h3 class="row"><Settings2 /> Destination of masks</h3>
             <div class="fields">
               <label
-                >ID de l’univers<input v-model.trim="form.universe" inputmode="numeric" :disabled="busy"
+                >Universe ID<input v-model.trim="form.universe" inputmode="numeric" :disabled="busy"
               /></label>
               <label
-                >ID de la place UGC<input v-model.trim="form.place" inputmode="numeric" :disabled="busy"
+                >UGC Place ID<input v-model.trim="form.place" inputmode="numeric" :disabled="busy"
               /></label>
             </div>
             <small v-if="!form.id"
-              >Le modèle de référence est présélectionné. Vérifie la destination avant de connecter une
-              clé.</small
+              >The reference model is pre-selected. Check the destination before connecting a key.</small
             >
             <button type="button" v-if="form.keys.place" @click="verify" :disabled="busy || changed">
-              Tester le modèle sans sauvegarder
+              Test the template without saving
             </button>
             <p v-if="result" class="positive">{{ result }}</p>
             <AccessoryFile v-if="inspected" id="template" :profile="form.id" :report="inspected" />
@@ -570,18 +562,15 @@ async function logout() {
               changedKey
                 .map(
                   (f) =>
-                    (secrets[f.key] === null
-                      ? 'Retrait · '
-                      : form.keys[f.key]
-                        ? 'Remplacement · '
-                        : 'Ajout · ') + f.label,
+                    (secrets[f.key] === null ? 'Remove · ' : form.keys[f.key] ? 'Replace · ' : 'Add · ') +
+                    f.label,
                 )
                 .join(' / ')
             }}</small>
             <div v-if="err" role="alert" class="warn">{{ err }}</div>
             <template v-if="conflict">
-              <small>Recharger remplace ta saisie par les réglages en ligne.</small>
-              <button type="button" :disabled="busy" @click="reload"><RefreshCw />Recharger le profil</button>
+              <small>Reloading replaces your input with online settings.</small>
+              <button type="button" :disabled="busy" @click="reload"><RefreshCw />Reload Profile</button>
             </template>
             <button
               v-else
@@ -595,7 +584,7 @@ async function logout() {
               "
             >
               <LoaderCircle v-if="busy" class="spin" /><Check v-else />{{
-                form.id ? 'Enregistrer' : 'Ajouter ce groupe'
+                form.id ? 'Save' : 'Add this group'
               }}
             </button>
           </div>
@@ -708,10 +697,10 @@ async function logout() {
 .credential {
   border: 1px solid var(--border);
   border-radius: 13px;
-  background: white;
+  background: var(--surface);
 }
 .credential.expanded {
-  border-color: #ccc4fe;
+  border-color: #54487c;
 }
 .expand {
   border: none;
@@ -753,9 +742,9 @@ async function logout() {
   position: sticky;
   z-index: 4;
   bottom: -1px;
-  background: white;
+  background: var(--surface);
   padding: 9px 0;
-  box-shadow: 0 -6px 9px white;
+  box-shadow: 0 -6px 9px var(--border);
   margin-top: -6px;
   margin-bottom: -9px;
 }

@@ -47,7 +47,7 @@ export function reuseMedia(
   fingerprint: unknown,
   now = Date.now(),
 ) {
-  check(validHash(fingerprint) && mediaTypes.includes(kind as MediaType), 'Vérifie le type de fichier.')
+  check(validHash(fingerprint) && mediaTypes.includes(kind as MediaType), 'Check the file type.')
   const old = sql
     .exec<{ id: string }>(
       'SELECT m.id FROM media_registry m JOIN blobs b ON b.id=m.id AND b.kind=m.kind WHERE m.g=? AND m.kind=? AND (m.canonical=? OR m.source=?) ORDER BY m.touched DESC LIMIT 1',
@@ -133,14 +133,14 @@ export function mediaSpace(store: DurableObjectStorage, group: string, action?: 
         Array.isArray(b.remove) &&
         b.remove.length >= 1 &&
         b.remove.length <= releaseLimit,
-      'Vérifie le groupe et les fichiers à retirer.',
+      'Check the group and the files to remove.',
     )
     const ids = new Set(b.remove)
     check(ids.size === b.remove.length && [...ids].every((id) => typeof id === 'string' && fileId.test(id)))
     const processable = inventory(sql, group, now).unlinked
     check(
       processable.filter((x) => ids.has(x.id)).length === ids.size,
-      'Un fichier a été repris ou retiré. Actualise la liste. Aucun fichier supprimé.',
+      'A file has been retrieved or removed. Refresh the list. No files deleted.',
       409,
     )
     // No await between reference check and commit, including the full batch.

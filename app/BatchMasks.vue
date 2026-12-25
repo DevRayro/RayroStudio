@@ -101,20 +101,20 @@ const due = computed(() =>
 )
 const blocked = computed(() => busy.value || !!stored.value)
 const problem = computed(() => {
-  if (!rows.value.length) return 'Choisis au moins une texture.'
-  if (rows.value.some((x) => !x.name.trim())) return 'Chaque masque doit avoir un nom.'
+  if (!rows.value.length) return 'Choose at least one texture.'
+  if (rows.value.some((x) => !x.name.trim())) return 'Every mask must have a name.'
   if (new Set(rows.value.map((x) => x.name.trim().normalize('NFC').toLowerCase())).size !== rows.value.length)
-    return 'Donne un nom différent à chaque masque.'
+    return 'Give each mask a different name.'
   return ''
 })
-const title = computed(() => (review.value ? 'Vérifier la série' : 'Plusieurs masques'))
+const title = computed(() => (review.value ? 'Check the series' : 'Multiple masks'))
 const submitText = computed(() =>
   mode.value === 'draft'
-    ? 'Enregistrer les brouillons'
-    : (mode.value === 'now' ? 'Préparer' : 'Programmer') +
+    ? 'Save drafts'
+    : (mode.value === 'now' ? 'Prepare' : 'Schedule') +
       ' ' +
       rows.value.length +
-      ' masque' +
+      ' mask' +
       (rows.value.length > 1 ? 's' : ''),
 )
 let alive = true
@@ -152,7 +152,7 @@ async function leave() {
     emit('close')
     return
   }
-  progress.value = 'Copie sur cet appareil…'
+  progress.value = 'Copy to this device…'
   try {
     await nextTick()
     if (await props.cache.park()) {
@@ -160,8 +160,7 @@ async function leave() {
       emit('close')
       return
     }
-    error.value =
-      'Stockage du navigateur indisponible. Garde cette page ouverte ou enregistre la série en brouillons.'
+    error.value = 'Browser storage unavailable. Keep this page open or save the series in drafts.'
     canLeave.value = true
   } finally {
     progress.value = ''
@@ -186,7 +185,7 @@ function match(blob: Blob, identity: string, rowId: string, saved: ReturnType<ty
 async function recover(s: SavedSeries) {
   const d = s.doc
   try {
-    progress.value = 'Vérification de la file…'
+    progress.value = 'Checking the file…'
     if (d.pending) {
       const result = batchReceipt(d.pending, await api<Job[]>('jobs', undefined, props.profile.id))
       if (result && alive) {
@@ -196,7 +195,7 @@ async function recover(s: SavedSeries) {
       }
     }
     if (!d.rows?.length || d.rows.length !== s.photos?.length || d.rows.length > batchLimit)
-      throw Error('Série incomplète sur cet appareil.')
+      throw Error('Incomplete series on this device.')
     const list: Row[] = []
     for (const [i, r] of d.rows.entries()) {
       if (!alive) return
@@ -217,7 +216,7 @@ async function recover(s: SavedSeries) {
     current.value = Math.max(0, Math.min(d.current, list.length - 1))
     stored.value = d.pending
     review.value = d.review || !!d.pending
-    if (d.pending) error.value = 'Envoi non confirmé. La reprise conserve les identifiants de toute la série.'
+    if (d.pending) error.value = 'Batch upload unconfirmed. Resume to check the same items.'
     await nextTick()
     recording = true
     checkpoint()
@@ -228,7 +227,7 @@ async function recover(s: SavedSeries) {
       for (const r of list) match(r.blob, r.identity, r.id, images)
     }
   } catch (e) {
-    error.value = (e as Error).message || 'Série illisible sur cet appareil.'
+    error.value = (e as Error).message || 'Unreadable series on this device.'
   } finally {
     progress.value = ''
   }
@@ -239,17 +238,17 @@ async function add(files: File[]) {
   error.value = ''
   issues.value = []
   if (files.length + rows.value.length > batchLimit) {
-    error.value = 'Choisis jusqu’à ' + batchLimit + ' images par série.'
+    error.value = 'Selected up to ' + batchLimit + ' images per series.'
     return
   }
   const saved = knownImages(props.profile.id)
   for (const [index, f] of files.entries()) {
     if (!alive) return
-    progress.value = 'Lecture des images · ' + (index + 1) + ' / ' + files.length
+    progress.value = 'Reading images · ' + (index + 1) + ' / ' + files.length
     try {
       const data = await png(f)
       const identity = await visibleIdentity(data)
-      if (rows.value.some((r) => r.identity === identity)) throw Error('Texture déjà sélectionnée.')
+      if (rows.value.some((r) => r.identity === identity)) throw Error('Texture already selected.')
       if (!alive) return
       const rowId = crypto.randomUUID()
       rows.value.push({
@@ -319,9 +318,7 @@ function validDates() {
   if (
     due.value.some((v) => v !== undefined && (!Number.isFinite(v) || v <= now || v > now + 366 * 86400_000))
   )
-    throw Error(
-      'Vérifie les dates de la série. Chacune doit être valide et à venir dans les 366 prochains jours.',
-    )
+    throw Error('Check the dates of the series. Each must be valid and forthcoming within the next 366 days.')
 }
 async function submit() {
   if (busy.value || !review.value || problem.value) return
@@ -331,7 +328,7 @@ async function submit() {
       validDates()
       for (const [index, entry] of rows.value.entries()) {
         if (!alive) return
-        progress.value = 'Copie dans Rayro · ' + (index + 1) + ' / ' + rows.value.length
+        progress.value = 'Copy to Rayro · ' + (index + 1) + ' / ' + rows.value.length
         if (!entry.reuse && !entry.texture) entry.texture = await file(entry.blob, 'image', props.profile.id)
       }
       if (!alive) return
@@ -353,7 +350,7 @@ async function submit() {
         })),
       }
     }
-    progress.value = 'Vérification de la file…'
+    progress.value = 'Checking the file…'
     await nextTick()
     await Promise.race([props.cache.flush(), new Promise((resolve) => window.setTimeout(resolve, 3000))])
     if (!alive) return
@@ -363,7 +360,7 @@ async function submit() {
       result.length !== rows.value.length ||
       result.some((job, i) => job.id !== rows.value[i].id)
     )
-      throw Error('Vérification de la série incomplète.')
+      throw Error('Verification of incomplete series.')
     recording = false
     props.cache.clear()
     if (alive) emit('done', result)
@@ -377,7 +374,7 @@ async function submit() {
       stored.value = undefined
     }
     error.value = stored.value
-      ? 'Réponse du serveur manquante. Réessaie avec la même série pour éviter les doublons.'
+      ? 'Missing server response. Try again with the same series to avoid duplicates.'
       : (e as Error).message
   } finally {
     progress.value = ''
@@ -398,18 +395,18 @@ onBeforeUnmount(() => {
         hidden
         multiple
         accept="image/png,image/jpeg,image/webp"
-        aria-label="Textures de la série"
+        aria-label="Textures of the series"
         @change="read($event.target as HTMLInputElement)"
       />
       <div class="row lead">
         <img v-if="profile.icon" class="thumb" :src="profile.icon" alt="" />
         <div class="grow truncate">
-          <b>{{ profile.groupName }}</b><small>Face Accessory · Modèle de la place UGC</small>
+          <b>{{ profile.groupName }}</b><small>Face Accessory · UGC template</small>
         </div>
         <span class="tag" v-if="rows.length">{{ rows.length }} / {{ batchLimit }}</span>
       </div>
       <p v-if="!recording && !rows.length" class="muted">
-        {{ busy ? 'Lecture de la copie privée…' : 'La copie reste disponible sur cet appareil.' }}
+        {{ busy ? 'Reading the private copy…' : 'The copy remains available on this device.' }}
       </p>
       <template v-else-if="!rows.length">
         <button
@@ -420,12 +417,12 @@ onBeforeUnmount(() => {
           @dragover.prevent
           @drop.prevent="add(Array.from($event.dataTransfer?.files || []))"
         >
-          <ImagePlus /> Choisir des textures
-          <small>Jusqu’à {{ batchLimit }} fichiers PNG, JPG ou WebP</small>
+          <ImagePlus /> Choose textures
+          <small>Until {{ batchLimit }} PNG, JPG or WebP files</small>
         </button>
         <small
-          >Le nom de chaque fichier sert de point de départ. Vérifie l’aperçu 3D, puis prépare les masques
-          ensemble ou à des dates différentes.</small
+          >The name of each file serves as the starting point. Check the 3D preview, then prepares masks
+          together or at different dates.</small
         >
       </template>
       <div class="lotGrid" v-else-if="!review && row">
@@ -436,17 +433,17 @@ onBeforeUnmount(() => {
               type="button"
               @click="select(current - 1)"
               class="icon"
-              title="Masque précédent"
+              title="Previous mask"
               :disabled="!current"
             >
               <ArrowLeft />
             </button>
-            <strong>{{ current + 1 }} / {{ rows.length }} · {{ row.name || 'Sans nom' }}</strong>
+            <strong>{{ current + 1 }} / {{ rows.length }} · {{ row.name || 'Unnamed' }}</strong>
             <button
               type="button"
               @click="select(current + 1)"
               class="icon"
-              title="Masque suivant"
+              title="Next mask"
               :disabled="current === rows.length - 1"
             >
               <ArrowRight />
@@ -462,7 +459,7 @@ onBeforeUnmount(() => {
               :disabled="blocked || rows.length === batchLimit"
               @click="picker?.click()"
             >
-              <Plus /> Ajouter
+              <Plus /> Add
             </button>
           </div>
           <div ref="listing" class="files">
@@ -471,7 +468,7 @@ onBeforeUnmount(() => {
               v-for="(r, i) in rows"
               :key="r.id"
               :aria-pressed="current === i"
-              :aria-label="'Afficher ' + r.name"
+              :aria-label="'Show ' + r.name"
               @click="select(i)"
             >
               <img class="thumb" :src="r.url" alt="" />
@@ -483,7 +480,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="icon"
-                title="Avancer le masque"
+                title="Forward the mask"
                 @click="move(-1)"
                 :disabled="blocked || current === 0"
               >
@@ -492,7 +489,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="icon"
-                title="Reculer le masque"
+                title="Repeat Mask"
                 @click="move(1)"
                 :disabled="blocked || current === rows.length - 1"
               >
@@ -500,14 +497,12 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <button type="button" class="ghost danger" :disabled="blocked" @click="remove">
-              <Trash2 />Retirer
+              <Trash2 />Remove
             </button>
           </div>
           <div class="note" v-if="row.reuse && !row.matches.some((x) => x.image === row.reuse)">
-            Image Roblox sélectionnée · {{ row.reuse }}
-            <button type="button" class="plain" :disabled="blocked" @click="row.reuse = ''">
-              Utiliser le PNG
-            </button>
+            Selected Roblox image · {{ row.reuse }}
+            <button type="button" class="plain" :disabled="blocked" @click="row.reuse = ''">Use PNG</button>
           </div>
           <ReuseTexture
             v-if="row.matches.length"
@@ -518,7 +513,7 @@ onBeforeUnmount(() => {
           />
           <label
             ><span class="row between"
-              >Nom du masque <small>{{ row.name.length }}/50</small></span
+              >Mask name <small>{{ row.name.length }}/50</small></span
             ><input maxlength="50" v-model="row.name" :disabled="blocked" @input="error = ''"
           /></label>
           <label
@@ -536,7 +531,7 @@ onBeforeUnmount(() => {
             :disabled="blocked || rows.length < 2 || !row.description.trim()"
             @click="applyDescription"
           >
-            <Copy />{{ applied ? 'Description appliquée' : 'Utiliser cette description pour tous' }}
+            <Copy />{{ applied ? 'Applied description' : 'Use this description for all' }}
           </button>
         </div>
       </div>
@@ -549,7 +544,7 @@ onBeforeUnmount(() => {
               :class="{ active: mode === 'draft' }"
               @click="mode = 'draft'"
             >
-              Brouillons
+              Drafts
             </button>
             <button
               type="button"
@@ -557,7 +552,7 @@ onBeforeUnmount(() => {
               :class="{ active: mode === 'now' }"
               @click="mode = 'now'"
             >
-              Maintenant
+              Now
             </button>
             <button
               type="button"
@@ -565,12 +560,12 @@ onBeforeUnmount(() => {
               :class="{ active: mode === 'later' }"
               @click="mode = 'later'"
             >
-              Programmer
+              Schedule
             </button>
           </div>
           <template v-if="mode === 'later'">
             <ScheduleField
-              label="Première préparation"
+              label="First preparation"
               v-model="initialDate"
               v-model:zone="zone"
               v-model:second="second"
@@ -580,7 +575,7 @@ onBeforeUnmount(() => {
               :preferred="profile.timeZone"
             />
             <label
-              >Rythme
+              >Timing
               <select v-model="step" :disabled="blocked">
                 <option v-for="pace in paceOptions" :key="pace.value" :value="pace.value">
                   {{ pace.label }}
@@ -589,35 +584,34 @@ onBeforeUnmount(() => {
             </label>
           </template>
           <label class="row"
-            ><input type="checkbox" v-model="autoArchive" :disabled="blocked" />Archiver dans old après
-            vérification de la fiche</label
+            ><input type="checkbox" v-model="autoArchive" :disabled="blocked" />Archive in old after checking
+            the listing</label
           >
           <div class="note" v-if="mode === 'draft'">
-            Les textures restent dans Rayro. Tu pourras programmer toute la série ou chaque brouillon
-            séparément.
+            The textures stay in Rayro. You can program the whole series or each draft separately.
           </div>
           <div class="note" v-else>
             <b
-              >{{ rows.length - reused }} nouveau{{ rows.length - reused > 1 ? 'x' : '' }} PNG ·
-              {{ reused }} image{{ reused > 1 ? 's' : '' }} réutilisée{{ reused > 1 ? 's' : '' }}</b
+              >{{ rows.length - reused }} new{{ rows.length - reused > 1 ? 'x' : '' }} PNG ·
+              {{ reused }} image{{ reused > 1 ? 's' : '' }} reused{{ reused > 1 ? 's' : '' }}</b
             >
             <p>
-              Rayro préparera les copies dans UGC, même si ton Mac est éteint. La soumission au Marketplace et
-              les frais se valident dans Studio.
+              Rayro will prepare copies in UGC, even if your Mac is off. Submission to Marketplace and fees
+              are valid in Studio.
             </p>
           </div>
         </div>
         <div class="stack tight">
-          <b>{{ mode === 'draft' ? 'Brouillons' : 'Ordre de préparation' }}</b>
+          <b>{{ mode === 'draft' ? 'Drafts' : 'Order of preparation' }}</b>
           <button
             type="button"
             v-if="proposals.length || automatic.length"
             @click="switchReuse"
             :disabled="blocked"
           >
-            <template v-if="automatic.length">Annuler la réutilisation groupée</template>
+            <template v-if="automatic.length">Cancel Group Reuse</template>
             <template v-else
-              >Réutiliser {{ proposals.length }} image{{ proposals.length > 1 ? 's' : '' }} reconnue{{
+              >Reuse {{ proposals.length }} image{{ proposals.length > 1 ? 's' : '' }} Recognized{{
                 proposals.length > 1 ? 's' : ''
               }}</template
             >
@@ -628,21 +622,21 @@ onBeforeUnmount(() => {
               <div class="grow truncate">
                 <b>{{ r.name }}</b><small>{{
                   mode === 'draft'
-                    ? 'Sans envoi Roblox'
+                    ? 'Without sending Roblox'
                     : mode === 'now'
-                      ? 'Dès que possible'
+                      ? 'As soon as possible'
                       : Number.isFinite(due[i])
                         ? zoneStamp(due[i]!, zone, true)
-                        : 'Vérifie la date'
+                        : 'Check the date'
                 }}</small>
-                <small v-if="r.reuse">Image réutilisée · {{ r.reuse }}</small>
-                <small v-else-if="r.matches.length">Déjà connue · nouveau PNG</small>
+                <small v-if="r.reuse">Re-used image · {{ r.reuse }}</small>
+                <small v-else-if="r.matches.length">Already known · new PNG</small>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <button type="button" v-if="canLeave" class="danger" @click="abandon">Quitter sans copie locale</button>
+      <button type="button" v-if="canLeave" class="danger" @click="abandon">Quit without local copy</button>
       <div class="warn" role="alert" v-if="error || (!review && issues.length)">
         <b v-if="error">{{ error }}</b><template v-if="!review"
           ><div v-for="(text, i) in issues" :key="i">{{ text }}</div></template
@@ -652,19 +646,19 @@ onBeforeUnmount(() => {
         <span v-if="busy" class="row" role="status"><LoaderCircle class="spin" />{{ progress }}</span>
         <template v-else-if="review">
           <button type="button" class="ghost" :disabled="blocked" @click="page(false)">
-            <ArrowLeft />Retour
+            <ArrowLeft />Back
           </button>
           <button type="button" class="primary" @click="submit">
             <CalendarClock v-if="mode === 'later'" /><CloudUpload v-else />{{
-              stored ? 'Vérifier et réessayer' : submitText
+              stored ? 'Check and try again' : submitText
             }}
           </button>
         </template>
         <template v-else
           ><small
             >{{ rows.length }} texture{{ rows.length > 1 ? 's' : ''
-            }}<template v-if="cache.stored.value"> · Sur cet appareil</template></small
-          ><button type="button" class="primary" @click="page(true)">Continuer <ArrowRight /></button
+            }}<template v-if="cache.stored.value"> · On this device</template></small
+          ><button type="button" class="primary" @click="page(true)">Continue <ArrowRight /></button
         ></template>
       </footer>
     </div>
@@ -746,15 +740,15 @@ onBeforeUnmount(() => {
   height: 20px;
   border-radius: 20px;
   background: #14142dbf;
-  color: white;
+  color: #ffffff;
   font-size: 11px;
 }
 .files button[aria-pressed='true'] span {
-  background: var(--purple);
+  background: var(--accent);
 }
 .bulkInput {
-  border: 1.5px dashed #b6acec;
-  background: #f8f6ff;
+  border: 1.5px dashed #54487c;
+  background: var(--raised);
   min-height: 152px;
   flex-direction: column;
   color: var(--purple);
@@ -802,7 +796,7 @@ footer {
   bottom: 0;
   padding: 13px 0;
   z-index: 2;
-  background: white;
+  background: var(--surface);
   border-top: 1px solid var(--border);
   margin-bottom: -13px;
 }

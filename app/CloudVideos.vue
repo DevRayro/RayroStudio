@@ -44,12 +44,12 @@ function url(row: VideoJob) {
   return '/api/renders?p=' + encodeURIComponent(props.group) + '&id=' + row.id
 }
 function step(row: VideoJob) {
-  if (row.phase === 'cancelling') return 'Arrêt en cours'
-  if (row.phase === 'queued') return 'Dans la file'
-  if (row.percent < 8) return 'Chargement des médias'
-  if (row.percent < 10) return 'Démarrage du moteur'
-  if (row.percent < 93) return 'Calcul des images'
-  return 'Vérification du MP4'
+  if (row.phase === 'cancelling') return 'In progress'
+  if (row.phase === 'queued') return 'In the queue'
+  if (row.percent < 8) return 'Loading media'
+  if (row.percent < 10) return 'Engine start'
+  if (row.percent < 93) return 'Calculation of images'
+  return 'Verification of MP4'
 }
 async function inspect(row: VideoJob) {
   const wasOpen = preview.value === row.id
@@ -74,7 +74,7 @@ async function inspect(row: VideoJob) {
     file.value = new File([bytes], filename(row), { type: 'video/mp4' })
     src.value = URL.createObjectURL(file.value)
   } catch {
-    if (!stop.signal.aborted) previewError.value = 'La lecture a échoué. Actualise la liste et réessaie.'
+    if (!stop.signal.aborted) previewError.value = 'Playback failed. Refresh the list and try again.'
   }
 }
 async function share() {
@@ -82,8 +82,7 @@ async function share() {
   try {
     await navigator.share({ files: [file.value] })
   } catch (e) {
-    if ((e as Error).name !== 'AbortError')
-      previewError.value = 'Le partage a échoué. Tu peux télécharger le MP4.'
+    if ((e as Error).name !== 'AbortError') previewError.value = 'Sharing failed. You can download the MP4.'
   }
 }
 async function confirm(row: VideoJob) {
@@ -107,14 +106,14 @@ onDeactivated(reset)
 onBeforeUnmount(reset)
 </script>
 <template>
-  <Modal title="Mes exports MP4" @close="emit('close')">
+  <Modal title="My MP4 exports" @close="emit('close')">
     <div class="stack cloud-list">
       <div class="row between">
-        <small>Vidéos privées · {{ entries.length }} / {{ exportLimit }} · 24 h</small>
+        <small>Private videos · {{ entries.length }} / {{ exportLimit }} · 24 hours</small>
         <button
           class="icon"
-          title="Actualiser les exports"
-          aria-label="Actualiser les exports"
+          title="Updating exports"
+          aria-label="Updating exports"
           :disabled="loading || changing"
           @click="refresh"
         >
@@ -124,10 +123,10 @@ onBeforeUnmount(reset)
       <p v-if="error" class="warn" role="alert">{{ error }}</p>
       <div v-if="pending" class="note stack tight">
         <span
-          >{{ pending.action === 'start' ? 'Lancement à vérifier.' : 'Modification à vérifier.' }} La liste
-          s’actualise automatiquement.</span
+          >{{ pending.action === 'start' ? 'Launch to be checked.' : 'Amendment to be checked.' }} The list
+          updates automatically.</span
         >
-        <button :disabled="changing" @click="retry">Réessayer sans doublon</button>
+        <button :disabled="changing" @click="retry">Try again without duplicates</button>
       </div>
       <div v-for="row in entries" :key="row.id" class="video-entry stack tight" :data-phase="row.phase">
         <div class="row">
@@ -139,15 +138,15 @@ onBeforeUnmount(reset)
           <div class="grow truncate">
             <b class="truncate" :title="row.name">{{ row.name }}</b>
             <small
-              >{{ size(row.format, row.quality).join(' × ') }} · {{ row.fps }} i/s ·
+              >{{ size(row.format, row.quality).join(' × ') }} · {{ row.fps }} fps ·
               {{ seconds(row.duration) }} s</small
             >
           </div>
           <button
             v-if="row.phase !== 'cancelling'"
             class="icon danger"
-            :aria-label="activeExport(row) ? 'Arrêter le calcul' : 'Supprimer l’export'"
-            :title="activeExport(row) ? 'Arrêter le calcul' : 'Supprimer l’export'"
+            :aria-label="activeExport(row) ? 'Stop the calculation' : 'Remove export'"
+            :title="activeExport(row) ? 'Stop the calculation' : 'Remove export'"
             :disabled="changing || !!pending"
             @click="ask(row)"
           >
@@ -157,13 +156,13 @@ onBeforeUnmount(reset)
         <div v-if="remove === row.id" class="warn stack tight">
           <span>{{
             activeExport(row)
-              ? 'Arrêter le calcul et retirer cet export ?'
-              : 'Supprimer cet export ? Le montage restera intact.'
+              ? 'Stop the calculation and withdraw this export?'
+              : 'Delete this export? The project will remain intact.'
           }}</span>
           <div class="row">
-            <button :disabled="changing" @click="remove = ''">Garder</button>
+            <button :disabled="changing" @click="remove = ''">Keep</button>
             <button class="danger grow" :disabled="changing || !!pending" @click="confirm(row)">
-              {{ activeExport(row) ? 'Arrêter' : 'Supprimer' }}
+              {{ activeExport(row) ? 'Stop' : 'Delete' }}
             </button>
           </div>
         </div>
@@ -174,43 +173,43 @@ onBeforeUnmount(reset)
           </div>
           <progress :value="row.percent" max="100" aria-label="Export MP4" />
           <p v-if="row.phase !== 'cancelling'" class="muted">
-            Tu peux fermer l’onglet. Retrouve la vidéo ici dans <b>Montage → Mes exports</b>.
+            You can close the tab. Find the video here in <b>Video editor → My exports</b>.
           </p>
-          <p v-else class="muted">Le serveur attend la confirmation de l’arrêt.</p>
+          <p v-else class="muted">Waiting for the server to confirm cancellation.</p>
         </template>
         <p v-else-if="row.phase === 'error'" class="warn">{{ row.error }}</p>
         <template v-else>
           <small
-            >{{ fmt((row.size || 0) / 1e6, 2) }} Mo · {{ row.audio ? 'Avec son' : 'Sans son' }} · Disponible
-            jusqu’au {{ stamp(row.until) }}</small
+            >{{ fmt((row.size || 0) / 1e6, 2) }} MB · {{ row.audio ? 'With audio' : 'No audio' }} · Available
+            until {{ stamp(row.until) }}</small
           >
           <div v-if="preview === row.id" class="stack tight">
-            <video v-if="src" controls playsinline :src="src" preload="auto" aria-label="Vidéo exportée" />
+            <video v-if="src" controls playsinline :src="src" preload="auto" aria-label="Video exported" />
             <p v-if="previewError" class="warn">{{ previewError }}</p>
-            <span v-else-if="!src" class="row"><LoaderCircle class="spin" />Vérification du fichier…</span>
-            <button v-if="canShare" @click="share"><Share2 />Partager la vidéo</button>
+            <span v-else-if="!src" class="row"><LoaderCircle class="spin" />Checking video…</span>
+            <button v-if="canShare" @click="share"><Share2 />Share video</button>
           </div>
           <div class="row actions">
             <button @click="inspect(row)">
-              <X v-if="preview === row.id" /><Play v-else />{{ preview === row.id ? 'Fermer' : 'Lire' }}
+              <X v-if="preview === row.id" /><Play v-else />{{ preview === row.id ? 'Close' : 'Play' }}
             </button>
             <a
               class="btn primary grow"
               :href="(preview === row.id && src) || url(row) + '&download=1'"
               :download="filename(row)"
-              ><Download />Télécharger</a
+              ><Download />Download</a
             >
           </div>
         </template>
       </div>
       <p v-if="!entries.length && !loading && !error && !pending" class="note">
-        Tes prochains MP4 apparaîtront ici pendant 24 heures.
+        Your next MP4 will appear here for 24 hours.
       </p>
       <button v-if="list && !list.busy && !pending && entries.length < exportLimit" @click="emit('create')">
-        <CloudUpload />Nouvel export
+        <CloudUpload />New export
       </button>
       <small v-if="list"
-        >{{ list.remaining }} min disponibles sur {{ list.limit }} · 30 jours glissants</small
+        >{{ list.remaining }} of {{ list.limit }} min left in the rolling 30-day period</small
       >
     </div>
   </Modal>
@@ -223,7 +222,7 @@ onBeforeUnmount(reset)
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 16px;
-  background: #fcfcfe;
+  background: var(--surface);
   gap: 12px;
 }
 .video-entry b.truncate,
@@ -248,12 +247,12 @@ onBeforeUnmount(reset)
   flex-shrink: 0;
 }
 .symbol.ready {
-  background: #e5f7f0;
+  background: var(--raised);
   color: var(--green);
 }
 .symbol.error {
-  background: #fff0eb;
-  color: #ab4329;
+  background: var(--raised);
+  color: var(--danger);
 }
 .symbol svg {
   width: 21px;

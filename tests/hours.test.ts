@@ -8,8 +8,8 @@ describe('recurring hourly sales', () => {
   it('uses Monday first and exact UTC hour boundaries', () => {
     expect(indexOfHour(Date.parse('2026-12-20T23:59:59.999Z'), false)).toBe(167)
     expect(indexOfHour(Date.parse('2026-12-21T00:00:00.000Z'), false)).toBe(0)
-    expect(hourTitle(167)).toBe('Dimanche · 23 h – 24 h')
-    expect(slotFile({ index: 167, local: false })).toBe('-Dimanche-23h-UTC')
+    expect(hourTitle(167)).toBe('Sunday · 23 h – 24 h')
+    expect(slotFile({ index: 167, local: false })).toBe('-Sunday-23h-UTC')
   })
   it('deduplicates buyers over all weeks, includes held revenue and omits cancellations', () => {
     const cells = hourly(

@@ -24,7 +24,7 @@ const unit = (n: number | undefined) =>
   n === undefined ? '—' : fmt(n, 1) + (props.metric === 'net' ? ' R$' : '')
 function age(index: number) {
   const hours = (index * props.step) / 3600000
-  if (hours === 0) return 'Départ'
+  if (hours === 0) return 'Start'
   if (hours <= 24) return hours + ' h'
   const extra = hours % 24
   return Math.floor(hours / 24) + ' j' + (extra ? ' ' + extra + ' h' : '')
@@ -74,7 +74,7 @@ function key(e: KeyboardEvent) {
         class="graph"
         tabindex="0"
         role="slider"
-        aria-label="Âge de l’objet"
+        aria-label="Age of object"
         :aria-valuemin="0"
         :aria-valuemax="max"
         :aria-valuenow="focus"
@@ -84,7 +84,7 @@ function key(e: KeyboardEvent) {
         @pointermove="mark"
       >
         <svg viewBox="0 0 400 144" preserveAspectRatio="none" aria-hidden="true">
-          <path v-for="i in [8, 40, 72, 104, 136]" :key="i" :d="'M0 ' + i + 'H400'" stroke="#e8e9f1" />
+          <path v-for="i in [8, 40, 72, 104, 136]" :key="i" :d="'M0 ' + i + 'H400'" stroke="#343441" />
           <path v-if="low < 0" :d="'M0 ' + y(0) + 'H400'" stroke="#b1b7c8" />
           <path
             v-if="main.length > 1"
@@ -95,10 +95,10 @@ function key(e: KeyboardEvent) {
             v-if="compare.length"
             :d="path(compare)"
             class="line"
-            stroke="#0c9070"
+            stroke="#65ddb1"
             stroke-dasharray="4.5 4.5"
           />
-          <path :d="path(main)" class="line" stroke="#6445ee" />
+          <path :d="path(main)" class="line" stroke="#a991ff" />
           <path :d="'M' + x(focus) + ' 0 V144'" stroke="#a9aec3" stroke-dasharray="2 2" />
         </svg>
         <span
@@ -133,10 +133,10 @@ function key(e: KeyboardEvent) {
   padding: 4px 0 8px;
 }
 .focus {
-  color: #5c3de4;
+  color: var(--purple);
 }
 .peer {
-  color: #067358;
+  color: var(--green);
 }
 .leg b {
   display: flex;
@@ -189,10 +189,10 @@ svg {
 }
 .dot {
   position: absolute;
-  background: var(--purple);
+  background: var(--accent);
   width: 10px;
   height: 10px;
-  border: 2px solid white;
+  border: 2px solid var(--border);
   box-shadow: 0 0 0 1px var(--purple);
   border-radius: 50%;
   transform: translate(-50%, -50%);

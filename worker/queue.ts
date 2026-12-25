@@ -53,6 +53,5 @@ export function waitForId(j: Job) {
   j.task = undefined
   j.stage = undefined
   j.step = 'ready'
-  j.reason =
-    'Roblox n’a pas confirmé le modèle et la texture. Vérifie la fiche et associe son ID manuellement.'
+  j.reason = 'Roblox did not confirm the model and texture. Check the listing and link its ID manually.'
 }

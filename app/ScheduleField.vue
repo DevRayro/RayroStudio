@@ -22,7 +22,7 @@ const fold = computed(() => (times.value.length > 1 ? times.value : props.series
 const at = computed(() => times.value[second.value ? times.value.length - 1 : 0])
 const missing = computed(() =>
   props.seriesGap
-    ? new Date(props.seriesGap + 'Z').toLocaleString('fr-FR', {
+    ? new Date(props.seriesGap + 'Z').toLocaleString('en-GB', {
         timeZone: 'UTC',
         dateStyle: 'long',
         timeStyle: 'short',
@@ -33,7 +33,7 @@ const missing = computed(() =>
 <template>
   <div class="schedule-field">
     <div class="row between wraprow">
-      <b>{{ label || 'Date et heure' }}</b>
+      <b>{{ label || 'Date and time' }}</b>
       <button
         type="button"
         class="plain zone-button"
@@ -47,13 +47,12 @@ const missing = computed(() =>
     <template v-if="opened">
       <ZonePicker v-model="zone" :preferred="preferred" :disabled="disabled" />
       <small
-        >Ce choix vaut pour cette programmation. L’heure saisie reste la même. Pour garder ce fuseau,
-        enregistre-le dans ton profil.</small
+        >Changing the time zone keeps the same clock time. Save a default time zone in your profile.</small
       >
     </template>
     <input
       type="datetime-local"
-      :aria-label="(label || 'Date et heure') + ' · ' + zone"
+      :aria-label="(label || 'Date and time') + ' · ' + zone"
       :disabled="disabled"
       :min="localInput(Date.now(), zone).slice(0, 10) + 'T00:00'"
       :max="localInput(Date.now() + (maxDays || 366) * 86400000, zone).slice(0, 10) + 'T23:59'"
@@ -61,16 +60,16 @@ const missing = computed(() =>
       required
     />
     <small v-if="date && !times.length" class="warn" role="status"
-      >Cette heure n’existe pas dans ce fuseau. Choisis une autre heure.</small
+      >This time doesn't exist in this zone. Choose another time.</small
     >
     <small v-else-if="missing" class="warn" role="status"
-      >Une préparation tombe le {{ missing }}. Cette heure n’existe pas dans ce fuseau. Décale la série ou
-      change le rythme.</small
+      >A preparation falls on {{ missing }}. This time does not exist in this time zone. Shift the batch or
+      change the interval.</small
     >
     <div v-if="fold.length > 1" class="repeat" role="status">
       <small
-        >{{ times.length === 1 ? 'Dans la série, le ' : 'Le ' }}{{ zoneStamp(fold[0], zone) }} existe deux
-        fois. Choisis le passage à utiliser.</small
+        >{{ times.length === 1 ? 'In the series, the ' : 'On ' }}{{ zoneStamp(fold[0], zone) }} occurs twice.
+        Choose which time to use.</small
       >
       <div class="tabs">
         <button
@@ -86,11 +85,11 @@ const missing = computed(() =>
         </button>
       </div>
       <small v-if="times.length === 1 && here !== zone" aria-live="polite">
-        Ce passage correspond au {{ zoneStamp(fold[second ? 1 : 0], here) }} sur cet appareil.
+        On this device, the selected time is {{ zoneStamp(fold[second ? 1 : 0], here) }}.
       </small>
     </div>
     <small class="equivalent" v-if="Number.isFinite(at) && here !== zone" aria-live="polite">
-      Sur cet appareil · {{ zoneStamp(at, here) }} ({{ here.replaceAll('_', ' ') }})
+      On this device · {{ zoneStamp(at, here) }} ({{ here.replaceAll('_', ' ') }})
     </small>
   </div>
 </template>
@@ -129,8 +128,8 @@ const missing = computed(() =>
   line-height: 1.55;
 }
 .schedule-field .equivalent {
-  color: #4b34aa;
-  background: #f4f2ff;
+  color: var(--purple);
+  background: var(--raised);
   padding: 7px 10px;
   border-radius: 10px;
 }

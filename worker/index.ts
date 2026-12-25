@@ -1,3 +1,5 @@
+import { saleDeadline, type SalePlan } from '../shared/release'
+import { canSend, planSale, checkRelease as checkSaleRelease } from './release'
 import { isZone } from '../shared/time'
 import { costLedger } from './costLedger'
 import { mediaSpace, contentKey, reuseMedia } from './space'
@@ -92,7 +94,7 @@ const reply = (body: unknown, status = 200, headers: Record<string, string> = {}
   Response.json(body, { status, headers })
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
 const allowed = ['assets', 'market', 'place', 'catalog', 'mesh']
-const meshAccess = 'Garde le modèle en brouillon ou ajoute une clé pour les nouveaux maillages.'
+const meshAccess = 'Keep the model in draft or add a key for new meshes.'
 const ttl = 30 * 24 * 3600 * 1000
 // Only retain coarse device labels. Neither the user agent nor the login key
 // should appear in the device list, even for the current browser.
@@ -119,13 +121,13 @@ function deviceName(header: string) {
         : /Safari/.test(header)
           ? 'Safari'
           : ''
-  return [system, app].filter(Boolean).join(' · ') || 'Autre appareil'
+  return [system, app].filter(Boolean).join(' · ') || 'Other device'
 }
 function dueTime(value: unknown, now: number) {
   if (value === undefined) return now
   check(
     typeof value === 'number' && Number.isSafeInteger(value) && value > now && value <= now + 366 * 86400000,
-    'Choisis une heure future dans les 366 prochains jours.',
+    'Choose a future hour within the next 366 days.',
   )
   return value
 }
@@ -139,19 +141,19 @@ export default {
         headers: { Location: u.origin + '/#partage=refuse', 'Cache-Control': 'private, no-store' },
       })
     if (!u.pathname.startsWith('/api/')) return env.ASSETS.fetch(req)
-    if (!['GET', 'POST'].includes(req.method)) return reply({ error: 'Méthode refusée.' }, 405)
+    if (!['GET', 'POST'].includes(req.method)) return reply({ error: 'Denied method.' }, 405)
     if (
       req.method === 'POST' &&
       (req.headers.get('Origin') !== u.origin || req.headers.get('X-Rayro') !== 'studio')
     )
-      return reply({ error: 'Origine refusée.' }, 403)
+      return reply({ error: 'Origin refused.' }, 403)
     if (!env.ACCESS_HASH || !env.VAULT_KEY)
-      return reply({ error: 'Accès privé à configurer sur le serveur.' }, 503)
+      return reply({ error: 'Private access to configure on the server.' }, 503)
     try {
       const stub = env.STUDIO.get(env.STUDIO.idFromName('rayro-private-v1'))
       return await stub.fetch(req)
     } catch {
-      return reply({ error: 'Service temporairement indisponible.' }, 503)
+      return reply({ error: 'Service temporarily unavailable.' }, 503)
     }
   },
 } satisfies ExportedHandler<Env>
@@ -265,7 +267,7 @@ export class Studio extends DurableObject<Env> {
   }
   profile(id: string) {
     const p = this.profiles().find((x) => x.id === id)
-    check(p, 'Ce profil n’existe plus.', 404)
+    check(p, 'This profile no longer exists.', 404)
     return p
   }
   public(p: Account): Profile {
@@ -287,7 +289,7 @@ export class Studio extends DurableObject<Env> {
     this.put('profiles', [p, ...this.profiles().filter((x) => x.id !== p.id)])
   }
   async secret(p: Account, k: Credential) {
-    check(p.secrets[k], 'Clé Open Cloud manquante. Ouvre Profils pour la renseigner.')
+    check(p.secrets[k], 'Missing Open Cloud key. Open Profiles to inform it.')
     return this.vault.unseal(p.secrets[k]!, p.id + ':' + k)
   }
   async cached<T>(k: string, age: number, read: () => Promise<T>, force = false) {
@@ -305,7 +307,7 @@ export class Studio extends DurableObject<Env> {
       res =
         e instanceof Fault
           ? reply({ error: e.message }, e.status)
-          : reply({ error: 'L’opération a échoué. Vérifie les données et réessaie.' }, 500)
+          : reply({ error: 'The operation failed. Check the data and try again.' }, 500)
     }
     if (res.status === 101) return res
     res.headers.set('Cache-Control', 'private, no-store')
@@ -318,7 +320,7 @@ export class Studio extends DurableObject<Env> {
   async requireOwner(req: Request) {
     check(
       await verifyCode(req.headers.get('X-Rayro-Owner') || '', this.env.ACCESS_HASH),
-      'Installation réservée au propriétaire.',
+      'Installation reserved for the owner.',
       403,
     )
   }
@@ -360,7 +362,7 @@ export class Studio extends DurableObject<Env> {
         h = await digest(secret + this.env.ACCESS_HASH)
       const throttle = this.get<{ at: number; n: number }>('attempt:' + ip)
       const n = throttle && now < throttle.at + 300000 ? throttle.n : 0
-      check(n < 10, 'Trop d’essais. Attends cinq minutes.', 429)
+      check(n < 10, 'Too much testing, wait five minutes.', 429)
       // Consume in the same synchronous section as session creation. Two simultaneous scans can never both succeed.
       const invitation = this.get<{ hash: string; expires: number }>('pair')
       const paired =
@@ -368,7 +370,7 @@ export class Studio extends DurableObject<Env> {
       if (!master && !paired) {
         this.put('attempt:' + ip, { at: n ? throttle!.at : now, n: n + 1 })
         throw new Fault(
-          candidate ? 'Ce QR code a déjà été utilisé ou a expiré.' : 'Code privé incorrect.',
+          candidate ? 'This QR code has already been used or expired.' : 'Incorrect private code.',
           401,
         )
       }
@@ -394,7 +396,7 @@ export class Studio extends DurableObject<Env> {
     const session = sid ? await digest(sid + this.env.ACCESS_HASH) : ''
     check(
       sid && this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, now).toArray().length,
-      'Connexion requise.',
+      'Connection required.',
       401,
     )
     if (path === 'session' && !post) {
@@ -410,16 +412,16 @@ export class Studio extends DurableObject<Env> {
         const body = await jsonBody(req, 500)
         check(
           typeof body.revoke === 'string' && fileId.test(body.revoke) && body.confirm === true,
-          'Confirme la fermeture de cette session.',
+          'Confirm the closure of this session.',
         )
         const key = this.sql
           .exec<{ k: string }>('SELECT k FROM devices WHERE id=?', body.revoke)
           .toArray()[0]?.k
-        check(key && key !== session, 'Cette autre session n’est plus disponible.', 409)
+        check(key && key !== session, 'This other session is no longer available.', 409)
         check(
           this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()
             .length,
-          'Connexion requise.',
+          'Connection required.',
           401,
         )
         if (this.get<{ owner: string }>('pair')?.owner === key) this.put('pair', null)
@@ -435,7 +437,7 @@ export class Studio extends DurableObject<Env> {
           'INSERT INTO devices VALUES(?,?,?,?)',
           k,
           crypto.randomUUID(),
-          'Session antérieure',
+          'Previous session',
           'other',
         )
       return reply(
@@ -465,7 +467,7 @@ export class Studio extends DurableObject<Env> {
         expires = Date.now() + 120000
       check(
         this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray().length,
-        'Connexion requise.',
+        'Connection required.',
         401,
       )
       this.put('pair', { hash, expires, id, owner: session })
@@ -492,15 +494,15 @@ export class Studio extends DurableObject<Env> {
       const before = this.profiles().find((x) => x.id === group)
       const settings = (v?: Account) => (v ? (v.settingsVersion ?? 1) : 0)
       const start = settings(before)
-      const stale = 'Les réglages du groupe ont changé. Recharge le profil avant de continuer.'
+      const stale = 'The group settings have changed. Reload the profile before continuing.'
       if (b.expectedVersion !== undefined) check(b.expectedVersion === start, stale, 409)
       const credentials = b.credentials || {}
-      check(typeof credentials === 'object' && !Array.isArray(credentials), 'Clés de profil invalides.')
+      check(typeof credentials === 'object' && !Array.isArray(credentials), 'Invalid profile keys.')
       check(
         !('assets' in b) && !('catalog' in b) && !('market' in b) && (!b.place || isId(b.place)),
-        'Recharge la page avant de renseigner la clé Open Cloud.',
+        'Reload the page before entering the Open Cloud key.',
       )
-      check(b.timeZone === undefined || b.timeZone === '' || isZone(b.timeZone), 'Fuseau horaire inconnu.')
+      check(b.timeZone === undefined || b.timeZone === '' || isZone(b.timeZone), 'Unknown time zone.')
       const info =
         before?.groupName && (before.icon || before.settingsVersion)
           ? { groupName: before.groupName, icon: before.icon, members: before.members }
@@ -515,7 +517,7 @@ export class Studio extends DurableObject<Env> {
           const s = limited(credentials[k], 10000, 16)
           check(
             !/[\s;]|ROBLOSECURITY|WARNING:-|DO-NOT-SHARE/i.test(s),
-            'Saisis uniquement une clé Open Cloud. Les cookies Roblox sont refusés.',
+            'Only enter an Open Cloud key. Roblox cookies are refused.',
           )
           fields[k] = await this.vault.seal(s, group + ':' + k)
         }
@@ -532,7 +534,7 @@ export class Studio extends DurableObject<Env> {
         const png = await key('assets')
         check(
           !png || png !== (await key(other)),
-          'La clé des textures PNG doit rester distincte des autres clés.',
+          'The key to PNG textures must remain separate from the other keys.',
         )
       }
       // The public Roblox lookup and key checks above may yield to a save
@@ -559,7 +561,7 @@ export class Studio extends DurableObject<Env> {
           !this.jobs().some(
             (x) => x.profile === prev.id && !['archived', 'cancelled', 'draft'].includes(x.step),
           ),
-          'Des préparations ciblent cette place. Termine-les avant de changer la destination.',
+          'Preparations target this place. Finish them before changing the destination.',
           409,
         )
         this.put('probe:' + p.id, null)
@@ -600,18 +602,18 @@ export class Studio extends DurableObject<Env> {
               data.byteLength > 15000 &&
               data.byteLength < 400000 &&
               new DataView(data).getUint16(0) === 0x1f8b,
-            'Pack R6 invalide.',
+            'Invalid R6 pack.',
           )
         else if (kind === 'mesh') geometry(data)
-        else if (kind === 'audio') check(data.byteLength > 16, 'Piste audio vide.')
+        else if (kind === 'audio') check(data.byteLength > 16, 'Empty audio track.')
         else if (kind === 'backdrop') data = await texturePng(data, undefined, 'backdrop')
         else {
           check(
             kind === 'image' && data.byteLength > 32 && new DataView(data).getUint32(0) === 0x89504e47,
-            'Texture PNG attendue.',
+            'PNG Texture expected.',
           )
           const view = new DataView(data)
-          check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Résolution maximale de 4096 px.')
+          check(view.getUint32(16) <= 4096 && view.getUint32(20) <= 4096, 'Maximum resolution of 4096 px.')
           if (fileId.test(id)) data = await texturePng(data, index)
         }
         let stamp
@@ -627,7 +629,7 @@ export class Studio extends DurableObject<Env> {
         }
         check(
           !fileId.test(id) || !this.sql.exec('SELECT id FROM blobs WHERE id=?', id).toArray().length,
-          'Fichier déjà enregistré.',
+          'File already saved.',
           409,
         )
         this.media.save(id, kind, data, stamp)
@@ -639,7 +641,7 @@ export class Studio extends DurableObject<Env> {
     }
     const p = this.profile(q.get('p') || JAPAN)
     if (path === 'recovery-key' && !post) {
-      check(req.headers.get('x-rayro') === 'studio', 'Accès réservé à Rayro.', 403)
+      check(req.headers.get('x-rayro') === 'studio', 'Access reserved for Rayro.', 403)
       return reply(await scratchKey(session, p.group, q.get('space')))
     }
     if (path === 'media-match' && post) {
@@ -684,7 +686,7 @@ export class Studio extends DurableObject<Env> {
     }
     if (path === 'desktop/socket') return forward(req, this.get<Desk>('desktop'), session, p.id, this.vault)
     if (path === 'desktop/check' && !post) {
-      check(this.desktopStatus(p, session).supported, 'Studio distant indisponible.', 403)
+      check(this.desktopStatus(p, session).supported, 'Remote studio unavailable.', 403)
       return reply({ updating: await this.checkRelease() })
     }
     if (path === 'desktop') {
@@ -715,7 +717,7 @@ export class Studio extends DurableObject<Env> {
         if (remote) {
           check(
             remote.session === session && remote.profile === p.id && b.ticket === remote.id,
-            'Cette session n’est plus ouverte sur cet appareil.',
+            'This session is no longer open on this device.',
             409,
           )
           await this.closeDesktop(remote)
@@ -726,7 +728,7 @@ export class Studio extends DurableObject<Env> {
             b.confirm === true &&
             typeof b.item === 'string' &&
             (b.item === 'template' || fileId.test(b.item)),
-          'Confirme le lancement de Studio sur cet appareil.',
+          'Confirms the launch of Studio on this device.',
         )
         const more: unknown = b.additional === undefined ? [] : b.additional
         check(
@@ -735,7 +737,7 @@ export class Studio extends DurableObject<Env> {
             more.every((x) => typeof x === 'string' && fileId.test(x)) &&
             (!more.length || b.item !== 'template') &&
             new Set([b.item, ...more]).size === more.length + 1,
-          'Vérifie la sélection de masques. Le modèle d’essai reste séparé des envois.',
+          'Check your mask selection. The test template is separate from uploads.',
         )
         await this.startDesktop(p, session, b.item, more)
       }
@@ -791,7 +793,7 @@ export class Studio extends DurableObject<Env> {
     }
     if (path === 'part' && !post) {
       const key = limited(q.get('key'), 150, 10)
-      check((this.get<number>('cdn:' + key) || 0) > now, 'Recharge la vue 3D.', 403)
+      check((this.get<number>('cdn:' + key) || 0) > now, 'Reload the 3D view.', 403)
       return binary(await blob3d(key), 'application/octet-stream')
     }
     if (path === 'thumbs' && !post) {
@@ -825,10 +827,10 @@ export class Studio extends DurableObject<Env> {
       const body = await jsonBody(req, 1800)
       const month = limited(body.month, 7, 7),
         period = monthBounds(month)
-      check(period && period.until <= now, 'Choisis un mois terminé en UTC.')
+      check(period && period.until <= now, 'Choose a month completed in UTC.')
       const previous = all[month]
       if (body.action === 'restore') {
-        check(previous?.preferred && body.confirm === true, 'Confirme la restauration des anciennes lignes.')
+        check(previous?.preferred && body.confirm === true, 'Confirm the restoration of the old lines.')
         this.ctx.storage.transactionSync(() => {
           this.sql.exec('DELETE FROM statement_skips WHERE g=? AND month=?', p.group, month)
           previous.preferred = false
@@ -852,14 +854,10 @@ export class Studio extends DurableObject<Env> {
       const posted = rows.filter((s) => s.price !== null)
       check(
         posted.length && (await statementSignature(posted)) === signature,
-        'Les ventes détaillées de ce mois diffèrent du fichier. Aucune ligne écartée.',
+        'This month’s detailed sales are different from the file. No lines are ruled out.',
         409,
       )
-      check(
-        (this.get<number>(versionKey) || 0) === version,
-        'Les ventes ont changé. Relance la vérification.',
-        409,
-      )
+      check((this.get<number>(versionKey) || 0) === version, 'Sales have changed.', 409)
       const prior = priorRows(rows)
       const candidates = prior.map(({ at, name, net, item }) => ({ at, name, net, item }))
       const unchanged =
@@ -868,7 +866,7 @@ export class Studio extends DurableObject<Env> {
       if (body.action === 'prefer') {
         check(
           unchanged && body.confirm === true && prior.length > 0,
-          'Vérifie les lignes avant de les écarter.',
+          'Check the queues before you rule them out.',
           409,
         )
       }
@@ -924,7 +922,7 @@ export class Studio extends DurableObject<Env> {
             const x = this.sql
               .exec<StoreRow>('SELECT v FROM sales WHERE g=? AND id=?', p.group, id)
               .toArray()[0]
-            check(x, 'Vente inconnue.', 404)
+            check(x, 'Unknown sale.', 404)
             return JSON.parse(x.v) as Sale
           }
           const feed = load(input.feed),
@@ -932,7 +930,7 @@ export class Studio extends DurableObject<Env> {
           check(
             !this.sql.exec('SELECT id FROM statement_skips WHERE g=? AND id=?', p.group, feed.id).toArray()
               .length,
-            'Rétablis cette vente dans le relevé avant le rapprochement.',
+            'Restore this sale in the statement before reconciliation.',
             409,
           )
           this.put('salesVersion:' + p.group, (this.get<number>('salesVersion:' + p.group) || 0) + 1)
@@ -944,11 +942,7 @@ export class Studio extends DurableObject<Env> {
               statement.id,
             )
           } else {
-            check(
-              input.action === 'link' && compatible(statement, feed),
-              'Les deux ventes ne correspondent pas.',
-              409,
-            )
+            check(input.action === 'link' && compatible(statement, feed), 'Both sales do not match.', 409)
             const links = this.sql
               .exec(
                 'SELECT alias FROM sale_alias WHERE g=? AND (alias IN (?,?) OR id IN (?,?)) LIMIT 1',
@@ -959,7 +953,7 @@ export class Studio extends DurableObject<Env> {
                 statement.id,
               )
               .toArray()
-            check(!links.length, 'Cette vente est déjà rapprochée.', 409)
+            check(!links.length, 'This sale is already close.', 409)
             this.sql.exec('INSERT INTO sale_alias(g,alias,id) VALUES(?,?,?)', p.group, feed.id, statement.id)
             this.sql.exec(
               'UPDATE sales SET v=? WHERE g=? AND id=?',
@@ -984,7 +978,7 @@ export class Studio extends DurableObject<Env> {
         try {
           rows = body.map(normalize)
         } catch {
-          throw new Fault('Vente invalide. Vérifie le fichier importé.')
+          throw new Fault('Invalid sale. Check the imported file.')
         }
         return reply(await this.importSales(p, rows))
       }
@@ -1033,7 +1027,7 @@ export class Studio extends DurableObject<Env> {
         return reply({ version: nowTask.version, pending: true })
       }
       const probe = this.get<{ task: string; at: number; version: string }>(id)
-      check(probe && probe.at + 600000 > now, 'Relance le diagnostic de la place.')
+      check(probe && probe.at + 600000 > now, 'Run the place check again.')
       const result = await taskStatus(probe, key)
       if (!result) return reply({ pending: true, version: probe.version })
       return reply({
@@ -1062,13 +1056,18 @@ export class Studio extends DurableObject<Env> {
       const permit = 'offer:' + p.group + ':' + session
       const prior = this.get<Receipt>(ref)
       if (prior && prior.state !== 'refused') return reply({ receipt: prior })
+      check(
+        !this.jobs().some((j) => j.marketId === id && j.group === p.group && j.sale?.state === 'waiting'),
+        'Stop the automatic sale before publishing manually.',
+        409,
+      )
       if (b.action === 'estimate') return reply({ estimate: await estimate(p.group, id, key) })
       if (b.action === 'quote') {
         const order = await quote(p.group, b, key)
         this.put(permit, order)
         return reply({ order })
       }
-      check(b.action === 'publish' && b.confirm === true, 'Confirme la publication.')
+      check(b.action === 'publish' && b.confirm === true, 'Confirm the publication.')
       const order = this.get<Order>(permit)
       check(
         order &&
@@ -1077,12 +1076,12 @@ export class Studio extends DurableObject<Env> {
           order.ticket === b.ticket &&
           b.acceptFee === order.fee &&
           b.acceptPrice === order.price,
-        'Récapitulatif différent ou expiré. Vérifie la fiche.',
+        'Recapitulative different or expired. Check the form.',
         409,
       )
       check(
         await verifyCode(b.access, this.env.ACCESS_HASH),
-        'Le code propriétaire Rayro est nécessaire pour publier.',
+        'The Rayro owner code is required to publish.',
         403,
       )
       await fresh(order, key)
@@ -1091,15 +1090,16 @@ export class Studio extends DurableObject<Env> {
       check(
         (!last || last.state === 'refused') &&
           this.get<Order>(permit)?.ticket === order.ticket &&
-          order.expires > Date.now(),
-        'Cette offre est déjà utilisée ou expirée.',
+          order.expires > Date.now() &&
+          !this.jobs().some((j) => j.marketId === id && j.group === p.group && j.sale?.state === 'waiting'),
+        'This offer is already used or expired.',
         409,
       )
       check(
         this.profile(p.id).secrets.market === p.secrets.market &&
           this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()
             .length,
-        'Connexion ou clé modifiée. Recommence.',
+        'Connection or modified key. Start again.',
         403,
       )
       const receipt: Receipt = { state: 'sending', order, at: Date.now() }
@@ -1143,15 +1143,15 @@ export class Studio extends DurableObject<Env> {
           : this.jobs().find(
               (j) => j.id === id && j.profile === p.id && (j.step === 'ready' || j.step === 'archived'),
             )
-      check(item || (id === 'template' && p.secrets.place), 'Accessoire indisponible.', 404)
+      check(item || (id === 'template' && p.secrets.place), 'Accessory not available.', 404)
       const data = this.get<string>('rbxm:' + p.id + ':' + id)
-      check(data, 'Relance le diagnostic ou vérifie la préparation.', 404)
+      check(data, 'Repeat the diagnosis or check the preparation.', 404)
       const name =
         (item?.name || 'template')
           .normalize('NFKD')
           .replace(/[^a-zA-Z0-9._-]+/g, '-')
           .replace(/^[.-]+/, '')
-          .slice(0, 50) || 'Masque'
+          .slice(0, 50) || 'Mask'
       return new Response(
         Uint8Array.from(atob(data), (c) => c.charCodeAt(0)),
         {
@@ -1182,9 +1182,41 @@ export class Studio extends DurableObject<Env> {
             .filter((j) => j.group === p.group)
             .sort((a, b) => b.created - a.created),
         )
-      return reply(await this.changeJob(p, await jsonBody(req, 12000)))
+      const body = await jsonBody(req, 12000)
+      let sale: SalePlan | undefined
+      if (body.sale !== undefined) {
+        check(
+          body.action === 'create' &&
+            body.draft === false &&
+            body.autoArchive === true &&
+            body.sale &&
+            typeof body.sale === 'object',
+          'Sale plans require a new preparation and automatic matching.',
+        )
+        let authorized = false
+        if (body.sale.authorization) {
+          check(p.secrets.market, 'A separate Marketplace key is required.')
+          check(
+            body.confirmSale === p.group && (await verifyCode(body.ownerCode, this.env.ACCESS_HASH)),
+            'Re-enter the Rayro owner code to authorize the sale.',
+            403,
+          )
+          authorized = true
+        }
+        sale = await planSale(body.sale, dueTime(body.due, Date.now()), p.settingsVersion ?? 1, authorized)
+        check(
+          this.profile(p.id).secrets.market === p.secrets.market &&
+            (this.profile(p.id).settingsVersion ?? 1) === (p.settingsVersion ?? 1) &&
+            this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()
+              .length,
+          'The profile or session changed. Check the sale again.',
+          409,
+        )
+      }
+      delete body.ownerCode
+      return reply(await this.changeJob(p, body, sale))
     }
-    throw new Fault('Adresse introuvable.', 404)
+    throw new Fault('Address not found.', 404)
   }
 
   blob(id: string) {
@@ -1288,6 +1320,14 @@ export class Studio extends DurableObject<Env> {
       .map((x) => JSON.parse(x.v) as Job)
   }
   saveJob(job: Job, edited = false) {
+    if (job.sale?.state === 'waiting') {
+      const persisted = this.jobs().find((j) => j.id === job.id)?.sale
+      if (persisted && persisted.state !== 'waiting') job.sale = persisted
+      else if (job.step === 'error' || job.step === 'cancelled') {
+        job.sale.state = 'stopped'
+        job.sale.note = 'Preparation interrupted. Review the sale manually.'
+      }
+    }
     job.revision = (job.revision || 0) + 1
     const previous = job.history?.at(-1)?.step
     milestone(job, Date.now(), edited)
@@ -1309,16 +1349,16 @@ export class Studio extends DurableObject<Env> {
   }
   newJob(p: Account, b: any, now: number, jobs: Job[]): Job {
     const due = dueTime(b.due, now)
-    if (!b.draft) check(p.secrets.place, 'Ajoute une clé de place dans Profils avant la programmation.')
+    if (!b.draft) check(p.secrets.place, 'Add a place key to Profiles before scheduling.')
     if (b.texture) {
-      check(!b.image, 'Choisis une nouvelle texture ou une image existante.')
+      check(!b.image, 'Choose a new texture or an existing image.')
       check(
         typeof b.texture === 'string' &&
           fileId.test(b.texture) &&
           attachmentKinds(this.sql, p.group, [b.texture])[0]?.kind === 'image',
-        'Texture invalide.',
+        'Invalid texture.',
       )
-      if (!b.draft) check(p.secrets.assets, 'Ajoute la clé des images du groupe dans Profils.')
+      if (!b.draft) check(p.secrets.assets, 'Add the key to the group images in Profiles.')
     } else numeric(b.image)
     if (b.geometry) {
       check(
@@ -1326,7 +1366,7 @@ export class Studio extends DurableObject<Env> {
           typeof b.geometry === 'string' &&
           fileId.test(b.geometry) &&
           attachmentKinds(this.sql, p.group, [b.geometry])[0]?.kind === 'mesh',
-        'Maillage indisponible pour ce groupe.',
+        'Not available for this group.',
       )
       if (!b.draft) check(p.secrets.mesh, meshAccess)
     }
@@ -1359,7 +1399,7 @@ export class Studio extends DurableObject<Env> {
         Array.isArray(b.items) &&
         b.items.length >= 1 &&
         b.items.length <= batchLimit,
-      'Vérifie le nombre de textures et le mode de préparation.',
+      'Check the number of textures and the method of preparation.',
     )
     const key = 'batch:' + profileId + ':' + b.id
     const signature = await digest(JSON.stringify(b))
@@ -1368,14 +1408,14 @@ export class Studio extends DurableObject<Env> {
     const now = Date.now()
     const jobs = this.jobs()
     if (previous) {
-      check(previous === signature, 'Cette série a déjà été enregistrée avec des paramètres différents.', 409)
+      check(previous === signature, 'This series has already been saved with different parameters.', 409)
       const created = jobs.filter((j) => j.batch?.id === b.id && j.profile === p.id)
       await this.schedule()
       return created.sort((a, b) => a.batch!.index - b.batch!.index)
     }
     check(
       b.profile === p.id && p.id === p.group && b.place === p.place && b.universe === p.universe,
-      'La destination du profil a changé. Vérifie le groupe et la place.',
+      'The destination of the profile has changed. Check the group and the place.',
       409,
     )
     const ids = new Set<string>(),
@@ -1389,18 +1429,18 @@ export class Studio extends DurableObject<Env> {
           fileId.test(row.id) &&
           ((typeof row.texture === 'string' && fileId.test(row.texture) && row.image === undefined) ||
             (row.texture === undefined && isId(row.image) && known.has(row.image))),
-        'Fichier ou identifiant de masque invalide.',
+        'Invalid mask file or ID.',
       )
       check(
         !jobs.some((j) => j.id === row.id) && !ids.has(row.id),
-        'Cet envoi existe déjà dans la file.',
+        'This upload is already in the queue.',
         409,
       )
       const source = row.texture || known.get(row.image!)!.file
       const hash =
         this.get<TextureCache>('pixels:' + source)?.key || this.get<string>('png:' + source) || source
-      check(!textures.has(hash), 'La même texture est présente plusieurs fois.')
-      check(!b.draft || row.due === undefined, 'Un brouillon ne déclenche aucune préparation.')
+      check(!textures.has(hash), 'The same texture is present several times.')
+      check(!b.draft || row.due === undefined, 'A draft does not trigger any preparation.')
       const job = this.newJob(
         p,
         {
@@ -1417,7 +1457,7 @@ export class Studio extends DurableObject<Env> {
         jobs,
       )
       const name = job.name.normalize('NFC').toLowerCase()
-      check(!names.has(name), 'Donne un nom distinct à chaque masque.')
+      check(!names.has(name), 'Give each mask a separate name.')
       ids.add(row.id)
       textures.add(hash)
       names.add(name)
@@ -1444,7 +1484,7 @@ export class Studio extends DurableObject<Env> {
         Array.isArray(b.items) &&
         b.items.length > 0 &&
         b.items.length <= batchLimit,
-      'Vérifie la série, les masques et la date.',
+      'Check the series, masks and date.',
     )
     const signature = await digest(JSON.stringify(b))
     // Re-read after the asynchronous digest. Compare the complete selection to
@@ -1458,22 +1498,22 @@ export class Studio extends DurableObject<Env> {
     )
     check(
       !previous || previous === signature,
-      'Cette programmation a déjà été reçue avec des paramètres différents.',
+      'This scheduling has already been received with different parameters.',
       409,
     )
     check(
       b.profile === p.id && p.group === p.id && p.place === b.place && p.universe === b.universe,
-      'La destination du profil a changé. Vérifie le groupe et la place.',
+      'The destination of the profile has changed. Check the group and the place.',
       409,
     )
-    if (b.action !== 'draft' && !previous) check(p.secrets.place, 'Vérifie la clé de la place.')
+    if (b.action !== 'draft' && !previous) check(p.secrets.place, 'Check the key to the place.')
     let order = 0
     const revised = b.items.map((row) => {
       check(row && typeof row.id === 'string' && fileId.test(row.id))
       const j = all.find((x) => x.id === row.id)
       check(
         j && j.place === p.place && j.universe === p.universe && j.batch && j.batch.index > order,
-        'Sélection invalide. Recharge la série depuis la file.',
+        'Invalid selection. Reload the series from the queue.',
         409,
       )
       order = j.batch.index
@@ -1491,14 +1531,14 @@ export class Studio extends DurableObject<Env> {
           (j.texture || (j.image && isId(j.image))) &&
           !j.geometry &&
           !j.mesh,
-        'Un masque a changé ou sa préparation a démarré. Recharge la file pour vérifier les dates.',
+        'A mask has changed or its preparation has started. Reload the queue to check the dates.',
         409,
       )
       check(
         b.action === 'later' ? row.next !== undefined : row.next === undefined,
-        'Heure de préparation invalide.',
+        'Invalid preparation time.',
       )
-      if (b.action !== 'draft' && !j.image) check(p.secrets.assets, 'Vérifie la clé de création des images.')
+      if (b.action !== 'draft' && !j.image) check(p.secrets.assets, 'Check the image creation key.')
       const next = dueTime(row.next, now)
       j.step = b.action === 'draft' ? 'draft' : 'scheduled'
       j.due = j.next = next
@@ -1521,11 +1561,11 @@ export class Studio extends DurableObject<Env> {
         typeof b.autoArchive === 'boolean' &&
         Number.isSafeInteger(b.expectedRevision) &&
         b.expectedRevision >= 0,
-      'Vérifie les informations du masque.',
+      'Check the mask information.',
     )
     check(
       b.draft ? b.due === undefined : b.due !== undefined,
-      'Une modification doit garder une date future ou rester en brouillon.',
+      'A change must keep a future date or remain in draft.',
     )
     const signature = await digest(JSON.stringify(b))
     // Read the latest state after the async digest. No await before the write.
@@ -1533,13 +1573,13 @@ export class Studio extends DurableObject<Env> {
       p = this.profile(profileId),
       jobs = this.jobs()
     const current = jobs.find((j) => j.id === b.id && j.profile === p.id && j.group === p.group)
-    check(current, 'Préparation introuvable.', 404)
+    check(current, 'Preparation not found.', 404)
     const key = 'last-edit:' + p.id + ':' + current.id
     const saved = this.get<{ change: string; signature: string }>(key)
     if (saved?.change === b.change) {
       check(
         saved?.signature === signature,
-        'Cette modification a déjà été reçue avec un contenu différent.',
+        'This amendment has already been received with different content.',
         409,
       )
       await this.schedule()
@@ -1547,7 +1587,7 @@ export class Studio extends DurableObject<Env> {
     }
     check(
       editableJob(current, now) && (current.revision || 0) === b.expectedRevision,
-      'Le masque a changé ou sa préparation a commencé. Ta saisie reste disponible dans l’éditeur.',
+      'The mask has changed or its preparation has begun. Your input remains available in the editor.',
       409,
     )
     check(
@@ -1555,9 +1595,10 @@ export class Studio extends DurableObject<Env> {
         current.universe === p.universe &&
         p.place === b.place &&
         p.universe === b.universe,
-      'Le profil cible une autre place. Vérifie la destination.',
+      'The profile targets another place. Check the destination.',
       409,
     )
+    check(!current.sale, 'This job has a sale plan. Make a separate draft to change it.', 409)
     const changed = this.newJob(p, b, now, jobs)
     changed.created = current.created
     changed.history = current.history
@@ -1565,12 +1606,9 @@ export class Studio extends DurableObject<Env> {
     changed.revision = current.revision
     changed.editedAt = now
     if (current.batch) {
-      check(!changed.mesh && !changed.geometry, 'Les masques d’une série gardent le modèle de la place.')
+      check(!changed.mesh && !changed.geometry, 'The masks of a series keep the model of the place.')
       const known = this.known(p.id, jobs)
-      check(
-        !changed.image || known.has(changed.image),
-        'Pour une série, choisis une image de la bibliothèque ou un nouveau PNG.',
-      )
+      check(!changed.image || known.has(changed.image), 'For a series, choose a library image or a new PNG.')
       const source = (j: Job) => j.texture || (j.image && known.get(j.image)?.file)
       const hash = (j: Job) => {
         const file = source(j)
@@ -1586,10 +1624,10 @@ export class Studio extends DurableObject<Env> {
           other.step === 'cancelled'
         )
           continue
-        check(!matchingName(changed.name, other.name), 'Ce nom existe déjà dans la série.')
+        check(!matchingName(changed.name, other.name), 'This name already exists in the series.')
         check(
           !(changed.image && other.image === changed.image) && !(pixels && pixels === hash(other)),
-          'Cette texture existe déjà dans la série.',
+          'This texture already exists in the series.',
         )
       }
     }
@@ -1600,7 +1638,7 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     return changed
   }
-  async changeJob(p: Account, b: any) {
+  async changeJob(p: Account, b: any, sale?: SalePlan) {
     check(typeof b.id === 'string' && fileId.test(b.id))
     if (b.action === 'edit') return this.editJob(p.id, b)
     const now = Date.now()
@@ -1614,25 +1652,56 @@ export class Studio extends DurableObject<Env> {
       check(
         (b.place === undefined && b.universe === undefined) ||
           (p.place === b.place && p.universe === b.universe),
-        'La destination du profil a changé. Vérifie la place UGC.',
+        'The destination of the profile has changed. Check the UGC place.',
         409,
       )
       j = this.newJob(p, b, now, jobs)
+      if (sale) j.sale = sale
     } else {
-      check(j && j.profile === p.id, 'Préparation introuvable.', 404)
+      check(j && j.profile === p.id, 'Preparation not found.', 404)
       if (['launch', 'reschedule', 'cancel'].includes(b.action))
         check(
           (!j.editedAt && b.expectedRevision === undefined) || b.expectedRevision === (j.revision || 0),
-          'La préparation a changé. Ferme cette fenêtre et vérifie la nouvelle date dans la file.',
+          'The preparation has changed. Close this window and check the new date in the queue.',
           409,
         )
+      if (b.action === 'checkListing') {
+        check(
+          j.step === 'ready' && j.autoArchive && j.verifiedVersion && !j.marketId,
+          'Automatic matching must be on.',
+        )
+        const key = 'find-submission:' + j.id
+        check((this.get<number>(key) ?? 0) <= now, 'Wait one minute before checking again.', 429)
+        this.put(key, now + 60000)
+        this.put('cache:listings:' + j.group, null)
+        this.put('cache:catalog:' + j.group, null)
+        j.nextCheck = now
+        this.saveJob(j)
+        await this.schedule()
+        return j
+      }
+      if (b.action === 'stopSale') {
+        check(
+          j.sale?.state === 'waiting' && b.expectedRevision === j.revision,
+          'The sale status changed. Refresh the queue.',
+          409,
+        )
+        this.stopRelease(j, 'Stopped by the owner.')
+        await this.schedule()
+        return j
+      }
+      if (
+        j.sale?.state === 'waiting' &&
+        ['withdraw', 'cancel', 'reschedule', 'retry', 'auto', 'archive'].includes(b.action)
+      )
+        throw new Fault('Stop automatic publication before changing this preparation.', 409)
       if (b.action === 'launch') {
         if (j.geometry && !j.mesh) check(p.secrets.mesh, meshAccess)
         check(
           j.step === 'draft' && p.secrets.place && (!j.texture || j.image || p.secrets.assets),
-          'Configure les clés du profil pour lancer le brouillon.',
+          'Add the required keys to this profile before starting the draft.',
         )
-        check(j.place === p.place && j.universe === p.universe, 'Le profil cible une autre place.')
+        check(j.place === p.place && j.universe === p.universe, 'The profile targets another place.')
         const due = dueTime(b.due, now)
         j.next = j.due = due
         j.step = 'scheduled'
@@ -1640,7 +1709,7 @@ export class Studio extends DurableObject<Env> {
         const studio = this.get<Desk>('desktop')
         check(
           !studio || studio.until <= now || !(studio.items || [studio.item]).includes(j.id),
-          'Ce masque est ouvert dans Studio. Termine la session avant de retirer sa copie.',
+          'Close the Studio session before removing this mask.',
           409,
         )
         check(
@@ -1650,11 +1719,11 @@ export class Studio extends DurableObject<Env> {
             j.image &&
             b.confirm === true &&
             b.version === j.verifiedVersion,
-          'Confirme la copie non soumise et sa version avant de la retirer.',
+          'Confirm the unsubmitted copy and its version before removing it.',
         )
         check(
           j.universe === p.universe && j.place === p.place && p.secrets.place,
-          'Vérifie la place et sa clé.',
+          'Check the place and its key.',
         )
         j.step = 'withdrawing'
         j.started = undefined
@@ -1664,18 +1733,21 @@ export class Studio extends DurableObject<Env> {
         j.autoArchive = false
         j.tries = 0
       } else if (b.action === 'cancel') {
-        check(j.step === 'draft' || j.step === 'scheduled' || j.step === 'error', 'Cet envoi est déjà parti.')
+        check(
+          j.step === 'draft' || j.step === 'scheduled' || j.step === 'error',
+          'This upload has already started.',
+        )
         j.step = 'cancelled'
       } else if (b.action === 'reschedule') {
         check(
           j.step === 'scheduled' && !j.started && !j.task && !j.op && b.due !== undefined,
-          'Ce masque n’est plus programmé.',
+          'This mask is no longer scheduled.',
         )
         j.due = j.next = dueTime(b.due, now)
       } else if (b.action === 'retry') {
         check(j.step === 'error')
         if (j.unsafeRetry)
-          check(b.confirm === true, 'Vérifie d’abord dans le Creator Hub si le fichier a déjà été créé.')
+          check(b.confirm === true, 'First check in the Creator Hub if the file has already been created.')
         if (b.image && !j.image && !j.task) {
           j.image = numeric(b.image)
           j.imageCreated = false
@@ -1708,23 +1780,23 @@ export class Studio extends DurableObject<Env> {
         j.nextCheck = j.autoArchive && j.step === 'ready' ? now : undefined
         j.reason = undefined
       } else if (b.action === 'archive') {
-        check(j.step === 'ready', 'La copie doit être prête avant l’archivage.')
-        check(b.confirm === true, 'Confirme la fiche avant archivage.')
+        check(j.step === 'ready', 'The copy must be ready before archiving.')
+        check(b.confirm === true, 'Confirm the record before archiving.')
         const asset = numeric(b.marketId)
         const x = await product(asset).catch(async (e) => {
           if (!p.secrets.market) throw e
           return asProduct(await readListing(p.group, asset, await this.secret(p, 'market')))
         })
-        check(x.group === j.group && x.kind === 42, 'L’objet doit être un FaceAccessory de ce groupe.')
+        check(x.group === j.group && x.kind === 42, 'Choose a face accessory from this group.')
         check(
           matchingName(x.name, j.name) || b.acceptName === x.name,
-          'Nom Roblox différent. Vérifie la fiche avant de confirmer l’archivage.',
+          'Name Roblox different. Check the record before confirming the archive.',
         )
         const all = this.jobs()
-        check(!all.some((other) => other.marketId === x.id), 'Cet objet est déjà associé.')
-        check(all.find((o) => o.id === b.id)?.step === 'ready', 'Archivage déjà lancé.', 409)
+        check(!all.some((other) => other.marketId === x.id), 'This object is already associated.')
+        check(all.find((o) => o.id === b.id)?.step === 'ready', 'Archiving already started.', 409)
         archiveReady(j, x.id, false, Date.now())
-      } else throw new Fault('Action inconnue.')
+      } else throw new Fault('Unknown action.')
     }
     this.saveJob(j)
     await this.schedule()
@@ -1805,7 +1877,7 @@ export class Studio extends DurableObject<Env> {
     this.sql.exec("DELETE FROM meta WHERE k IN ('desktop-transfer','desktop-package')")
   }
   private async desktopFiles(req: Request, id: string) {
-    const invalid = 'Accès aux fichiers fermé.'
+    const invalid = 'Access to closed files.'
     const bearer = req.headers.get('Authorization') || ''
     const state = this.get<Transfer>('desktop-transfer')
     check(
@@ -1970,13 +2042,9 @@ export class Studio extends DurableObject<Env> {
     p = this.profile(p.id)
     const t = Date.now()
     const status = this.desktopStatus(p, session)
-    check(status.supported, 'Studio distant n’est pas activé pour cette place.', 403)
-    check(
-      status.phase === 'off' && !this.get<Desk>('desktop'),
-      'Une session est déjà ouverte ou en cours de fermeture.',
-      409,
-    )
-    check(status.remaining > 0, 'Crédit de temps insuffisant pour ouvrir une nouvelle session.', 429)
+    check(status.supported, 'Remote Studio is not enabled for this place.', 403)
+    check(status.phase === 'off' && !this.get<Desk>('desktop'), 'A session is already open or closed.', 409)
+    check(status.remaining > 0, 'Credit insufficient time to open a new session.', 429)
     const jobs = this.jobs()
     const items = [item, ...additional]
     const payload = items.map((id) => {
@@ -1995,17 +2063,13 @@ export class Studio extends DurableObject<Env> {
                 !j.marketId &&
                 j.image,
             )
-      check(
-        id === 'template' || job,
-        'Ce masque n’est plus en attente de soumission. Actualise la file.',
-        409,
-      )
+      check(id === 'template' || job, 'This mask is no longer waiting for submission.', 409)
       const file = this.get<string>('rbxm:' + p.id + ':' + id)
       check(
         file,
         job
-          ? 'La copie de ce masque n’a pas été vérifiée.'
-          : 'Relance le diagnostic de la place pour créer le fichier du modèle.',
+          ? 'The copy of this mask has not been verified.'
+          : 'Runs the diagnostic of the place to create the model file.',
         409,
       )
       return {
@@ -2018,7 +2082,7 @@ export class Studio extends DurableObject<Env> {
     })
     check(
       new Set(payload.map((row) => row.mesh + ':' + row.image)).size === items.length,
-      'Deux masques ont le même maillage et la même texture. N’en ouvre qu’un des deux.',
+      'Two masks have the same mesh size and texture. N的en opens only one of the two.',
     )
     check(
       this.sql
@@ -2028,7 +2092,7 @@ export class Studio extends DurableObject<Env> {
           t + status.minutes * 60_000 + preparationLimit,
         )
         .toArray().length,
-      'Reconnecte cet appareil avant de démarrer Studio.',
+      'Reconnect this device before starting Studio.',
       401,
     )
     const row: Desk = {
@@ -2099,13 +2163,107 @@ export class Studio extends DurableObject<Env> {
     // Let an active browser use its faster status loop. If the screen locks,
     // keep preparing a subscribed desktop even with no browser tabs open.
     if (row?.phase === 'preparing' && row.poll) work.push(row.poll + 3500)
-    for (const j of jobs) if (j.step === 'ready' && j.nextCheck && j.autoArchive) work.push(j.nextCheck)
+    for (const job of jobs) {
+      if (job.step === 'ready' && job.nextCheck && job.autoArchive) work.push(job.nextCheck)
+      const releaseAt = saleDeadline(job)
+      if (releaseAt !== undefined) work.push(releaseAt)
+    }
     if (!work.length) return this.ctx.storage.deleteAlarm()
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
   }
 
+  private stopRelease(job: Job, note: string) {
+    if (!job.sale) return
+    job.sale.state = 'stopped'
+    job.sale.note = note
+    job.sale.next = undefined
+    this.saveJob(job)
+  }
+  // An archive is only eligible after the engine has matched both mesh and texture,
+  // followed by a fresh read of the saved place. A manual ID never qualifies.
+  private async releaseSale(job: Job) {
+    const sale = job.sale!
+    const now = Date.now()
+    const p = this.profile(job.profile)
+    if (!canSend(job, p.settingsVersion ?? 1, now) || !p.secrets.market) {
+      this.stopRelease(
+        job,
+        'The deadline passed or the profile or verified accessory changed. No purchase requested.',
+      )
+      return
+    }
+    const before = job.revision
+    const receiptKey = 'purchase:' + job.group + ':' + job.marketId
+    const latest = () => this.jobs().find((j) => j.id === job.id)
+    let key: string, order: Order | undefined
+    try {
+      key = await this.secret(p, 'market')
+      order = await checkSaleRelease(job, key)
+    } catch (error) {
+      if (latest()?.revision !== before) return
+      if (error instanceof Fault && [429, 502, 503, 504].includes(error.upstreamStatus ?? error.status)) {
+        sale.next = Date.now() + 5 * 60000
+        sale.note = 'Roblox is unavailable. Checking again in five minutes.'
+        this.saveJob(job)
+      } else
+        this.stopRelease(
+          job,
+          error instanceof Fault ? error.message : 'Unable to verify the listing. Check Creator Hub.',
+        )
+      return
+    }
+    const current = latest()
+    if (!current || current.revision !== before || current.sale?.state !== 'waiting') return
+    if (!order) {
+      sale.next = Date.now() + 5 * 60000
+      sale.note = 'In moderation. Rayro checks every five minutes.'
+      this.saveJob(job)
+      return
+    }
+    const profile = this.profile(job.profile)
+    if (
+      !canSend(current, profile.settingsVersion ?? 1, Date.now()) ||
+      profile.secrets.market !== p.secrets.market ||
+      this.get<Receipt>(receiptKey) ||
+      order.expires <= Date.now() ||
+      order.id !== current.marketId ||
+      order.group !== current.group ||
+      order.price !== sale.price ||
+      order.start !== sale.start ||
+      order.fee !== sale.authorization?.fee
+    ) {
+      this.stopRelease(
+        job,
+        'A previous request exists or the publication details changed. Review in Creator Hub.',
+      )
+      return
+    }
+    const receipt: Receipt = { state: 'sending', at: Date.now(), order }
+    sale.state = 'sending'
+    sale.note = undefined
+    sale.next = undefined
+    // Consume this authorization before the only paid POST, even on process loss.
+    this.ctx.storage.transactionSync(() => {
+      this.put(receiptKey, receipt)
+      this.saveJob(job)
+    })
+    await this.ctx.storage.sync()
+    try {
+      receipt.state = await submitOrder(order, key)
+    } catch {
+      receipt.state = 'unknown'
+    }
+    sale.state = receipt.state
+    this.ctx.storage.transactionSync(() => {
+      this.put(receiptKey, receipt)
+      this.saveJob(job)
+      this.put('cache:listings:' + job.group, null)
+      this.put('cache:catalog:' + job.group, null)
+      this.put('cache:item:' + job.marketId, null)
+    })
+  }
   async seekSubmission(job: Job) {
-    const recheck = Date.now() + 15 * 60_000
+    const recheck = Date.now() + (job.sale?.state === 'waiting' ? 5 : 15) * 60_000
     try {
       const p = this.profile(job.profile)
       const visible = await this.cached('catalog:' + job.group, 300000, () => catalogue(job.group)).catch(
@@ -2133,9 +2291,12 @@ export class Studio extends DurableObject<Env> {
     }
     const current = this.jobs().find((j) => j.id === job.id)
     if (current && current.step === 'ready' && current.autoArchive) {
-      current.nextCheck = recheck < (current.readyAt || 0) + 7 * 86400000 ? recheck : undefined
-      if (!current.nextCheck)
-        current.reason = 'La recherche automatique est terminée. Associe l’ID après soumission.'
+      current.nextCheck =
+        recheck <
+        (current.sale?.state === 'waiting' ? current.sale.start : (current.readyAt || 0) + 7 * 86400000)
+          ? recheck
+          : undefined
+      if (!current.nextCheck) current.reason = 'Automatic search ended. Link the item ID after submission.'
       this.saveJob(current)
     }
   }
@@ -2173,6 +2334,8 @@ export class Studio extends DurableObject<Env> {
         (j) => j.step === 'ready' && j.autoArchive && j.nextCheck && j.nextCheck <= now,
       )
       if (waiting) await this.seekSubmission(waiting)
+      const pendingSale = this.jobs().find((j) => (saleDeadline(j) ?? Infinity) <= Date.now())
+      if (pendingSale) await this.releaseSale(pendingSale)
       const p = this.profiles().find((x) => x.syncAuto && (x.syncAt || 0) + 900000 <= now)
       if (p) {
         try {
@@ -2188,7 +2351,7 @@ export class Studio extends DurableObject<Env> {
             ...this.profile(p.id),
             cursor: '',
             syncAt: Date.now(),
-            syncState: e instanceof Fault ? e.message : 'Erreur de synchronisation.',
+            syncState: e instanceof Fault ? e.message : 'Synchronization error.',
           })
         }
       }
@@ -2213,15 +2376,18 @@ export class Studio extends DurableObject<Env> {
     try {
       check(
         j.universe === p.universe && j.place === p.place && j.group === p.group,
-        'Le profil cible une autre place. Vérifie le groupe et la destination.',
+        'The profile targets another place. Check the group and destination.',
       )
-      check(now - j.started < 15 * 60000, 'Roblox met plus de 15 minutes. Vérifie l’état avant de reprendre.')
+      check(
+        now - j.started < 15 * 60000,
+        'Roblox takes more than 15 minutes. Check the condition before resuming.',
+      )
       if (j.geometry && !j.mesh && !j.task) check(p.secrets.mesh, meshAccess)
       if (j.unsafeRetry && !j.task && !j.op)
-        throw new Fault('Opération interrompue. Vérifie le Creator Hub avant de relancer.')
+        throw new Fault('Operation interrupted. Check the Creator Hub before restarting.')
       if (j.step === 'upload') {
-        check(!j.image, 'Cette préparation possède déjà une image Roblox.')
-        check(j.profile === p.group && j.group === p.group, 'Destination de la texture incorrecte.')
+        check(!j.image, 'This preparation already has a Roblox image.')
+        check(j.profile === p.group && j.group === p.group, 'Destination of incorrect texture.')
         const key = await this.secret(p, 'assets')
         const image = this.blob(j.texture!).data
         j.unsafeRetry = true
@@ -2271,7 +2437,7 @@ export class Studio extends DurableObject<Env> {
           j.unsafeRetry = false
           j.saving = undefined
         } else {
-          check(j.stage === stage, 'Étape Roblox incompatible avec la file.')
+          check(j.stage === stage, 'Roblox step incompatible with the queue.')
           const out = await taskStatus(j, await this.secret(p, credential))
           if (out) {
             if (stage === 'checking')
@@ -2286,16 +2452,16 @@ export class Studio extends DurableObject<Env> {
                 j.readbacks = (j.readbacks || 0) + 1
                 check(
                   j.readbacks < (j.uncertain ? 5 : 4),
-                  'La dernière version ne confirme pas la modification. Relance la vérification pour relire la place sans réécrire.',
+                  'The latest version does not confirm the change. Re-launch the check to reread the place without rewriting.',
                 )
               } else {
-                check(out.unchanged && j.verifyAfter, 'La dernière version n’a pas confirmé le résultat.')
+                check(out.unchanged && j.verifyAfter, 'The latest version did not confirm the result.')
                 if (j.verifyAfter === 'archiving') {
-                  check(Number.isFinite(out.z), 'Position de la copie non vérifiée.')
+                  check(Number.isFinite(out.z), 'Position of unverified copy.')
                   j.archiveZ = out.z
                   j.step = 'archived'
                 } else if (j.verifyAfter === 'withdrawing') {
-                  check(out.absent, 'La copie est toujours dans la place.')
+                  check(out.absent, 'Copy’s still in the place.')
                   j.withdrew = true
                   this.sql.exec('DELETE FROM meta WHERE k=?', 'rbxm:' + j.profile + ':' + j.id)
                   j.inspection = undefined
@@ -2334,7 +2500,7 @@ export class Studio extends DurableObject<Env> {
         uncertainWrite(j, save)
       } else if (!rescheduleTransient(j, e, !j.unsafeRetry && !save)) {
         j.saving = undefined
-        j.reason = e instanceof Fault ? e.message : 'Opération interrompue. Vérifie le Creator Hub.'
+        j.reason = e instanceof Fault ? e.message : 'Operation interrupted, check the Creator Hub.'
         j.resume = j.step
         j.step = 'error'
         if (e instanceof Fault && e.status === 400) {

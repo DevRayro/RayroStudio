@@ -5,7 +5,7 @@ import type { Job, Step, JobMilestone } from '../shared/model'
 const props = defineProps<{ job: Job; states: Record<Step, string> }>()
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const local = (t: number) =>
-  new Date(t).toLocaleString('fr-FR', {
+  new Date(t).toLocaleString('en-GB', {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -20,10 +20,10 @@ const recovering = computed(
   () => !!props.job.tries && !['error', 'ready', 'cancelled', 'archived'].includes(props.job.step),
 )
 const explain = (r: JobMilestone) => {
-  if (r.try && r.next) return 'Nouvel essai ' + r.try + ' sur 4 prévu le ' + local(r.next)
-  if (r.uncertain) return 'Réponse de sauvegarde interrompue. Relecture sans écriture.'
-  if (r.version) return 'Version ' + r.version + ' vérifiée'
-  if (r.due) return 'Départ prévu le ' + local(r.due)
+  if (r.try && r.next) return 'New test ' + r.try + ' of 4 scheduled on ' + local(r.next)
+  if (r.uncertain) return 'Backup response interrupted. Reading without writing.'
+  if (r.version) return 'Version ' + r.version + ' verified'
+  if (r.due) return 'Scheduled for ' + local(r.due)
   return ''
 }
 </script>
@@ -31,24 +31,24 @@ const explain = (r: JobMilestone) => {
   <div v-if="recovering" class="notice row">
     <TimerReset />
     <div>
-      <b>Roblox est temporairement indisponible</b>
-      <small>Nouvel essai automatique {{ job.tries }} sur 4 · {{ local(job.next) }}</small>
+      <b>Roblox is temporarily unavailable</b>
+      <small>Re-test automatic {{ job.tries }} out of 4 · {{ local(job.next) }}</small>
     </div>
   </div>
   <div v-if="job.uncertain && job.step === 'verifying'" class="notice row">
     <ShieldCheck />
     <div>
-      <b>Résultat de la sauvegarde à confirmer</b
-      ><small>Rayro relit la place sans renvoyer le masque. Tu peux quitter cette page.</small>
+      <b>Result of backup to be confirmed</b
+      ><small>Rayro rereads the place without sending back the mask.</small>
     </div>
   </div>
   <details v-if="list.length" class="journal">
-    <summary class="row"><History />Historique de la préparation<ChevronDown class="arrow" /></summary>
-    <small>Heure de l’appareil · {{ zone }}</small>
+    <summary class="row"><History />Preparation history<ChevronDown class="arrow" /></summary>
+    <small>Time of aircraft · {{ zone }}</small>
     <ol>
       <li v-for="(row, i) in list" :key="i">
         <div>
-          <b>{{ row.edited ? 'Modifié · ' : '' }}{{ states[row.step] }}</b
+          <b>{{ row.edited ? 'Modified · ' : '' }}{{ states[row.step] }}</b
           ><time :datetime="new Date(row.at).toISOString()">{{ local(row.at) }}</time>
         </div>
         <small v-if="explain(row)">{{ explain(row) }}</small>
@@ -115,7 +115,7 @@ const explain = (r: JobMilestone) => {
   font-size: 13px;
   padding: 12px;
   border-radius: 12px;
-  background: #fff6e3;
+  background: #392d1c;
 }
 .notice svg {
   flex-shrink: 0;
@@ -125,6 +125,6 @@ const explain = (r: JobMilestone) => {
   display: block;
   margin-top: 3px;
   line-height: 1.45;
-  color: #76532a;
+  color: var(--gold);
 }
 </style>

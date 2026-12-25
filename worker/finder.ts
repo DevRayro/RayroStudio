@@ -44,13 +44,13 @@ export async function searchItems(input: unknown): Promise<ResultPage> {
   const { keyword, category, sort, cursor } = input as Record<string, unknown>
   if (category === 'essentials') return essentials()
   const group = finderTypes.find((c) => c.id === category)
-  check(group && finderOrder.some((o) => o.value === sort), 'Choisis une catégorie et un tri.')
+  check(group && finderOrder.some((o) => o.value === sort), 'Choose a category and a sort.')
   const term = limited(keyword, 80, 2)
   check(
     !/[:@/\\\x00-\x1f]|ROBLOSECURITY|WARNING:-DO|[A-Za-z0-9_-]{33}/i.test(term),
-    'Recherche un nom d’objet. Utilise le champ principal pour les liens et les profils.',
+    'Search for an object name. Use the main field for links and profiles.',
   )
-  check(typeof cursor === 'string' && /^[a-z0-9+/_=-]{0,512}$/i.test(cursor), 'Page de résultats invalide.')
+  check(typeof cursor === 'string' && /^[a-z0-9+/_=-]{0,512}$/i.test(cursor), 'Invalid results page.')
   const q = new URLSearchParams({
     Category: String(group.category),
     Keyword: term,
@@ -59,8 +59,8 @@ export async function searchItems(input: unknown): Promise<ResultPage> {
   })
   if (group.sub) q.set('Subcategory', String(group.sub))
   if (cursor) q.set('Cursor', cursor)
-  const data = await remote('https://catalog.roblox.com/v1/search/items/details?' + q, {}, 'Catalogue Roblox')
-  check(Array.isArray(data.data), 'Résultats Roblox indisponibles.', 502)
+  const data = await remote('https://catalog.roblox.com/v1/search/items/details?' + q, {}, 'Roblox Catalogue')
+  check(Array.isArray(data.data), 'Roblox results unavailable.', 502)
   const results: Product[] = []
   for (const x of data.data.slice(0, 30)) {
     const id = String(x?.id)
@@ -96,7 +96,7 @@ export async function searchItems(input: unknown): Promise<ResultPage> {
 }
 
 export async function namedAvatar(username: string) {
-  check(validUsername(username), 'Indique le nom d’utilisateur Roblox après @.')
+  check(validUsername(username), 'Enter a Roblox username after @.')
   const r = await remote(
     'https://users.roblox.com/v1/usernames/users',
     {
@@ -104,16 +104,12 @@ export async function namedAvatar(username: string) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ usernames: [username], excludeBannedUsers: true }),
     },
-    'Recherche du profil',
+    'Profile Search',
   )
   const user =
     Array.isArray(r?.data) &&
     r.data.find((x: any) => typeof x?.name === 'string' && x.name.toLowerCase() === username.toLowerCase())
-  check(
-    user && isId(String(user.id)),
-    'Nom d’utilisateur Roblox introuvable. Utilise le @pseudo du profil.',
-    404,
-  )
+  check(user && isId(String(user.id)), 'Roblox user name not found. Use the @pseudo profile.', 404)
   const outfit = await wardrobe('avatar', String(user.id))
   return { ...outfit, name: '@' + user.name }
 }

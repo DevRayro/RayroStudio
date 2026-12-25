@@ -68,7 +68,7 @@ const lastFees = computed(
       .filter((x) => x.costs && (x.costs.advance || x.costs.upload) && x.item !== target.value)
       .sort((a, b) => b.updated - a.updated)[0]?.costs,
 )
-const fold = (s: string) => s.toLocaleLowerCase('fr').normalize('NFD').replace(/\p{M}/gu, '')
+const fold = (s: string) => s.toLocaleLowerCase('en').normalize('NFD').replace(/\p{M}/gu, '')
 const remaining = computed(() => table.value.filter((i) => !i.costs))
 const batchRows = computed(() => remaining.value.filter((i) => chosen.value.includes(i.id)))
 const list = computed(() => {
@@ -212,7 +212,7 @@ async function load(initial = false) {
 function exportCsv() {
   download(
     new Blob([costCsv(list.value, props.group)], { type: 'text/csv;charset=utf-8' }),
-    'Rentabilite-' + props.group + '.csv',
+    'Profit-' + props.group + '.csv',
   )
 }
 async function save(clear = false) {
@@ -253,10 +253,10 @@ async function save(clear = false) {
     } else fields.value = draft(current.value?.costs)
     await nextTick()
     message.value = clear
-      ? 'Frais retirés. Les ventes sont conservées.'
+      ? 'Costs withdrawn. Sales are retained.'
       : selection.length > 1
-        ? 'Frais enregistrés pour ' + selection.length + ' objets.'
-        : 'Frais enregistrés.'
+        ? 'Registered costs for ' + selection.length + ' objets.'
+        : 'Registered costs.'
     top()
   } catch (e) {
     conflict.value = (e as { status?: number }).status === 409
@@ -269,41 +269,41 @@ async function save(clear = false) {
 onMounted(() => load(true))
 </script>
 <template>
-  <Modal title="Rentabilité des objets" wide @close="close('close')">
+  <Modal title="Cost-effectiveness of objects" wide @close="close('close')">
     <section ref="panel" class="stack costs">
       <div v-if="current || bulk" class="row between">
-        <button class="plain" :disabled="busy" @click="close('back')"><ArrowLeft />Tous les objets</button>
+        <button class="plain" :disabled="busy" @click="close('back')"><ArrowLeft />All objects</button>
         <span class="tag gray">{{
-          bulk ? 'Série' : changed ? 'Simulation' : current?.costs ? 'Enregistré' : 'À renseigner'
+          bulk ? 'Batch' : changed ? 'Forecast' : current?.costs ? 'Saved' : 'To be provided'
         }}</span>
       </div>
       <div v-if="confirm === 'back' || confirm === 'close'" class="notice stack" role="alert">
-        <strong>Les frais saisis ne sont pas enregistrés.</strong>
+        <strong>The fees entered are not recorded.</strong>
         <div class="row wraprow">
-          <button @click="confirm = ''">Continuer à modifier</button>
+          <button @click="confirm = ''">Continue to amend</button>
           <button class="danger" @click="close(confirm === 'back' ? 'back' : 'close')">
-            Quitter sans enregistrer
+            Quit without saving
           </button>
         </div>
       </div>
-      <p v-if="!loaded && busy" class="row"><LoaderCircle class="spin" />Lecture des frais…</p>
+      <p v-if="!loaded && busy" class="row"><LoaderCircle class="spin" />Reading the costs…</p>
       <div v-if="error" class="stack notice" role="alert">
         <strong>{{ error }}</strong>
         <button v-if="conflict || !loaded" :disabled="busy" @click="load(!loaded)">
-          <RefreshCw />Recharger les montants
+          <RefreshCw />Reloading amounts
         </button>
         <small v-if="conflict">{{
           bulk
-            ? 'La série n’a pas été modifiée. Les objets déjà renseignés seront retirés de la sélection.'
-            : 'Tu pourras comparer les nouveaux montants à ta saisie.'
+            ? 'The series has not been modified. The items already indicated will be removed from the selection.'
+            : 'Compare the latest amounts with your entries.'
         }}</small>
       </div>
       <div v-if="restored" class="notice stack">
-        <b>Les montants du groupe ont été rechargés.</b>
+        <b>The amounts of the group have been reloaded.</b>
         <div v-for="k of costFields" :key="k" class="row between">
           <small>{{ labels[k] }}</small><b>{{ restored[k] || 0 }} → {{ fields[k] || 0 }} R$</b>
         </div>
-        <small>À gauche, ta saisie. À droite, les valeurs du groupe.</small>
+        <small>Your entries are on the left. Group values are on the right.</small>
         <div class="row wraprow">
           <button
             @click="
@@ -313,9 +313,9 @@ onMounted(() => load(true))
               }
             "
           >
-            Reprendre ma saisie
+            Keep my entries
           </button>
-          <button @click="restored = undefined">Garder les valeurs du groupe</button>
+          <button @click="restored = undefined">Keep group values</button>
         </div>
       </div>
       <div v-if="message" class="row ok" role="status"><Check />{{ message }}</div>
@@ -324,54 +324,54 @@ onMounted(() => load(true))
           <img v-if="image(current.id)" class="largeicon" :src="image(current.id)" alt="" />
           <div class="grow">
             <h3>{{ current.name }}</h3>
-            <small>{{ current.id }} · {{ fmt(current.sales.count) }} ventes</small>
+            <small>{{ current.id }} · {{ fmt(current.sales.count) }} sales</small>
           </div>
         </div>
         <div class="source" v-if="!bulk">
-          <b>Tout l’historique importé</b>
+          <b>All history imported</b>
           <span
-            >{{ latest ? 'Dernière vente du groupe le ' + stamp(latest) : 'Aucune vente importée' }}. Les
-            filtres de dates et de provenance sont ignorés.</span
+            >{{ latest ? 'Last sale of the group ' + stamp(latest) : 'No imported sales' }}. Date and source
+            filters are ignored.</span
           >
         </div>
         <template v-if="!current && !bulk">
           <div v-if="totals.count" class="stack summary">
             <div class="row between wraprow">
-              <strong>{{ fmt(totals.count) }} objets avec frais sur {{ fmt(table.length) }}</strong>
-              <span class="tag green">{{ fmt(totals.positive) }} à l’équilibre ou en gain</span>
+              <strong>{{ fmt(totals.count) }} objects with fresh on {{ fmt(table.length) }}</strong>
+              <span class="tag green">{{ fmt(totals.positive) }} in equilibrium or gain</span>
             </div>
             <div class="kpis">
               <div>
-                <small>Résultat versé</small
+                <small>Profit paid</small
                 ><b :class="totals.totals.balance < 0 ? 'negative' : 'positive'">{{
                   money(totals.totals.balance)
                 }}</b>
               </div>
               <div>
-                <small>Avec les ventes en attente</small><b>{{ money(totals.totals.includingHeld) }}</b>
+                <small>With sales on hold</small><b>{{ money(totals.totals.includingHeld) }}</b>
               </div>
               <div>
-                <small>Dépenses</small><b>{{ money(totals.totals.spent) }}</b>
+                <small>Expenses</small><b>{{ money(totals.totals.spent) }}</b>
               </div>
               <div>
-                <small>Avances remboursées</small><b>{{ money(totals.costs.repaid) }}</b>
+                <small>Advances repaid</small><b>{{ money(totals.costs.repaid) }}</b>
               </div>
             </div>
-            <small>Totaux du groupe pour les objets renseignés, hors ventes au statut inconnu.</small>
+            <small>Totals of the group for items informed, excluding sales with unknown status.</small>
           </div>
           <div v-else class="summary stack">
-            <h3>Quels objets ont couvert leurs frais ?</h3>
+            <h3>What items covered their expenses?</h3>
             <p>
-              Choisis un objet ou renseigne les frais de plusieurs masques à la fois. Seuls les objets
-              renseignés entrent dans le résultat du groupe.
+              Choose an item or tell the cost of several masks at a time. Only the indicated objects are
+              included in the result of the group.
             </p>
           </div>
           <div class="row wraprow">
             <button class="primary" :disabled="busy" v-if="remaining.length" @click="open()">
-              <Plus />Saisir en série
+              <Plus />Enter in series
             </button>
-            <button @click="exportCsv" :disabled="!list.length || busy"><Download />Exporter la liste</button>
-            <button class="icon" title="Relire les frais du groupe" :disabled="busy" @click="load()">
+            <button @click="exportCsv" :disabled="!list.length || busy"><Download />Export List</button>
+            <button class="icon" title="Review the group's expenses" :disabled="busy" @click="load()">
               <RefreshCw :class="{ spin: busy }" />
             </button>
           </div>
@@ -379,21 +379,21 @@ onMounted(() => load(true))
         <template v-else>
           <div v-if="current" class="kpis">
             <div>
-              <small>Net versé</small><b>{{ money(current.sales.released) }}</b>
+              <small>Released earnings</small><b>{{ money(current.sales.released) }}</b>
             </div>
             <div>
-              <small>En attente au relevé</small><b>{{ money(current.sales.held) }}</b>
+              <small>Pending at last update</small><b>{{ money(current.sales.held) }}</b>
             </div>
           </div>
           <small v-if="current?.sales.unconfirmed"
-            >{{ fmt(current.sales.unconfirmed) }} ventes à l’état inconnu exclues du calcul ({{
+            >{{ fmt(current.sales.unconfirmed) }} Unknown sales to the state excluded from calculation ({{
               money(current.sales.other)
             }}).</small
           >
           <div class="row between wraprow">
-            <h3>{{ bulk ? 'Frais par objet' : 'Dépenses et remboursements' }} · R$</h3>
+            <h3>{{ bulk ? 'Costs per object' : 'Expenditure and reimbursements' }} · R$</h3>
             <button class="plain" v-if="lastFees && !typed" :disabled="busy" @click="reuse">
-              Reprendre l’envoi et l’avance ({{ fmt(lastFees.upload) }} + {{ fmt(lastFees.advance) }})
+              Resume sending and advance ({{ fmt(lastFees.upload) }} + {{ fmt(lastFees.advance) }})
             </button>
           </div>
           <div class="costform">
@@ -413,77 +413,75 @@ onMounted(() => load(true))
           </div>
           <p v-if="issue" class="warn" role="alert">{{ issue }}</p>
           <small v-if="bulk"
-            >Les frais indiqués seront identiques pour chaque objet coché. Seuls les objets sans frais
-            enregistrés sont proposés. Les remboursements, la promotion et la création restent à zéro jusqu’à
-            leur saisie.</small
+            >The fees indicated will be the same for each object checked. Only recorded toll-free items are
+            offered. Refunds, promotion and creation remain at zero until they are entered.</small
           >
           <template v-else-if="current">
             <small
-              >Chaque case vide vaut zéro. Saisis les montants cumulés pour cet objet. Compte uniquement les
-              remboursements d’avance déjà crédités, séparés du net des ventes.</small
+              >Each empty box is zero. Enter the accumulated amounts for this item. Account only for
+              prepayments already credited, separated from net sales.</small
             >
             <div class="row wraprow refs">
               <a :href="avatarInsights(current.id, 90)" target="_blank" rel="noopener noreferrer"
-                >Statistiques Roblox <ArrowUpRight
+                >Roblox Statistics <ArrowUpRight
               /></a>
               <a
                 href="https://create.roblox.com/docs/marketplace/marketplace-fees-and-commissions"
                 target="_blank"
                 rel="noopener noreferrer"
-                >Frais et avances <ArrowUpRight
+                >Costs and advances <ArrowUpRight
               /></a>
             </div>
             <div v-if="result" class="summary stack">
               <div class="kpis">
                 <div>
-                  <small>Résultat versé</small>
+                  <small>Profit paid</small>
                   <b class="settled" :class="result.balance < 0 ? 'negative' : 'positive'">{{
                     money(result.balance)
                   }}</b>
                 </div>
                 <div>
-                  <small>Avec les ventes en attente</small
-                  ><b class="potential">{{ money(result.includingHeld) }}</b>
+                  <small>With sales on hold</small><b class="potential">{{ money(result.includingHeld) }}</b>
                 </div>
               </div>
               <small
-                >Net versé + {{ money(values.repaid) }} remboursés − {{ money(result.spent) }} de dépenses.
-                Les ventes en attente sont ajoutées uniquement dans la seconde colonne.</small
+                >Released earnings + {{ money(values.repaid) }} refunds - {{ money(result.spent) }} Pending
+                sales are added only in the second column.</small
               >
               <div class="row between">
-                <span>Avance non récupérée</span><strong>{{ money(result.outstanding) }}</strong>
+                <span>Unrecovered advance</span><strong>{{ money(result.outstanding) }}</strong>
               </div>
               <div class="row between" v-if="result.rate !== null">
-                <span>Résultat / dépenses</span><strong>{{ fmt(result.rate, 1) }} %</strong>
+                <span>Result / expenditure</span><strong>{{ fmt(result.rate, 1) }} %</strong>
               </div>
-              <p v-if="result.balance >= 0">Les versements couvrent les dépenses saisies.</p>
+              <p v-if="result.balance >= 0">The payments cover the expenditures seized.</p>
               <p v-else-if="result.includingHeld >= 0">
-                Les ventes en attente suffiraient à couvrir les dépenses si elles sont versées.
+                Pending sales would be sufficient to cover expenses if paid.
               </p>
               <template v-else>
                 <strong
-                  >Reste à couvrir après les ventes en attente · {{ money(-result.includingHeld) }}</strong
+                  >Remains to be covered after pending sales · {{ money(-result.includingHeld) }}</strong
                 >
                 <p v-if="result.needed !== null && result.average !== null" class="units">
-                  Environ {{ fmt(result.needed) }}
-                  {{ result.needed === 1 ? 'vente supplémentaire' : 'ventes supplémentaires' }} au net moyen
-                  de {{ money(result.average) }}.
+                  About {{ fmt(result.needed) }}
+                  {{ result.needed === 1 ? 'additional sale' : 'Additional sales' }} Net income
+                  {{ money(result.average) }}.
                 </p>
                 <small v-if="result.needed"
-                  >Estimation sur les ventes versées et en attente, sans nouveau remboursement d’avance ni
-                  dépense supplémentaire.</small
+                  >Estimated sales paid and pending, without further advance repayment or additional
+                  expense.</small
                 >
                 <small v-else
-                  >Il faut un net moyen positif pour estimer le nombre de ventes nécessaires.</small
+                  >A net positive average is required to estimate the number of sales required.</small
                 >
               </template>
             </div>
-            <small v-if="current.costs">Frais enregistrés le {{ stamp(current.updated) }}.</small>
+            <small v-if="current.costs">Costs recorded on {{ stamp(current.updated) }}.</small>
             <div v-if="confirm === 'remove'" class="notice stack">
-              <b>Retirer les frais de cet objet du groupe ?</b>
+              <b>Remove the costs of this object from the group?</b>
               <div class="row wraprow">
-                <button @click="confirm = ''">Annuler</button>
-                <button class="danger" :disabled="busy" @click="save(true)">Confirmer le retrait</button>
+                <button @click="confirm = ''">Cancel</button>
+                <button class="danger" :disabled="busy" @click="save(true)">Confirm withdrawal</button>
               </div>
             </div>
             <div v-else class="row wraprow">
@@ -494,7 +492,7 @@ onMounted(() => load(true))
                 "
                 @click="save()"
               >
-                <Check />Enregistrer les frais
+                <Check />Save fees
               </button>
               <button
                 v-if="current.costs"
@@ -502,7 +500,7 @@ onMounted(() => load(true))
                 :disabled="busy || conflict"
                 @click="save(true)"
               >
-                Retirer
+                Remove
               </button>
             </div>
           </template>
@@ -512,40 +510,40 @@ onMounted(() => load(true))
           <div class="row wraprow">
             <label class="find grow"
               ><Search /><input
-                placeholder="Nom ou ID d’un objet"
-                aria-label="Rechercher dans les coûts"
+                placeholder="Name or ID of an object"
+                aria-label="Search costs"
                 v-model="query"
                 type="search"
                 maxlength="160"
             /></label>
-            <select v-if="!bulk" aria-label="État des frais" v-model="filter">
-              <option value="all">Tous les objets</option>
-              <option value="pending">À renseigner</option>
-              <option value="saved">Frais enregistrés</option>
-              <option value="covered">Frais couverts</option>
-              <option value="gap">À couvrir</option>
+            <select v-if="!bulk" aria-label="Statement of costs" v-model="filter">
+              <option value="all">All objects</option>
+              <option value="pending">To be provided</option>
+              <option value="saved">Recorded costs</option>
+              <option value="covered">Costs covered</option>
+              <option value="gap">Covered</option>
             </select>
           </div>
           <div v-if="bulk" class="stack actions">
             <div class="row wraprow">
               <button :disabled="busy || !list.length || chosen.length >= 100" @click="choosePage">
-                Cocher les {{ Math.min(take, list.length) }} visibles
+                Check the {{ Math.min(take, list.length) }} visible
               </button>
               <button class="plain" :disabled="busy || !chosen.length" @click="chosen = []">
-                Tout décocher
+                All uncheck
               </button>
             </div>
             <div class="row between wraprow">
-              <strong>{{ chosen.length }} / 100 sélectionnés</strong>
-              <strong v-if="typed && !issue">Dépenses · {{ money(batchTotal) }}</strong>
+              <strong>{{ chosen.length }} / 100 selected</strong>
+              <strong v-if="typed && !issue">Expenditure · {{ money(batchTotal) }}</strong>
             </div>
-            <div class="batch-review" v-if="review" aria-label="Objets choisis">
+            <div class="batch-review" v-if="review" aria-label="Selected objects">
               <button
                 v-for="i of batchRows"
                 :key="i.id"
                 :disabled="busy"
                 @click="toggle(i)"
-                :title="'Retirer ' + i.name + ' de la série'"
+                :title="'Remove ' + i.name + ' Series'"
               >
                 <img class="thumb" v-if="image(i.id)" :src="image(i.id)" alt="" /><span class="truncate">{{
                   i.name
@@ -554,16 +552,16 @@ onMounted(() => load(true))
               </button>
             </div>
             <small v-if="review"
-              >Les {{ chosen.length }} objets cochés recevront chacun {{ money(values.upload) }} de frais
-              d’envoi et {{ money(values.advance) }} d’avance. Cette opération enregistre les montants dans
-              Rayro sans toucher aux Robux.</small
+              >The {{ chosen.length }} checked objects will each receive {{ money(values.upload) }} forwarding
+              costs; and {{ money(values.advance) }} This operation records the amounts in Rayro without
+              touching the Robux.</small
             >
             <button
               class="primary"
               :disabled="busy || conflict || !!issue || !typed || !chosen.length"
               @click="save()"
             >
-              <Check />{{ review ? 'Enregistrer la série' : 'Vérifier la sélection' }}
+              <Check />{{ review ? 'Save Series' : 'Check selection' }}
             </button>
           </div>
           <div v-if="list.length" class="list">
@@ -583,25 +581,25 @@ onMounted(() => load(true))
               /></span>
               <span class="truncate"
                 ><b>{{ i.name }}</b
-                ><small>{{ money(i.sales.released) }} versés</small></span
+                ><small>{{ money(i.sales.released) }} released</small></span
               >
               <span v-if="!bulk" class="end">
                 <template v-if="i.result">
                   <strong :class="i.result.balance < 0 ? 'negative' : 'positive'">{{
                     money(i.result.balance)
                   }}</strong>
-                  <small>Résultat versé</small>
+                  <small>Profit paid</small>
                 </template>
-                <small v-else>À renseigner</small>
+                <small v-else>To be provided</small>
               </span>
               <span v-if="bulk" class="tick"><Check v-if="chosen.includes(i.id)" /></span>
               <ChevronRight v-else />
             </button>
             <button v-if="list.length > take" @click="take += 25">
-              Afficher la suite · {{ list.length - take }}
+              Show Next · {{ list.length - take }}
             </button>
           </div>
-          <small v-else>Aucun objet pour cette sélection.</small>
+          <small v-else>No objects for this selection.</small>
         </template>
       </template>
     </section>
@@ -626,11 +624,11 @@ onMounted(() => load(true))
 }
 .actions,
 .summary {
-  background: #f6f5ff;
+  background: var(--raised);
 }
 .notice {
-  background: #fff5e3;
-  color: #8f4e0a;
+  background: #392d1c;
+  color: var(--gold);
 }
 .refs {
   gap: 10px 24px;
@@ -701,7 +699,7 @@ input[aria-invalid='true'] {
 }
 .cost-row:hover,
 .chosen {
-  background: #f6f5ff;
+  background: var(--raised);
 }
 .cost-row .truncate {
   display: grid;
@@ -754,7 +752,7 @@ input[aria-invalid='true'] {
   aspect-ratio: 1;
   flex: none;
   object-fit: contain;
-  background: #f7f7fb;
+  background: var(--raised);
   border-radius: 14px;
 }
 .ident .grow {
@@ -787,20 +785,20 @@ select {
   place-items: center;
   width: 22px;
   height: 22px;
-  border: 1px solid #d5d3ea;
+  border: 1px solid var(--border);
   border-radius: 6px;
   flex-shrink: 0;
 }
 .chosen .tick {
-  background: var(--purple);
-  color: white;
+  background: var(--accent);
+  color: #ffffff;
   border-color: transparent;
 }
 .ok {
   padding: 10px 13px;
   border-radius: 10px;
-  background: #e8f9f2;
-  color: #176447;
+  background: var(--raised);
+  color: var(--green);
 }
 .costs button {
   white-space: normal;

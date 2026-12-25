@@ -30,7 +30,7 @@ export function normalize(raw: any): Sale {
     (price !== null && (!Number.isFinite(price) || price < 0 || price > 1e12)) ||
     (buyer && !isId(buyer))
   )
-    throw Error('Vente invalide. Vérifie la date, le montant et les identifiants.')
+    throw Error('Invalid sale. Check the date, amount and identifiers.')
   const source =
     d.source && ['Jeu', 'Site Roblox', 'Marketplace', 'Autre'].includes(d.source)
       ? (d.source as Origin)
@@ -83,15 +83,14 @@ export function mapTransaction(t: any) {
 export const MAX_REPORT_BYTES = 40_000_000
 export function checkReportGroup(filename: string, group: string) {
   const found = [...filename.matchAll(/Sales_Group(\d+)/gi)]
-  if (found.some((m) => m[1] !== group)) throw Error('Ce relevé appartient à un autre groupe.')
+  if (found.some((m) => m[1] !== group)) throw Error('This report belongs to another group.')
   return found.length > 0
 }
 const sensitive = /\.ROBLOSECURITY|DO-NOT-SHARE|WARNING:-|#acces=|[?&](?:access_token|auth|token)=/i
 export type ReportFile = { name: string; bytes: Uint8Array; identified: boolean }
 export function reportFiles(name: string, bytes: Uint8Array, group: string): ReportFile[] {
-  if (bytes.length > MAX_REPORT_BYTES) throw Error('Fichier trop lourd (40 Mo maximum).')
-  if (sensitive.test(name))
-    throw Error('Fichier refusé. Sélectionne uniquement des relevés de ventes Roblox.')
+  if (bytes.length > MAX_REPORT_BYTES) throw Error('File too large. Maximum 40 MB.')
+  if (sensitive.test(name)) throw Error('File refused. Select only Roblox sales records.')
   const identified = checkReportGroup(name, group)
   if (/\.zip$/i.test(name)) {
     let size = 0
@@ -101,20 +100,20 @@ export function reportFiles(name: string, bytes: Uint8Array, group: string): Rep
         if (!/\.csv$/i.test(f.name) || /(^|\/)__MACOSX\//.test(f.name)) return false
         checkReportGroup(f.name, group)
         if (sensitive.test(f.name) || sizes.has(f.name))
-          throw Error('Le ZIP contient un nom de relevé invalide ou en double.')
+          throw Error('The ZIP contains an invalid or duplicate record name.')
         sizes.set(f.name, f.originalSize)
         if (
           !Number.isSafeInteger(f.originalSize) ||
           f.originalSize < 0 ||
           (size += f.originalSize) > MAX_REPORT_BYTES
         )
-          throw Error('Archive trop volumineuse.')
+          throw Error('Archive too large.')
         return true
       },
     })
-    if (!Object.keys(files).length) throw Error('Aucun relevé CSV dans cette archive.')
+    if (!Object.keys(files).length) throw Error('No CSV reports in this archive.')
     return Object.entries(files).map(([n, v]) => {
-      if (sizes.get(n) !== v.byteLength) throw Error('Relevé tronqué dans l’archive.')
+      if (sizes.get(n) !== v.byteLength) throw Error('Truncated record in the archive.')
       return {
         name: n.split(/[\\/]/).at(-1)!,
         bytes: v,
@@ -130,25 +129,25 @@ export function parseData(name: string, bytes: Uint8Array, group: string): Sale[
 export function parseReport({ name, bytes }: ReportFile, group: string): Sale[] {
   const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim()
   if (sensitive.test(content))
-    throw Error('Ce fichier semble contenir un secret. Seuls les relevés de ventes sont acceptés.')
+    throw Error('This file seems to contain a secret. Only sales records are accepted.')
   if (content.startsWith('{') || content.startsWith('[')) {
     let json
     try {
       json = JSON.parse(content)
     } catch {
-      throw Error('Le JSON des transactions est illisible.')
+      throw Error('The transaction JSON is unreadable.')
     }
     if (json.groupId != null && String(json.groupId) !== group)
-      throw Error('Ce relevé appartient à un autre groupe.')
+      throw Error('This report belongs to another group.')
     const data = json.data || json
-    if (!Array.isArray(data) || !data.length) throw Error('Le JSON ne contient aucune vente.')
+    if (!Array.isArray(data) || !data.length) throw Error('The JSON contains no sales.')
     return data.map((t: any, i: number) => {
       if (t?.groupId != null && String(t.groupId) !== group)
-        throw Error('Ce relevé appartient à un autre groupe.')
+        throw Error('This report belongs to another group.')
       try {
         return mapTransaction(t)
       } catch {
-        throw Error('Transaction ' + (i + 1) + ' illisible dans le JSON Roblox.')
+        throw Error('Transaction ' + (i + 1) + ' Unreadable in JSON Roblox.')
       }
     })
   }
@@ -157,17 +156,17 @@ export function parseReport({ name, bytes }: ReportFile, group: string): Sale[] 
     skipEmptyLines: 'greedy',
     delimitersToGuess: [',', ';', '\t'],
   })
-  if (result.errors.length || !result.data.length) throw Error('Le CSV est vide ou mal formé.')
+  if (result.errors.length || !result.data.length) throw Error('The CSV is empty or poorly formed.')
   return result.data.map((r, i) => {
     const groupColumn = Object.entries(r as Record<string, unknown>).find(([k]) =>
       ['sellergroupid', 'groupid'].includes(key(k)),
     )
     if (groupColumn && asText(groupColumn[1]) && asText(groupColumn[1]) !== group)
-      throw Error('Ce relevé appartient à un autre groupe.')
+      throw Error('This report belongs to another group.')
     try {
       return normalize(r)
     } catch {
-      throw Error('Ligne ' + (i + 2) + ' illisible dans ' + name + '.')
+      throw Error('Row ' + (i + 2) + ' could not be read in ' + name + '.')
     }
   })
 }

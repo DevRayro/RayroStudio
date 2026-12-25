@@ -52,22 +52,42 @@ export function details(pen: Pen, c: Clip) {
   const w = pen.canvas.width,
     h = pen.canvas.height,
     u = Math.min(w, h)
-  const y = c.text && c.textPos === 'top' ? h * 0.85 : h * 0.1
   pen.save()
   pen.textBaseline = 'middle'
   pen.textAlign = 'center'
-  const parts = [
-    code ? 'CAC  ' + code : '',
-    price === null ? '' : price.toLocaleString('fr-FR') + ' R$',
-  ].filter(Boolean)
-  const caption = parts.join('   ·   ')
-  font(pen, 0.052 * u, caption, w * 0.81, 800)
-  const width = pen.measureText(caption).width + 0.099 * u
-  pen.fillStyle = '#161425e0'
-  pen.beginPath()
-  pen.roundRect((w - width) / 2, y - 0.054 * u, width, 0.108 * u, 0.054 * u)
-  pen.fill()
-  pen.fillStyle = '#fff'
-  pen.fillText(caption, w / 2, y + 0.001 * u)
+  if (code) {
+    const y = h * (c.text && c.textPos === 'top' ? 0.195 : 0.154)
+    font(pen, u * 0.103, code, w * 0.84, 800)
+    pen.fillStyle = '#fff'
+    pen.shadowColor = '#030108'
+    pen.shadowBlur = u * 0.035
+    pen.strokeStyle = '#06030cee'
+    pen.lineWidth = u * 0.012
+    pen.lineJoin = 'round'
+    pen.strokeText(code, w / 2, y)
+    pen.fillText(code, w / 2, y)
+    pen.shadowBlur = 0
+  }
+  if (price !== null) {
+    const amount = price.toLocaleString('en-US') + ' R$'
+    font(pen, u * 0.048, amount, w * 0.68)
+    const width = Math.max(u * 0.286, pen.measureText(amount).width + u * 0.068)
+    const x = w * 0.5,
+      y = c.text && c.textPos === 'bottom' ? h * 0.839 : h * 0.877
+    pen.fillStyle = '#140f19ab'
+    pen.beginPath()
+    pen.roundRect(x - width / 2, y - 0.087 * u, width, 0.174 * u, 0.013 * u)
+    pen.fill()
+    pen.fillStyle = '#ffffff38'
+    pen.beginPath()
+    pen.roundRect(x - width / 2 + 0.011 * u, y - 0.036 * u, width - 0.022 * u, 0.074 * u, 0.008 * u)
+    pen.fill()
+    pen.fillStyle = '#fff'
+    pen.fillText(amount, x, y)
+    font(pen, u * 0.032, 'OUTFIT PRICE', width - u * 0.016)
+    pen.fillText('OUTFIT PRICE', x, y - 0.061 * u)
+    font(pen, u * 0.021, 'TOTAL COST', width - u * 0.036)
+    pen.fillText('TOTAL COST', x, y + 0.061 * u)
+  }
   pen.restore()
 }

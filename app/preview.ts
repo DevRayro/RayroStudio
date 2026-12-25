@@ -29,7 +29,7 @@ export async function buildPreview(
       const actor = await avatar(c)
       root.add(actor.root)
       const socket = actor.anchors.get('FaceCenterAttachment')
-      if (!socket) throw Error('L’attache du visage est absente.')
+      if (!socket) throw Error('Face fastening is missing.')
       const offset = shot ? cframe(shot.attachment).invert() : new T.Matrix4().makeRotationY(Math.PI)
       mesh.applyMatrix4(offset)
       socket.add(mesh)
@@ -54,7 +54,7 @@ export async function buildPreview(
       mesh.geometry.computeBoundingBox()
       const box = mesh.geometry.boundingBox!
       span = Math.max(...box.getSize(new T.Vector3()).toArray())
-      if (!Number.isFinite(span) || span <= 0) throw Error('Dimensions de maillage invalides.')
+      if (!Number.isFinite(span) || span <= 0) throw Error('Invalid mesh sizes.')
       mesh.position.copy(box.getCenter(new T.Vector3())).negate()
     }
     return { root, head, center, span, mode, shot }

@@ -168,9 +168,9 @@ it('reloads a paginated snapshot if a second device imported new sales and never
     'sales/view?version=8',
   ])
   const lost = fixture([paged(1), [sale(1)], paged(2), [sale(2)], paged(3)])
-  await expect(readDashboard(lost.read)).rejects.toThrow('changé')
+  await expect(readDashboard(lost.read)).rejects.toThrow('changed')
   const duplicates = fixture([paged(1), firstPage, [sale(0)]])
-  await expect(readDashboard(duplicates.read)).rejects.toThrow('changé')
+  await expect(readDashboard(duplicates.read)).rejects.toThrow('changed')
 })
 it('tolerates older servers, conserves unchanged rows and does not retry missing authentication', async () => {
   const rollback = fixture([Object.assign(Error('old'), { status: 404 }), [sale(1)]])

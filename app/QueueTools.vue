@@ -51,7 +51,7 @@ function exportCalendar() {
       new Blob([content], { type: 'text/calendar;charset=utf-8' }),
       'Rayro-' + props.profile.group + '-UGC.ics',
     )
-    notify('Copie du calendrier. Exporte à nouveau après toute modification.')
+    notify('Copy calendar. Exports again after any changes.')
   } catch (e) {
     notify(e)
   }
@@ -79,31 +79,31 @@ function reload() {
         <Search /><input
           v-model="filter.query"
           type="search"
-          aria-label="Rechercher dans la file"
-          placeholder="Nom, description, ID…"
+          aria-label="Search in the queue"
+          placeholder="Name, description, ID…"
         />
       </label>
-      <select aria-label="Trier la file" v-model="filter.order">
-        <option value="recent">Plus récents</option>
-        <option value="date">Par échéance</option>
-        <option value="priority">À traiter d’abord</option>
+      <select aria-label="Sort File" v-model="filter.order">
+        <option value="recent">More recent</option>
+        <option value="date">By maturity</option>
+        <option value="priority">To be treated first</option>
       </select>
       <select
         v-if="packs.length"
-        aria-label="Filtrer par série"
+        aria-label="Filter by series"
         class="packs"
         :value="filter.batch"
         @change="openBatch(($event.target as HTMLSelectElement).value)"
       >
-        <option value="">Toutes les séries</option>
+        <option value="">All series</option>
         <option v-for="p in packs" :value="p.batch!.id" :key="p.batch!.id">
           {{ stamp(p.created) }} · {{ p.name }} · {{ p.batch!.count }}
         </option>
       </select>
     </div>
-    <div class="row wraprow groupFilters" role="group" aria-label="État des préparations">
+    <div class="row wraprow groupFilters" role="group" aria-label="Status of preparations">
       <button :class="{ selected: filter.state === 'all' }" @click="setGroup('all')">
-        Tout · {{ list.total }}
+        All · {{ list.total }}
       </button>
       <button
         v-for="s in states"
@@ -117,14 +117,14 @@ function reload() {
     </div>
     <div class="row between wraprow next" v-if="list.next">
       <div class="grow">
-        <small>Prochaine préparation · {{ zone }}</small>
+        <small>Next preparation · {{ zone }}</small>
         <b>{{ zoneStamp(list.next.due, zone, true) }} · {{ list.next.name }}</b>
       </div>
       <button class="reveal" :aria-expanded="calendar" @click="calendar = !calendar">
-        <CalendarClock />{{ calendar ? 'Masquer le planning' : 'Voir le planning' }}
+        <CalendarClock />{{ calendar ? 'Hide schedule' : 'See the schedule' }}
       </button>
-      <button title="Exporter les préparations affichées au format iCalendar" @click="exportCalendar">
-        <CalendarPlus />Calendrier (.ics)
+      <button title="Export the selected jobs as an iCalendar file" @click="exportCalendar">
+        <CalendarPlus />Calendar (.ics)
       </button>
     </div>
     <Planning
@@ -137,17 +137,17 @@ function reload() {
     />
     <div class="batch stack tight" v-if="batch.length">
       <div class="row between">
-        <b><Layers3 /> Série de {{ batch.length }} masque{{ batch.length > 1 ? 's' : '' }}</b>
-        <button class="plain" @click="openBatch('')"><X />Quitter la série</button>
+        <b><Layers3 /> Series of {{ batch.length }} mask{{ batch.length > 1 ? 's' : '' }}</b>
+        <button class="plain" @click="openBatch('')"><X />Leave the series</button>
       </div>
       <div class="row wraprow runBatch" v-if="pending.length || clips.length">
-        <button v-if="pending.length" @click="planning = true"><CalendarClock />Planifier la série</button>
+        <button v-if="pending.length" @click="planning = true"><CalendarClock />Schedule the series</button>
         <button class="primary" v-if="clips.length" @click="editBatch(clips)">
-          <Clapperboard />Montage · {{ clips.length }} masque{{ clips.length > 1 ? 's' : '' }}
+          <Clapperboard />Edit video · {{ clips.length }} mask{{ clips.length > 1 ? 's' : '' }}
         </button>
       </div>
       <small v-if="filter.state !== 'all' || filter.query"
-        >Les actions de la série couvrent tous ses masques admissibles.</small
+        >The shares in the series cover all of its eligible masks.</small
       >
     </div>
   </div>
@@ -205,7 +205,7 @@ function reload() {
   overflow-wrap: anywhere;
 }
 .next .reveal {
-  color: #553bd0;
+  color: var(--purple);
 }
 .batch b svg {
   color: var(--purple);

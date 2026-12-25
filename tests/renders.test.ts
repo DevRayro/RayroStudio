@@ -40,7 +40,7 @@ test('server workload handles fractional cuts, duration, resolution, movement an
   plan.quality = 720
   expect(videoProblem(plan)).toBe('')
   plan.fps = 60
-  expect(videoProblem(plan)).toContain('30 i/s')
+  expect(videoProblem(plan)).toContain('30 fps')
   plan.film.clips.push(...plan.film.clips, ...plan.film.clips)
   expect(videoProblem(plan)).toContain('90 s')
   plan.fps = -1

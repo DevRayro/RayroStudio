@@ -70,26 +70,26 @@ function move(delta: number) {
 function go(day?: string) {
   if (day) selected.value = day
 }
-const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
+const plural = (n: number) => n + ' mask' + (n > 1 ? 's' : '')
 </script>
 <template>
-  <section class="planning" aria-label="Planning des masques">
+  <section class="planning" aria-label="Mask planning">
     <div class="grid-side">
       <div class="row between month-nav">
-        <button class="icon" title="Mois précédent" :disabled="month <= monthOf(today)" @click="move(-1)">
+        <button class="icon" title="Previous month" :disabled="month <= monthOf(today)" @click="move(-1)">
           <ChevronLeft />
         </button>
         <div aria-live="polite">
           <h3>{{ heading }}</h3>
-          <small>{{ plural(book.byMonth.get(month) || 0) }} {{ filtered ? '· file filtrée' : '' }}</small>
+          <small>{{ plural(book.byMonth.get(month) || 0) }} {{ filtered ? '· filtered file' : '' }}</small>
         </div>
-        <button class="icon" title="Mois suivant" :disabled="month >= monthOf(end)" @click="move(1)">
+        <button class="icon" title="Next month" :disabled="month >= monthOf(end)" @click="move(1)">
           <ChevronRight />
         </button>
       </div>
       <div class="days">
         <span
-          v-for="name in ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']"
+          v-for="name in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']"
           :key="name"
           aria-hidden="true"
           >{{ name }}</span
@@ -109,8 +109,8 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
         </button>
       </div>
       <div class="row between quick">
-        <button class="plain" @click="go(today)">Aujourd’hui</button>
-        <button class="plain" @click="go(book.dates[0])"><CalendarDays />Prochaine date</button>
+        <button class="plain" @click="go(today)">Today</button>
+        <button class="plain" @click="go(book.dates[0])"><CalendarDays />Next date</button>
       </div>
       <div class="tabs times" v-if="here !== preferred">
         <button
@@ -120,7 +120,7 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
           :aria-pressed="byDevice === !!i"
           @click="byDevice = !!i"
         >
-          {{ z.replaceAll('_', ' ') }}{{ i === 1 ? ' · ici' : '' }}
+          {{ z.replaceAll('_', ' ') }}{{ i === 1 ? ' · device' : '' }}
         </button>
       </div>
       <small v-else class="zone">{{ zone.replaceAll('_', ' ') }}</small>
@@ -129,19 +129,14 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
       <div class="row between day-nav">
         <button
           class="icon"
-          title="Date programmée précédente"
+          title="Previous scheduled date"
           :disabled="!nearby.previous"
           @click="go(nearby.previous)"
         >
           <ChevronLeft />
         </button>
         <h3 aria-live="polite">{{ calendarDay(selected) }}</h3>
-        <button
-          class="icon"
-          title="Date programmée suivante"
-          :disabled="!nearby.next"
-          @click="go(nearby.next)"
-        >
+        <button class="icon" title="Next scheduled date" :disabled="!nearby.next" @click="go(nearby.next)">
           <ChevronRight />
         </button>
       </div>
@@ -161,14 +156,14 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
               <span>{{ offsetText(job.due, zone) }}</span>
             </div>
             <b>{{ job.name }}</b>
-            <small v-if="here !== zone">Ici · {{ zoneStamp(job.due, here) }}</small>
-            <small v-else-if="preferred !== here">Atelier · {{ zoneStamp(job.due, preferred) }}</small>
-            <small v-if="job.batch">N° {{ job.batch.index }} sur {{ job.batch.count }}</small>
-            <small v-if="index && items[index - 1].due === job.due">À la suite du précédent</small>
+            <small v-if="here !== zone">Here · {{ zoneStamp(job.due, here) }}</small>
+            <small v-else-if="preferred !== here">Workshop · {{ zoneStamp(job.due, preferred) }}</small>
+            <small v-if="job.batch">No. {{ job.batch.index }} on {{ job.batch.count }}</small>
+            <small v-if="index && items[index - 1].due === job.due">Following the previous one</small>
           </div>
           <button
-            title="Changer la date"
-            :aria-label="'Modifier la date de ' + job.name"
+            title="Change date"
+            :aria-label="'Change date of ' + job.name"
             class="icon"
             :disabled="!!job.started"
             @click="edit(job)"
@@ -177,20 +172,21 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
           </button>
         </article>
       </div>
-      <p v-else class="none">Aucune préparation {{ filtered ? 'dans cette sélection ' : '' }}ce jour-là.</p>
+      <p v-else class="none">No preparation {{ filtered ? 'in this selection ' : '' }}That day.</p>
       <button class="add" v-if="inRange" @click="emit('choose', selected, zone)">
-        <Plus />Préparer à cette date
+        <Plus />Prepare by this date
       </button>
       <small
-        >La date concerne la copie du masque dans UGC. L’envoi au Marketplace se confirme dans Studio.</small
+        >The date is about the copy of the mask in UGC. Mailing to the Marketplace is confirmed in
+        Studio.</small
       >
     </div>
   </section>
 </template>
 <style scoped>
 .planning {
-  background: #fafaff;
-  border: 1px solid #e7e5f6;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 17px;
   display: grid;
   grid-template-columns: minmax(295px, 0.9fr) minmax(0, 1.1fr);
@@ -260,15 +256,15 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
   color: var(--muted);
 }
 .days button.full {
-  background: #eae7ff;
-  color: #4b32b1;
+  background: var(--raised);
+  color: var(--purple);
 }
 .days button.now {
   border-color: var(--purple);
 }
 .days button.chosen {
-  color: white;
-  background: var(--purple);
+  color: #ffffff;
+  background: var(--accent);
 }
 .days button:hover:not(:disabled, :active, .chosen) {
   border-color: #9c8bfa;
@@ -279,7 +275,7 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
   line-height: 14px;
   min-width: 18px;
   padding: 0 4px;
-  background: #fff;
+  background: var(--surface);
   border-radius: 20px;
 }
 .days button.chosen small {
@@ -322,7 +318,7 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
 .appointment {
   padding: 10px;
   border: 1px solid var(--border);
-  background: white;
+  background: var(--surface);
   border-radius: 13px;
   gap: 12px;
 }
@@ -339,13 +335,13 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
   height: 50px;
   object-fit: cover;
   border-radius: 11px;
-  background: white;
+  background: var(--surface);
   flex-shrink: 0;
 }
 .appointment .time {
   font-variant-numeric: tabular-nums;
   gap: 6px;
-  color: #4d37bf;
+  color: var(--purple);
 }
 .time strong {
   font-size: 16px;
@@ -361,8 +357,8 @@ const plural = (n: number) => n + ' masque' + (n > 1 ? 's' : '')
 }
 .add {
   justify-content: center;
-  color: #5139bb;
-  background: white;
+  color: var(--purple);
+  background: var(--surface);
   min-height: 43px;
   font-size: 13px;
 }

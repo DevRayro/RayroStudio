@@ -25,7 +25,7 @@ export function references(profile: string, jobs: Job[], masks: Mask[], template
       add({
         image: template,
         file: 'texture-' + template,
-        name: 'Modèle de la place UGC',
+        name: 'UGC template',
         source: 'template',
       })
   }

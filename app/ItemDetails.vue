@@ -16,8 +16,8 @@ const props = defineProps<{
   image: (id: string) => string | undefined
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
-const tabs = ['Bilan', 'Prix', 'Acheteurs', 'Comparer']
-const tab = ref('Bilan'),
+const tabs = ['Summary', 'Price', 'Buyers', 'Compare']
+const tab = ref('Summary'),
   rival = ref('')
 const bands = computed(() => pricing(props.rows))
 const buyers = computed(() => audience(props.item, props.rows, props.history, props.start, props.end))
@@ -31,23 +31,23 @@ const peer = computed(() => peers.value.find((x) => x.id === rival.value) || pee
 const left = computed(() => performanceOf(props.rows))
 const right = computed(() => performanceOf(peer.value?.rows || []))
 const metrics = [
-  ['net', 'Revenus nets', ' R$'],
-  ['count', 'Ventes', ''],
-  ['buyers', 'Acheteurs', ''],
-  ['average', 'Net par vente', ' R$'],
-  ['netPerBuyer', 'Net par acheteur', ' R$'],
-  ['median', 'Prix médian', ' R$'],
-  ['days', 'Jours avec ventes', ''],
-  ['gameShare', 'Part en jeu', ' %'],
+  ['net', 'Net income', ' R$'],
+  ['count', 'Sales', ''],
+  ['buyers', 'Buyers', ''],
+  ['average', 'Net per sale', ' R$'],
+  ['netPerBuyer', 'Net per buyer', ' R$'],
+  ['median', 'Median price', ' R$'],
+  ['days', 'Days with sales', ''],
+  ['gameShare', 'Share', ' %'],
 ] as const
 const num = (n: number | null, suffix = '') => (n === null ? '—' : fmt(n, 1) + suffix)
 const dates = (d: string) =>
-  new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const percent = (n: number, d: number) => (d ? num((100 * n) / d, ' %') : '—')
 function csv() {
   if (!peer.value) return
   const rows = [
-    ['Indicateur', props.rows[0]?.name || props.item, peer.value.name],
+    ['Metric', props.rows[0]?.name || props.item, peer.value.name],
     ['ID', props.item, peer.value.id],
     ...metrics.map(([k, label, unit]) => [label + unit, left.value[k], right.value[k]]),
   ]
@@ -55,7 +55,7 @@ function csv() {
     new Blob(['\ufeff' + rows.map((row) => row.map(escapeCsv).join(';')).join('\r\n')], {
       type: 'text/csv;charset=utf-8',
     }),
-    'Comparaison-' +
+    'Comparison-' +
       props.item +
       '-' +
       peer.value.id +
@@ -69,7 +69,7 @@ function csv() {
 </script>
 <template>
   <div class="stack details">
-    <div class="tabs sub" role="group" aria-label="Analyse par objet">
+    <div class="tabs sub" role="group" aria-label="Analysis by object">
       <button
         v-for="name in tabs"
         :key="name"
@@ -80,39 +80,39 @@ function csv() {
         {{ name }}
       </button>
     </div>
-    <template v-if="tab === 'Bilan'">
+    <template v-if="tab === 'Summary'">
       <slot />
       <div v-if="left.best" class="row wraprow milestones">
         <small
-          >Meilleur jour · <b>{{ dates(left.best.date) }} · {{ fmt(left.best.net) }} R$</b></small
+          >Best day · <b>{{ dates(left.best.date) }} · {{ fmt(left.best.net) }} R$</b></small
         >
         <small
-          >Heure de pointe · <b>{{ left.peak }} h UTC</b></small
+          >Time at peak · <b>{{ left.peak }} h UTC</b></small
         >
         <small
-          >Jours avec vente · <b>{{ left.days }}</b></small
+          >Days with sale · <b>{{ left.days }}</b></small
         >
       </div>
     </template>
-    <template v-else-if="tab === 'Prix'">
+    <template v-else-if="tab === 'Price'">
       <div class="numbers">
         <div>
-          <small>Prix minimum payé</small><b>{{ num(bands.min, ' R$') }}</b>
+          <small>Sale price paid</small><b>{{ num(bands.min, ' R$') }}</b>
         </div>
         <div>
-          <small>Prix médian payé</small><b>{{ num(bands.median, ' R$') }}</b>
+          <small>Median price paid</small><b>{{ num(bands.median, ' R$') }}</b>
         </div>
         <div>
-          <small>Prix maximum payé</small><b>{{ num(bands.max, ' R$') }}</b>
+          <small>Maximum price paid</small><b>{{ num(bands.max, ' R$') }}</b>
         </div>
         <div>
-          <small>Net / brut connu</small><b>{{ num(bands.ratio, ' %') }}</b>
+          <small>Net/gross known</small><b>{{ num(bands.ratio, ' %') }}</b>
         </div>
       </div>
       <div v-if="bands.known" class="stack tight">
-        <h3>Prix observés sur les relevés</h3>
+        <h3>Prices observed on the statements</h3>
         <div class="priceLine headingrow">
-          <span>Prix</span><span>Ventes</span><span>Brut</span><span>Net</span>
+          <span>Price</span><span>Sales</span><span>Gross</span><span>Net</span>
         </div>
         <div class="priceLine" v-for="p in bands.bands" :key="p.price">
           <b>{{ fmt(p.price) }} R$</b>
@@ -123,26 +123,26 @@ function csv() {
         </div>
       </div>
       <p class="note">
-        {{ fmt(bands.known) }} ventes avec prix connu et {{ fmt(bands.missing) }} sans prix. Le calcul du
-        ratio ne porte que sur les ventes au prix renseigné. Les remboursements sont exclus.
+        {{ fmt(bands.known) }} sales with known price and {{ fmt(bands.missing) }} The calculation of the
+        ratio relates only to sales at the price indicated. Refunds are excluded.
       </p>
     </template>
-    <template v-else-if="tab === 'Acheteurs'">
+    <template v-else-if="tab === 'Buyers'">
       <div class="numbers">
         <div>
-          <small>Uniques</small><b>{{ fmt(buyers.people) }}</b>
+          <small>Unique</small><b>{{ fmt(buyers.people) }}</b>
         </div>
         <div>
-          <small>Déjà vus avant</small><b>{{ fmt(buyers.prior) }}</b>
+          <small>Seen before</small><b>{{ fmt(buyers.prior) }}</b>
         </div>
         <div>
-          <small>Première apparition</small><b>{{ fmt(buyers.first) }}</b>
+          <small>First appearance</small><b>{{ fmt(buyers.first) }}</b>
         </div>
         <div>
-          <small>Plusieurs objets</small><b>{{ percent(buyers.cross, buyers.people) }}</b>
+          <small>Several objects</small><b>{{ percent(buyers.cross, buyers.people) }}</b>
         </div>
       </div>
-      <h3>Autres achats de ces clients sur la période</h3>
+      <h3>Other purchases by these customers over the period</h3>
       <div v-if="buyers.also.length" class="stack tight">
         <button
           class="match row"
@@ -152,7 +152,7 @@ function csv() {
           @click="
             () => {
               rival = item.id
-              tab = 'Comparer'
+              tab = 'Compare'
             }
           "
         >
@@ -163,24 +163,24 @@ function csv() {
           ><ChevronRight />
         </button>
       </div>
-      <small v-else>Aucun autre achat identifié pour cette sélection.</small>
+      <small v-else>No other purchases identified for this selection.</small>
       <p class="note">
-        Les achats des mêmes personnes sont rapprochés sur tous les canaux du groupe. Une première apparition
-        dépend de l’historique disponible.
-        <span v-if="buyers.missing">{{ fmt(buyers.missing) }} ventes sans identifiant ont été exclues.</span>
+        The purchases of the same people are brought together on all channels of the group. A first appearance
+        depends on the history available.
+        <span v-if="buyers.missing">{{ fmt(buyers.missing) }} sales without ID were excluded.</span>
       </p>
     </template>
     <template v-else>
       <template v-if="peer">
         <div class="row">
           <select
-            aria-label="Comparer avec"
+            aria-label="Compare with"
             :value="peer.id"
             @change="rival = ($event.target as HTMLSelectElement).value"
             class="grow"
           >
             <option v-for="p in peers" :key="p.id" :value="p.id">{{ p.name }}</option></select
-          ><button title="Exporter la comparaison" @click="csv"><Download />CSV</button>
+          ><button title="Export comparison" @click="csv"><Download />CSV</button>
         </div>
         <div class="comparison">
           <div class="pairhead">
@@ -203,12 +203,12 @@ function csv() {
           </div>
         </div>
         <small
-          >Comparaison sur les mêmes dates, canaux et états. La part en jeu est calculée sur les ventes dont
-          le canal est connu.</small
+          >Comparison on the same dates, channels and states. The share in play is calculated on sales whose
+          channel is known.</small
         >
-        <button @click="emit('select', peer.id)">Analyser {{ peer.name }} <ArrowRight /></button>
+        <button @click="emit('select', peer.id)">Analyze {{ peer.name }} <ArrowRight /></button>
       </template>
-      <p v-else class="note">Aucun autre objet sur la période avec ces filtres.</p>
+      <p v-else class="note">No other objects over the period with these filters.</p>
     </template>
   </div>
 </template>
@@ -237,7 +237,7 @@ function csv() {
   gap: 8px;
 }
 .numbers div {
-  background: #f6f7fa;
+  background: var(--raised);
   border-radius: 12px;
   padding: 14px;
 }
@@ -300,7 +300,7 @@ function csv() {
   min-width: 0;
 }
 .pairrow {
-  border-top: 1px solid #eeeff5;
+  border-top: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
 }
 .pairrow span {

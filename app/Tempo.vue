@@ -79,7 +79,7 @@ async function preview() {
     playing.value = true
     animate()
   } catch {
-    note.value = 'Lecture indisponible sur cet appareil.'
+    note.value = 'Playback is unavailable on this device.'
   }
 }
 function setTempo(bpm: number, at = 0) {
@@ -111,9 +111,9 @@ onMounted(async () => {
     wave.value = result.wave
     audioSeconds.value = result.duration
     if (result.estimate) restore()
-    else note.value = 'Rythme peu marqué. Indique les BPM ou marque trois temps.'
+    else note.value = 'Enter the BPM or tap the beat three times.'
   } catch {
-    note.value = 'Analyse indisponible. Indique les BPM ou marque trois temps.'
+    note.value = 'Analysis unavailable. Enter the BPM or tap the beat three times.'
   } finally {
     loading.value = false
   }
@@ -132,7 +132,7 @@ function save() {
 }
 </script>
 <template>
-  <Modal title="Caler au rythme" @close="emit('close')">
+  <Modal title="Rhythming" @close="emit('close')">
     <div class="stack studioPulse">
       <audio
         ref="refAudio"
@@ -144,22 +144,22 @@ function save() {
         <AudioLines /><b class="truncate grow">{{ audio.name }}</b
         ><small>{{ fmt(audio.offset, 2) }} s</small>
       </div>
-      <div v-if="loading" role="status" class="empty"><LoaderCircle class="spin" />Recherche du tempo…</div>
+      <div v-if="loading" role="status" class="empty"><LoaderCircle class="spin" />Looking for tempo…</div>
       <template v-else>
         <div class="wave">
           <div class="row between">
-            <button class="icon" title="Écouter les coupes" :disabled="!audioSeconds" @click="preview">
+            <button class="icon" title="Listen to the cups" :disabled="!audioSeconds" @click="preview">
               <Pause v-if="playing" /><Play v-else />
             </button>
             <b class="grow truncate">{{
-              plan && active >= 0 ? film.clips[active]?.title : 'Écouter le début'
+              plan && active >= 0 ? film.clips[active]?.title : 'Listen to the beginning'
             }}</b>
             <small>{{ fmt(t, 1) }} / {{ fmt(length, 1) }} s</small>
           </div>
           <svg
             viewBox="0 0 576 82"
             width="100%"
-            aria-label="Début du son et coupes proposées"
+            aria-label="Sound start and proposed cuts"
             preserveAspectRatio="none"
           >
             <rect
@@ -179,41 +179,41 @@ function save() {
               stroke="var(--purple)"
               stroke-width="2.3"
             />
-            <path v-if="playing" :d="'M' + (576 * t) / length + ' 0 V82'" stroke="#1b1b2c" stroke-width="4" />
+            <path v-if="playing" :d="'M' + (576 * t) / length + ' 0 V82'" stroke="#fff" stroke-width="4" />
           </svg>
-          <small v-if="plan">Chaque trait violet indique un changement de plan.</small>
+          <small v-if="plan">Purple lines mark shot changes.</small>
         </div>
         <div class="stack tight">
           <div class="row between">
             <label class="grow"
-              >Tempo en BPM<input
-                aria-label="Tempo en BPM"
+              >Tempo in BPM<input
+                aria-label="Tempo in BPM"
                 type="number"
                 v-model.number="tempo"
                 min="40"
                 max="240"
                 step="0.05"
-                placeholder="40 à 240"
+                placeholder="40 to 240"
             /></label>
-            <button class="mark" @click="tap"><Hand />Marquer le tempo</button>
+            <button class="mark" @click="tap"><Hand />Mark the tempo</button>
           </div>
           <small v-if="taps.length && taps.length < 3" role="status"
-            >{{ 3 - taps.length }} frappe{{ taps.length === 1 ? 's' : '' }} de plus</small
+            >{{ 3 - taps.length }} strike{{ taps.length === 1 ? 's' : '' }} more</small
           >
           <button v-if="estimate" class="plain detected" @click="restore">
-            Estimation · {{ fmt(estimate.bpm, 2) }} BPM<small
+            Estimate · {{ fmt(estimate.bpm, 2) }} BPM<small
               v-if="tempo !== estimate.bpm || phase !== Math.round(estimate.phase * 1000)"
-              >Rétablir</small
+              >Redo</small
             >
           </button>
           <small v-if="note">{{ note }}</small>
           <small v-if="plan && audioSeconds && plan.total > audioSeconds"
-            >Le son boucle. Vérifie le rythme à chaque reprise.</small
+            >The sound loop. Check the rhythm every time you get back.</small
           >
         </div>
         <div class="stack tight">
-          <b>Changer de tenue tous les…</b>
-          <div class="steps" role="group" aria-label="Temps par tenue">
+          <b>Changing outfits all…</b>
+          <div class="steps" role="group" aria-label="Time per outfit">
             <button
               v-for="n in beats"
               :key="n"
@@ -221,11 +221,11 @@ function save() {
               :disabled="!enabled(n)"
               @click="interval = n"
             >
-              {{ n }} temps
+              {{ n }} time
             </button>
           </div>
           <label class="row start"
-            >Premier temps · {{ phase }} ms<input
+            >First time · {{ phase }} ms<input
               type="range"
               min="0"
               :max="beatMs - 1"
@@ -234,19 +234,19 @@ function save() {
               v-model.number="phase"
           /></label>
           <label v-if="titles" class="row keep"
-            ><input type="checkbox" v-model="preserve" />Garder la durée des titres</label
+            ><input type="checkbox" v-model="preserve" />Keep the duration of securities</label
           >
         </div>
         <div class="row between summary">
           <div class="grow">
             <b v-if="plan?.count"
-              >{{ plan.count }} plan{{ plan.count > 1 ? 's' : '' }} · {{ fmt(plan.total, 2) }} s</b
+              >{{ plan.count }} shot{{ plan.count > 1 ? 's' : '' }} · {{ fmt(plan.total, 2) }} s</b
             >
-            <small v-if="plan?.count">≈ {{ fmt(plan.span, 2) }} s par tenue</small>
-            <small v-else-if="!plan">Indique un tempo de 40 à 240 BPM.</small>
-            <small v-else>Décoche les titres pour les inclure.</small>
+            <small v-if="plan?.count">≈ {{ fmt(plan.span, 2) }} s per outfit</small>
+            <small v-else-if="!plan">Enter a tempo between 40 and 240 BPM.</small>
+            <small v-else>Uncheck the titles to include them.</small>
           </div>
-          <button class="primary" :disabled="!plan?.count" @click="save"><Check />Appliquer</button>
+          <button class="primary" :disabled="!plan?.count" @click="save"><Check />Apply</button>
         </div>
       </template>
     </div>
@@ -261,7 +261,7 @@ function save() {
   color: var(--purple);
 }
 .studioPulse .wave {
-  background: #f4f2ff;
+  background: var(--raised);
   padding: 12px 14px;
   border-radius: 16px;
 }
@@ -272,7 +272,7 @@ function save() {
 }
 .wave button {
   color: var(--purple);
-  background: white;
+  background: var(--surface);
   box-shadow: var(--shadow);
 }
 .wave small {
@@ -291,7 +291,7 @@ function save() {
 .steps [aria-pressed='true'] {
   color: var(--purple);
   background: var(--light);
-  border-color: #b9abff;
+  border-color: #54487c;
 }
 label.grow input {
   min-height: 42px;

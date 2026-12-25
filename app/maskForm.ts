@@ -1,6 +1,7 @@
 import type { Copy, Input } from './scratch'
 
 export type Submission = {
+  sale?: import('../shared/release').SaleIntent
   id: string
   action: 'create' | 'edit'
   expectedRevision?: number
@@ -20,6 +21,8 @@ export type Submission = {
 
 type Prior = { data?: Blob; filename: string; texture: string; imageId: string }
 export type FormState = {
+  // Save the suggested terms only. Resuming a form never grants publishing authority.
+  saleDraft?: { date: string; zone: string; second: boolean; price: number | ''; regional: boolean }
   name: string
   description: string
   autoName: string
@@ -68,7 +71,7 @@ export function packMask(
 export function restoreMask(note: Copy<MaskDraft>): FormState {
   const { prior, pending, edit, ...fields } = note.doc
   const [image, shape, original] = note.parts
-  if (note.parts.length !== 3) throw Error('Copie du masque incomplète.')
+  if (note.parts.length !== 3) throw Error('Incomplete mask copy.')
   const png = (data: ArrayBuffer) => (data.byteLength ? new Blob([data], { type: 'image/png' }) : undefined)
   return {
     ...fields,
@@ -89,6 +92,7 @@ export function sameForm(a: FormState, b: FormState) {
     a.mesh === b.mesh &&
     a.archive === b.archive &&
     a.preferred === b.preferred &&
+    JSON.stringify(a.saleDraft) === JSON.stringify(b.saleDraft) &&
     a.schedule === b.schedule &&
     (!a.schedule || (a.date === b.date && a.zone === b.zone && a.second === b.second))
   )

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ScheduleField from './ScheduleField.vue'
-import { deviceZone, localInput, offsetText } from '../shared/time'
+import { deviceZone, localInput, offsetText, occurrences } from '../shared/time'
 
 import { computed, onMounted, ref, watch } from 'vue'
 import {
@@ -51,8 +51,8 @@ const selected = computed(() => robloxId(id.value, 'catalog|library|asset'))
 const state = computed(() => receipt.value?.state)
 const dateLabel = (at: number | null) =>
   at === null
-    ? 'Dès publication'
-    : new Date(at).toLocaleString('fr-FR', { timeZone: zone.value, dateStyle: 'long', timeStyle: 'short' }) +
+    ? 'From publication'
+    : new Date(at).toLocaleString('en-GB', { timeZone: zone.value, dateStyle: 'long', timeStyle: 'short' }) +
       ' · ' +
       offsetText(at, zone.value)
 const dismiss = () => {
@@ -63,12 +63,12 @@ const dismiss = () => {
 }
 const defaultLabel = computed(() =>
   receipt.value
-    ? 'Suivi de la publication'
+    ? 'Follow-up to publication'
     : order.value
-      ? 'Confirmer la publication'
+      ? 'Confirm publication'
       : estimate.value
-        ? 'Configurer la vente'
-        : 'Mise en vente',
+        ? 'Configure Sale'
+        : 'Publish for sale',
 )
 const hub = computed(() => manageAvatar(receipt.value?.order.id || selected.value))
 const publicMasks = computed(() => catalog.value.filter((x) => x.kind === 42 && x.group === group.group))
@@ -116,7 +116,15 @@ async function request(payload: Record<string, unknown>) {
     name.value = props.job?.marketId === selected.value ? props.job.name : res.estimate.listing.name
     description.value =
       props.job?.marketId === selected.value ? props.job.description : res.estimate.listing.description
-    price.value = res.estimate.floor
+    const intent = props.job?.marketId === selected.value ? props.job.sale : undefined
+    price.value = intent?.price ?? res.estimate.floor
+    if (intent) {
+      regional.value = intent.regional
+      payer.value = intent.authorization?.payer || ''
+      later.value = true
+      date.value = localInput(intent.start, zone.value)
+      second.value = occurrences(date.value, zone.value)[1] === intent.start
+    }
   }
 }
 async function run(fn: () => Promise<void>) {
@@ -135,17 +143,17 @@ function inspect(entry?: Listing) {
   if (busy.value) return
   if (entry) id.value = entry.id
   return run(async () => {
-    if (!selected.value) throw Error('Indique le lien ou l’ID du FaceAccessory.')
+    if (!selected.value) throw Error('Enter a face accessory link or ID.')
     await request({ action: 'estimate' })
   })
 }
 function review() {
   return run(async () => {
     const user = robloxId(payer.value, 'users')
-    if (!user) throw Error('Indique le compte Roblox qui règle les frais.')
-    if (!name.value.trim()) throw Error('Ajoute un nom.')
+    if (!user) throw Error('Enter the Roblox account that will pay the fees.')
+    if (!name.value.trim()) throw Error('Add a name.')
     if (later.value && !(appointment(date.value, zone.value, second.value) > Date.now() + 60000))
-      throw Error('Choisis une date future.')
+      throw Error('Choose a future date.')
     await request({
       action: 'quote',
       payer: user,
@@ -187,65 +195,64 @@ function publish() {
       <template v-if="receipt">
         <h3>{{ receipt.order.name }}</h3>
         <div v-if="state === 'accepted'" class="note positive">
-          <ShieldCheck /> Publication acceptée par Roblox. {{ dateLabel(receipt.order.start) }}.
+          <ShieldCheck /> Publication accepted by Roblox. {{ dateLabel(receipt.order.start) }}.
         </div>
         <div v-else-if="state === 'pending'" class="note">
-          Publication en cours chez Roblox. Vérifie la fiche dans le Creator Hub avant toute autre action.
+          Roblox is processing your publication. Check Creator Hub before resubmitting.
         </div>
         <div v-else-if="state === 'refused'" class="warn">
-          Roblox a refusé la publication. Vérifie les droits, la modération, les frais et le solde avant de
-          refaire un devis.
+          Roblox declined the request. Check permissions, moderation and funds before requesting a new quote.
         </div>
         <div v-else class="warn">
-          Réponse de Roblox non confirmée. Pour éviter un double débit, un autre envoi est bloqué. Vérifie
-          l’état dans le Creator Hub.
+          Roblox's response is unconfirmed. To prevent a duplicate charge, Rayro has blocked further requests.
+          Check the state in the Creator Hub.
         </div>
         <small
-          >Fiche {{ receipt.order.id }} · Prix minimum {{ fmt(receipt.order.price) }} R$ · Frais acceptés
-          {{ fmt(receipt.order.fee) }} R$ · Demande du {{ stamp(receipt.at) }}</small
+          >Listing {{ receipt.order.id }} · Sale price {{ fmt(receipt.order.price) }} R$ · Fees accepted
+          {{ fmt(receipt.order.fee) }} R$ · Request for {{ stamp(receipt.at) }}</small
         >
-        <a target="_blank" rel="noopener" :href="hub">Vérifier dans le Creator Hub <ArrowUpRight /></a>
-        <button class="primary" @click="dismiss">Fermer</button>
+        <a target="_blank" rel="noopener" :href="hub">Check in Creator Hub <ArrowUpRight /></a>
+        <button class="primary" @click="dismiss">Close</button>
       </template>
       <template v-else-if="order">
         <div class="row">
           <img v-if="estimate?.listing.image" :src="estimate.listing.image" class="product" alt="" />
           <div>
             <h3>{{ order.name }}</h3>
-            <small>ID {{ order.id }} · Non limité</small>
+            <small>ID {{ order.id }} · Non-limited</small>
           </div>
         </div>
         <p v-if="order.description" class="copy">{{ order.description }}</p>
         <dl class="facts">
-          <dt>Compte payeur</dt>
+          <dt>Paying account</dt>
           <dd>@{{ order.username }} · {{ order.payer }}</dd>
-          <dt>Mise en vente</dt>
+          <dt>Publish for sale</dt>
           <dd>
             {{ dateLabel(order.start) }}<br v-if="order.start" /><small v-if="order.start">{{ zone }}</small>
           </dd>
-          <dt>Prix minimum</dt>
+          <dt>Sale price</dt>
           <dd>{{ fmt(order.price) }} R$</dd>
-          <dt>Prix régionaux</dt>
-          <dd>{{ order.regional ? 'Activés' : 'Désactivés' }}</dd>
+          <dt>Regional prices</dt>
+          <dd>{{ order.regional ? 'Enabled' : 'Deactivated' }}</dd>
           <dt>Distribution</dt>
-          <dd>Marketplace et toutes les expériences</dd>
-          <dt>Frais de publication</dt>
+          <dd>Marketplace and all experiences</dd>
+          <dt>Publication fees</dt>
           <dd class="cost">{{ fmt(order.fee) }} R$</dd>
         </dl>
         <p class="note">
-          La demande part maintenant, y compris pour une vente programmée. Roblox peut prélever les frais dès
-          la confirmation. Récapitulatif valable jusqu’à {{ stamp(order.expires) }}.
+          Confirming sends the request to Roblox now. Roblox may charge the fee immediately, even for a
+          scheduled sale. This quote expires at {{ stamp(order.expires) }}.
         </p>
         <label class="row"
-          ><input type="checkbox" v-model="confirmed" /> J’autorise la publication et les frais de
-          {{ fmt(order.fee) }} Robux pour ce groupe.</label
+          ><input type="checkbox" v-model="confirmed" /> I authorize publication and a fee of
+          {{ fmt(order.fee) }} Robux for this group.</label
         >
         <label
-          >Code propriétaire Rayro<input
+          >Rayro owner code<input
             v-model.trim="access"
             type="password"
             autocomplete="off"
-            placeholder="Code privé Rayro uniquement"
+            placeholder="Private Rayro code only"
         /></label>
         <div class="row">
           <button
@@ -258,11 +265,11 @@ function publish() {
               }
             "
           >
-            Modifier
+            Edit
           </button>
           <button :disabled="!confirmed || !access || busy" class="primary grow" @click="publish">
-            <LoaderCircle v-if="busy" class="spin" /><LockKeyhole v-else />Publier · {{ fmt(order.fee) }} R$
-            de frais
+            <LoaderCircle v-if="busy" class="spin" /><LockKeyhole v-else />Publish · {{ fmt(order.fee) }} R$
+            fee
           </button>
         </div>
       </template>
@@ -275,19 +282,19 @@ function publish() {
             >
           </div>
         </div>
-        <label>Nom du masque<input v-model="name" maxlength="50" /></label>
+        <label>Mask name<input v-model="name" maxlength="50" /></label>
         <label>Description<textarea v-model="description" rows="2" maxlength="1000" /></label>
         <label
-          >Compte payeur Roblox<input v-model.trim="payer" placeholder="ID ou lien de ton profil utilisateur"
+          >Paying Roblox account<input v-model.trim="payer" placeholder="ID or link to your user profile"
         /></label>
         <label
-          >Prix minimum en Robux<input type="number" step="1" :min="estimate.floor" v-model.number="price"
+          >Sale price in Robux<input type="number" step="1" :min="estimate.floor" v-model.number="price"
         /></label>
-        <small>Plancher actuel de {{ fmt(estimate.floor) }} R$. Roblox peut l’ajuster.</small>
-        <label class="row"><input type="checkbox" v-model="regional" />Activer les prix régionaux</label>
+        <small>Current floor of {{ fmt(estimate.floor) }} R$. Roblox can adjust it.</small>
+        <label class="row"><input type="checkbox" v-model="regional" />Activate regional prices</label>
         <div class="tabs row">
-          <button :class="{ active: !later }" @click="later = false"><Send /> Maintenant</button
-          ><button :class="{ active: later }" @click="later = true"><Clock /> Programmer</button>
+          <button :class="{ active: !later }" @click="later = false"><Send /> Now</button
+          ><button :class="{ active: later }" @click="later = true"><Clock /> Schedule</button>
         </div>
         <ScheduleField
           v-if="later"
@@ -299,69 +306,65 @@ function publish() {
           :preferred="group.timeZone"
         />
         <div class="note">
-          <CircleAlert /> Frais annoncés par Roblox pour cet accessoire non limité ·
-          <b>{{ fmt(estimate.fee) }} Robux</b>. L’étape suivante vérifie le total avant tout paiement.
+          <CircleAlert /> Roblox publishing fee for this non-limited accessory ·
+          <b>{{ fmt(estimate.fee) }} Robux</b>. Review the total before paying.
         </div>
         <div class="row">
-          <button @click="reset" :disabled="busy">Retour</button
+          <button @click="reset" :disabled="busy">Back</button
           ><button
             class="primary grow"
             :disabled="busy || !name || !payer || !price || price < estimate.floor"
             @click="review"
           >
-            <LoaderCircle v-if="busy" class="spin" /><ShieldCheck v-else />Vérifier le total
+            <LoaderCircle v-if="busy" class="spin" /><ShieldCheck v-else />Check the total
           </button>
         </div>
       </template>
       <template v-else-if="!group.keys.market">
+        <div v-if="job?.sale && job.marketId === selected" class="note">
+          Target sale · {{ dateLabel(job.sale.start) }} · {{ job.sale.price }} R$ · regional pricing
+          {{ job.sale.regional ? 'on' : 'off' }}
+        </div>
         <div class="stack tight">
-          <h3>Programmer dans Roblox</h3>
+          <h3>Schedule on Roblox</h3>
           <p>
-            Pour un accessoire déjà soumis dans Studio. Le Creator Hub permet de choisir le prix et la date
-            depuis ton téléphone.
+            For an accessory already submitted in Studio. The Creator Hub allows you to choose the price and
+            date from your phone.
           </p>
         </div>
         <label v-if="publicMasks.length"
-          >Masques de {{ group.groupName }}
+          >Masks of {{ group.groupName }}
           <select
-            aria-label="Masque du catalogue"
+            aria-label="Catalogue mask"
             :value="publicMask?.id || ''"
             @change="id = ($event.target as HTMLSelectElement).value"
           >
-            <option value="">Tous les masques</option>
+            <option value="">All masks</option>
             <option v-for="m in publicMasks" :value="m.id" :key="m.id">{{ m.name }} · {{ m.id }}</option>
           </select>
         </label>
         <label
-          >Ou colle un lien ou un ID
-          <input
-            v-model.trim="id"
-            placeholder="Lien ou ID de l’accessoire"
-            aria-label="Lien ou ID de l’accessoire"
-          />
+          >Or add a link or ID
+          <input v-model.trim="id" placeholder="Link or accessory ID" aria-label="Link or accessory ID" />
         </label>
-        <small v-if="id && !selected" class="warn"
-          >Indique un ID valide ou un lien du catalogue Roblox.</small
-        >
+        <small v-if="id && !selected" class="warn">Enter a valid ID or Roblox catalog link.</small>
         <div class="row" v-if="selected">
           <img v-if="publicMask?.image" class="thumb" :src="publicMask.image" alt="" />
           <div class="grow">
-            <b>{{
-              publicMask?.name || (job?.marketId === selected ? job.name : 'Accessoire ' + selected)
-            }}</b>
-            <small v-if="publicMask?.price != null">Prix au catalogue · {{ fmt(publicMask.price) }} R$</small>
+            <b>{{ publicMask?.name || (job?.marketId === selected ? job.name : 'Accessory ' + selected) }}</b>
+            <small v-if="publicMask?.price != null">Catalogue price · {{ fmt(publicMask.price) }} R$</small>
           </div>
         </div>
         <a v-if="selected" class="btn primary" target="_blank" rel="noopener noreferrer" :href="hub"
-          >Gérer cet objet sur Roblox <ArrowUpRight
+          >Manage this item on Roblox <ArrowUpRight
         /></a>
         <a v-else class="btn primary" target="_blank" rel="noopener noreferrer" :href="avatarHub"
-          >Mes objets sur Roblox <ArrowUpRight
+          >My avatar items on Roblox <ArrowUpRight
         /></a>
         <small
-          >Vérifie le créateur {{ group.groupName }}. Dans <b>Manage Item</b>, choisis
-          <b>Schedule Sale</b> sous <b>On Sale</b>, jusqu’à 30 jours à l’avance. La première publication peut
-          entraîner des frais. Seul Roblox les confirme.</small
+          >Check the creator {{ group.groupName }}. In <b>Manage Item</b>, select <b>Schedule Sale</b> under
+          <b>On Sale</b>, up to 30 days in advance. The first publication may involve costs. Only Roblox
+          confirms them.</small
         >
         <button
           @click="
@@ -371,22 +374,22 @@ function publish() {
             }
           "
         >
-          <LockKeyhole />Configurer la clé facultative
+          <LockKeyhole />Configure optional key
         </button>
       </template>
       <template v-else>
         <button class="row between" @click="emit('schedule')" :disabled="busy">
-          <CalendarClock />Programmer un article déjà publié<ArrowUpRight />
+          <CalendarClock />Schedule a published item<ArrowUpRight />
         </button>
         <div class="row between">
-          <h3>Première mise en vente</h3>
-          <button title="Actualiser les fiches" class="icon" @click="load(true)" :disabled="loading || busy">
+          <h3>First publication</h3>
+          <button title="Updating the cards" class="icon" @click="load(true)" :disabled="loading || busy">
             <RefreshCw :class="{ spin: loading }" />
           </button>
         </div>
         <p class="note">
-          Pour un masque soumis dans Studio et approuvé par Roblox. Vérifie ici le prix et les frais avant de
-          choisir la date.
+          For a mask submitted in Studio and approved by Roblox. Review the price and fees before choosing the
+          date.
         </p>
 
         <div class="row">
@@ -394,13 +397,13 @@ function publish() {
             class="grow"
             v-model.trim="id"
             :disabled="busy"
-            placeholder="Lien ou ID de l’accessoire"
-            aria-label="Lien ou ID de l’accessoire"
+            placeholder="Link or accessory ID"
+            aria-label="Link or accessory ID"
           /><button class="primary" :disabled="!selected || busy" @click="inspect()">
-            <LoaderCircle v-if="busy" class="spin" /><Store v-else />Vérifier
+            <LoaderCircle v-if="busy" class="spin" /><Store v-else />Check
           </button>
         </div>
-        <small v-if="loading">Lecture des créations du groupe…</small>
+        <small v-if="loading">Loading group items…</small>
         <p v-if="listError" class="warn">{{ listError }}</p>
         <div v-if="listings.length" class="list">
           <button
@@ -416,7 +419,7 @@ function publish() {
             ><span class="tag" :class="{ good: item.canRelease }">{{ item.status }}</span>
           </button>
         </div>
-        <a target="_blank" rel="noopener" :href="hub">Ouvrir le Creator Hub <ArrowUpRight /></a>
+        <a target="_blank" rel="noopener" :href="hub">Open Creator Hub <ArrowUpRight /></a>
       </template>
       <p v-if="err" role="alert" class="warn">{{ err }}</p>
     </div>

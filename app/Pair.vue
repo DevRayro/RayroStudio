@@ -15,7 +15,7 @@ const visible = ref(false),
   reading = ref(false),
   revoke = ref(''),
   failure = ref('')
-const method = { code: 'Code personnel', qr: 'QR temporaire', other: 'Accès existant' }
+const method = { code: 'Personal code', qr: 'QR temporaire', other: 'Existing access' }
 async function sessions(remove?: string) {
   if (reading.value) return
   reading.value = true
@@ -77,7 +77,7 @@ async function pair() {
     pic.value = png
     const tick = () => {
       seconds.value = Math.max(0, Math.ceil((expires - Date.now()) / 1000))
-      if (!seconds.value) finish('Ce code a expiré.')
+      if (!seconds.value) finish('That code has expired.')
     }
     timer = window.setInterval(tick, 500)
     tick()
@@ -88,11 +88,11 @@ async function pair() {
       try {
         const r = await api<{ valid: boolean }>('pair?id=' + id)
         if (seq === generation && !r.valid) {
-          finish('Code utilisé ou remplacé. Il ne fonctionne plus.')
+          finish('Code used or replaced. It no longer works.')
           if (visible.value) void sessions()
         }
       } catch {
-        if (generation === seq) finish('Vérification interrompue. Crée un nouveau code.')
+        if (generation === seq) finish('Checks out, creates a new code.')
       } finally {
         checking = false
       }
@@ -109,31 +109,31 @@ onBeforeUnmount(() => finish())
   <div class="stack tight device">
     <div class="row between wraprow">
       <div>
-        <h3>Connecter mon téléphone</h3>
-        <small>Accès complet · 1 scan · 2 minutes</small>
+        <h3>Connect my phone</h3>
+        <small>Full access · 1 scan · 2 minutes</small>
       </div>
       <button type="button" @click="pair()" :disabled="busy">
         <LoaderCircle class="spin" v-if="busy" /><RefreshCw v-else-if="pic" /><QrCode v-else />{{
-          pic ? 'Renouveler' : 'Créer un QR'
+          pic ? 'Renew' : 'Create a QR'
         }}
       </button>
     </div>
     <template v-if="pic">
-      <img :src="pic" alt="QR code privé à usage unique" />
-      <strong>Expire dans {{ seconds }} s</strong>
-      <small>Scanne-le avec ton téléphone. Garde ce code pour toi, il ouvre tous tes profils.</small>
-      <button type="button" @click="finish()"><X />Annuler le code</button>
+      <img :src="pic" alt="QR single-use private code" />
+      <strong>Expire in {{ seconds }} s</strong>
+      <small>Scan it with your phone, keep that code for you, open all your profiles.</small>
+      <button type="button" @click="finish()"><X />Cancel code</button>
     </template>
     <small v-if="msg" role="status">{{ msg }}</small>
     <div class="row between">
       <button type="button" class="plain" :aria-expanded="visible" @click="toggle">
-        <MonitorSmartphone />Appareils connectés
+        <MonitorSmartphone />Connected devices
       </button>
       <button
         v-if="visible"
         type="button"
         class="icon"
-        title="Actualiser les appareils"
+        title="Updating the devices"
         :disabled="reading"
         @click="sessions()"
       >
@@ -145,7 +145,7 @@ onBeforeUnmount(() => finish())
       <div v-for="d in devices" :key="d.id" class="session">
         <div class="row between wraprow">
           <b>{{ d.label }}</b>
-          <span v-if="d.current" class="tag good">Cet appareil</span>
+          <span v-if="d.current" class="tag good">This device</span>
           <button
             v-else-if="revoke !== d.id"
             type="button"
@@ -153,21 +153,18 @@ onBeforeUnmount(() => finish())
             :disabled="reading"
             @click="revoke = d.id"
           >
-            <LogOut /> Déconnecter
+            <LogOut /> Disconnect
           </button>
         </div>
-        <small>{{ method[d.method] }} · connexion le {{ stamp(d.expires - 30 * 86400000) }}</small>
+        <small>{{ method[d.method] }} · connection {{ stamp(d.expires - 30 * 86400000) }}</small>
         <div class="row wraprow" v-if="revoke === d.id">
-          <button type="button" @click="revoke = ''" :disabled="reading">Annuler</button>
+          <button type="button" @click="revoke = ''" :disabled="reading">Cancel</button>
           <button type="button" class="danger" :disabled="reading" @click="sessions(d.id)">
-            Fermer cette session
+            Close this session
           </button>
         </div>
       </div>
-      <small
-        >Chaque navigateur a sa propre session. Renouveler un QR laisse les appareils déjà connectés
-        actifs.</small
-      >
+      <small>Each browser has its own session. Renewing a QR leaves devices already connected active.</small>
     </div>
   </div>
 </template>

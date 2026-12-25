@@ -135,7 +135,7 @@ describe('Roblox data', () => {
       price: 50,
       status: 'released',
     })
-    expect(() => parseData('archive.zip', zip, '5')).toThrow(/groupe/)
+    expect(() => parseData('archive.zip', zip, '5')).toThrow(/group/)
     expect(() => parseData(name, strToU8('broken'), JAPAN)).toThrow()
   })
   it('keeps unknown gross amounts unknown, excludes refunds and counts repeat buyers', () => {

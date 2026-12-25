@@ -40,7 +40,7 @@ export function commonLink(text: string): string {
 }
 
 const incompatible =
-  'Partage non reconnu. Choisis jusqu’à 12 images ou 12 relevés (48 Mo au total), ou un lien direct du catalogue.'
+  'Unrecognized sharing. Choose up to 12 images or 12 readings (48 MB in total), or a direct link to the catalogue.'
 export async function receive(key: string): Promise<Shared> {
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(key) || !('serviceWorker' in navigator))
     throw Error(incompatible)
@@ -59,13 +59,13 @@ export async function receive(key: string): Promise<Shared> {
     }
     worker.postMessage({ action: 'receive', key }, [channel.port2])
   }).finally(() => channel.port1.close())
-  if (!media) throw Error('Ce partage a expiré. Utilise à nouveau Partager sur ton appareil.')
+  if (!media) throw Error('This sharing has expired. Use Share again on your device.')
   if (media.reports?.length) return { files: [], input: '', reports: media.reports }
   if (media.files?.length) return { files: media.files, input: '' }
   const input = commonLink(media.text)
   if (!input)
     throw Error(
-      'Aucun ID lisible. Dans Roblox, ouvre la fiche puis copie son adresse qui contient /catalog/ ou /users/.',
+      'No readable ID. In Roblox, open the form and then copy its address which contains /catalog/ or /users/.',
     )
   return { files: [], input }
 }

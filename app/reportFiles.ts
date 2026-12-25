@@ -34,19 +34,19 @@ export async function inspectReports(files: File[], group: string, tick = (n: nu
     docs: Preflight[] = []
   let total = 0,
     repetitions = 0
-  if (!files.length) throw Error('Choisis au moins un relevé de ventes.')
-  if (files.some((f) => f.size > MAX_REPORT_BYTES)) throw Error('Fichier trop lourd (40 Mo maximum).')
+  if (!files.length) throw Error('Choose at least one sales record.')
+  if (files.some((f) => f.size > MAX_REPORT_BYTES)) throw Error('File too large. Maximum 40 MB.')
   if (files.reduce((n, f) => n + f.size, 0) > limit)
-    throw Error('Plus de 48 Mo dans la sélection. Importe les relevés en plusieurs fois.')
+    throw Error('More than 48 MB in the selection. Imports the readings in several times.')
   for (const [index, f] of files.entries()) {
     tick(index + 1, files.length)
     try {
       if (!/\.(?:json|csv|zip)$/i.test(f.name))
-        throw Error('Format non reconnu. Utilise un fichier CSV, ZIP ou JSON Roblox.')
+        throw Error('Unrecognized format. Use a CSV, ZIP or JSON Roblox file.')
       const parts = reportFiles(f.name, new Uint8Array(await f.arrayBuffer()), group)
       for (const doc of parts) {
         total += doc.bytes.byteLength
-        if (total > limit) throw Error('Plus de 48 Mo décompressés. Importe les relevés en plusieurs fois.')
+        if (total > limit) throw Error('More than 48 MB decompressed. Imports the readings in several times.')
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(doc.bytes)))
         const fingerprint = Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join('')
         if (fingerprints.has(fingerprint)) {
@@ -55,7 +55,7 @@ export async function inspectReports(files: File[], group: string, tick = (n: nu
         }
         fingerprints.add(fingerprint)
         const rows = parseReport(doc, group)
-        if (!rows.length) throw Error('Aucune vente lisible.')
+        if (!rows.length) throw Error('No legible sales.')
         let first = Infinity,
           last = -Infinity,
           locations = 0
@@ -73,7 +73,7 @@ export async function inspectReports(files: File[], group: string, tick = (n: nu
           (outer && month !== outer) ||
           (month && (from.slice(0, 7) !== month || until.slice(0, 7) !== month))
         )
-          throw Error('Les dates du relevé ne correspondent pas au mois indiqué dans son nom.')
+          throw Error('The dates in this report do not match the month in the file name.')
         const proof = await monthlyStatement(declaredMonth(name) ? name : f.name, group, rows)
         const { net, count, known } = summarize(rows)
         docs.push({
@@ -94,11 +94,12 @@ export async function inspectReports(files: File[], group: string, tick = (n: nu
     } catch (e) {
       const reason = e instanceof Error ? e.message : ''
       // Avoid echoing raw JSON fragments or binary data in the diagnostic.
-      const msg =
-        /^(?:Le |Les |Ce |Cet|Auc|Fichier |Relevé |Archive |Ligne |Plus |Transaction |Format )/.test(reason)
-          ? reason
-          : 'Archive ou encodage illisible. Télécharge à nouveau le relevé Roblox.'
-      throw Error('Fichier ' + (index + 1) + ' sur ' + files.length + ' · ' + msg)
+      const msg = /^(?:The |This |No |File |Invalid |Archive |Row |Truncated |Transaction |Format )/.test(
+        reason,
+      )
+        ? reason
+        : 'Archive or encoding error. Download the report from Roblox again.'
+      throw Error('File ' + (index + 1) + ' of ' + files.length + ' · ' + msg)
     }
   }
   return { docs, repetitions }

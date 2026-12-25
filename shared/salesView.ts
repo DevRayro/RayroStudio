@@ -83,7 +83,7 @@ export function decodeSalesView(view: SalesView): Sale[] {
     !Array.isArray(view.products) ||
     !Array.isArray(view.origins)
   )
-    throw Error('Version de ventes illisible.')
+    throw Error('Unreadable sales version.')
   const review = new Map(view.review)
   let at = 0
   const rows = view.lines.map(([delta, p, o, net, price, state, who, linked], i): Sale => {
@@ -106,7 +106,7 @@ export function decodeSalesView(view: SalesView): Sale[] {
       (who > 0 && view.lines[who - 1][6] !== 0) ||
       (i > 0 && delta > 0)
     )
-      throw Error('Ordre de ventes illisible.')
+      throw Error('Unreadable sales order.')
     const [item, name, kind] = view.products[p]
     const [source, location, game] = view.origins[o]
     return {

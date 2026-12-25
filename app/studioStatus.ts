@@ -40,17 +40,17 @@ export async function desktop(profile: string, action?: Action) {
     const raw = await response.json().catch(() => undefined)
     const data = (raw && typeof raw === 'object' ? raw : {}) as Partial<Status> & { error?: string }
     if (!response.ok)
-      throw Object.assign(Error(data.error || 'Studio ne répond pas.'), { status: response.status })
+      throw Object.assign(Error(data.error || 'Studio isn’t answering.'), { status: response.status })
     if (
       !data.phase ||
       !['open', 'occupied', 'preparing', 'closing', 'off'].includes(data.phase) ||
       (['open', 'preparing', 'closing'].includes(data.phase) &&
         (!data.ticket || !Number.isSafeInteger(data.until)))
     )
-      throw Error('État de session incomplet.')
+      throw Error('Incomplete session status.')
     return data as Status
   } catch (e) {
-    if (control.signal.aborted) throw Error('Studio met trop de temps à répondre.')
+    if (control.signal.aborted) throw Error('Studio takes too long to answer.')
     throw e
   } finally {
     clearTimeout(time)

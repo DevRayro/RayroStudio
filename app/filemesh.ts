@@ -6,7 +6,7 @@ const decode = new TextDecoder()
 const maxPoints = 200000,
   maxFaces = 150000
 function requireMesh(ok: unknown): asserts ok {
-  if (!ok) throw Error('Maillage Roblox illisible ou trop complexe pour le montage.')
+  if (!ok) throw Error('Roblox mesh unreadable or too complex for edit.')
 }
 const draco = new DRACOLoader().setDecoderPath({ js, wasm }).setWorkerLimit(2)
 type DracoAPI = { decodeGeometry: (buffer: ArrayBuffer, opts: unknown) => Promise<T.BufferGeometry> }

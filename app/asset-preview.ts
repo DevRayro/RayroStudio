@@ -9,7 +9,7 @@ export async function resolveTexture(id: string) {
   let bytes = await source(id)
   if (new TextDecoder().decode(bytes.slice(0, 7)) === '<roblox') {
     const next = imageReference(model(bytes), 18)
-    if (next === id) throw Error('Ce Decal ne pointe pas vers une image.')
+    if (next === id) throw Error('This Decal doesn’t point to an image.')
     id = next
     bytes = await source(id)
   }
@@ -23,11 +23,11 @@ export async function resolveTexture(id: string) {
         : header.getUint32(0) === 0x52494646
           ? 'image/webp'
           : ''
-  if (!mime) throw Error('Choisis un ID d’image ou de Decal Roblox.')
+  if (!mime) throw Error('Choose an image ID or Decal Roblox.')
   const src = URL.createObjectURL(new Blob([bytes], { type: mime }))
   try {
     const img = await loadImage(src)
-    if (img.width * img.height > 16_777_216) throw Error('Texture trop volumineuse.')
+    if (img.width * img.height > 16_777_216) throw Error('Texture too large.')
     return { src, id }
   } catch (e) {
     URL.revokeObjectURL(src)
@@ -42,11 +42,11 @@ export async function resolveGeometry(id: string, originalSize = false) {
   try {
     const { position, uv } = geo.attributes
     if (!uv || !position || uv.count !== position.count)
-      throw Error('Les coordonnées UV de ce maillage sont absentes.')
+      throw Error('The UV coordinates of this mesh are missing.')
     const first = geo.drawRange.start
     const count = Math.min(geo.drawRange.count, (geo.index?.count || position.count) - first)
     if (count <= 0 || count % 3 !== 0 || count > 12000)
-      throw Error('Un masque doit contenir 1 à 4 000 triangles.')
+      throw Error('A mask must contain 1 to 4,000 triangles.')
     if (!geo.attributes.normal) geo.computeVertexNormals()
     const { normal } = geo.attributes
     const out = new Float32Array(count * 8)
@@ -64,7 +64,7 @@ export async function resolveGeometry(id: string, originalSize = false) {
     const size = bounds.getSize(new T.Vector3()),
       center = bounds.getCenter(new T.Vector3())
     const zoom = 1.21037 / Math.max(size.x, size.y, size.z)
-    if (!out.every(Number.isFinite) || !Number.isFinite(zoom)) throw Error('Maillage vide ou endommagé.')
+    if (!out.every(Number.isFinite) || !Number.isFinite(zoom)) throw Error('Empty or damaged mesh.')
     if (originalSize) return out.buffer
     for (let i = 0; i < count; i++) {
       point

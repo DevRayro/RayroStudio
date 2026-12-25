@@ -1,9 +1,9 @@
 import type { Sale } from '../shared/model'
 
-export const week = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
+export const week = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 export type HourSlot = { index: number; local: boolean }
 export type HourMeasure = 'count' | 'net' | 'buyers'
-export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'heure locale'
+export const zoneName = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'
 
 export function indexOfHour(at: number, local: boolean) {
   const d = new Date(at)

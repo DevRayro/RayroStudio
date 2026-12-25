@@ -31,8 +31,6 @@ import {
   Redo2,
   Download,
   LoaderCircle,
-  Search,
-  Check,
   X,
   ChevronRight,
   History,
@@ -59,8 +57,6 @@ import {
   profile,
   catalog,
   catalogLoading,
-  catalogError,
-  loadCatalog,
   masks,
   template,
   pendingDesign,
@@ -77,17 +73,16 @@ import {
   fileUrl,
   file,
   download,
-  navigate,
 } from './state'
 import { commonLink } from './receive'
 import { videoNotice } from '../shared/alerts'
 import { MESH, type Job, type Product, type DocumentItem, type Mask } from '../shared/model'
 import {
-  clip,
+  outfit,
   card,
   priceFor,
   attach,
-  looks,
+  slotNames,
   size,
   total,
   seconds,
@@ -98,13 +93,15 @@ import {
   type EditItem,
   type Layer,
 } from './film'
-import { png, disposeTree, loadImage } from './mesh'
+import { png, disposeTree } from './mesh'
 import { sources, torsoById, rigidKinds, r6Layer } from './imports'
 import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
 import MaskSeries from './MaskSeries.vue'
-import Finder from './Finder.vue'
+import HexField from './HexField.vue'
+import MotionPicker from './MotionPicker.vue'
+import StudioColors from './StudioColors.vue'
 import Tempo from './Tempo.vue'
 import Board from './Board.vue'
 import CameraControls from './CameraControls.vue'
@@ -131,9 +128,9 @@ const {
   pending: unconfirmed,
 } = cloud
 const background = ref(false)
-const project = ref<Film>({ format: '9:16', clips: [clip()] })
+const project = ref<Film>({ format: '9:16', clips: [outfit()] })
 const id = ref<string>(crypto.randomUUID()),
-  name = ref('Nouveau montage'),
+  name = ref('New project'),
   version = ref(0)
 const index = ref(0),
   time = ref(0),
@@ -174,13 +171,10 @@ async function closePreview() {
 }
 const modal = ref(''),
   panel = ref('style'),
-  mobile = ref('style'),
-  search = ref(''),
-  link = ref(''),
-  source = ref('catalog')
+  mobile = ref('library'),
+  link = ref('')
 const adding = ref(false),
-  editorErr = ref(''),
-  mode = ref('auto')
+  editorErr = ref('')
 const designs = ref<Job[]>([]),
   designLoading = ref(false)
 const projects = ref<DocumentItem[]>([]),
@@ -221,67 +215,35 @@ const quality = ref(720),
   outputFile = shallowRef<File>(),
   exportError = ref('')
 const tabs = [
-  { key: 'style', label: 'Tenue', icon: Shirt },
-  { key: 'camera', label: 'Caméra', icon: Camera },
-  { key: 'text', label: 'Texte', icon: Type },
-  { key: 'sound', label: 'Son', icon: Music2 },
+  { key: 'style', label: 'Outfit', icon: Shirt },
+  { key: 'camera', label: 'Camera', icon: Camera },
+  { key: 'text', label: 'Text', icon: Type },
+  { key: 'sound', label: 'Audio', icon: Music2 },
 ]
-const colors = [
-  ['top', 'Haut'],
-  ['pants', 'Bas'],
-  ['skin', 'Tête'],
-  ['arms', 'Bras'],
-] as const
 const options = [
-  ['cut', 'Coupe'],
-  ['fade', 'Fondu noir'],
+  ['cut', 'Instant'],
+  ['fade', 'Fade to black'],
   ['flash', 'Flash'],
-  ['push', 'Balayage'],
+  ['push', 'Wipe'],
 ]
 const angles = [
-  ['static', 'Fixe'],
-  ['idle', 'Repos'],
-  ['walk', 'Marche'],
-  ['wave', 'Salut'],
-  ['spin', 'Rotation'],
-  ['float', 'Flottement'],
+  ['static', 'Still'],
+  ['idle', 'R6 idle'],
+  ['walk', 'Walk'],
+  ['wave', 'Wave'],
+  ['spin', 'Spin'],
+  ['float', 'Float'],
 ]
 const torsos = [
   ['classic', 'Normal'],
-  ['woman', 'Woman'],
-  ['girl', 'Girl'],
+  ['woman', 'Girl'],
+  ['girl', 'Woman'],
 ] as const
 const layers = [
-  ['shirt', 'Chemise'],
-  ['pants', 'Pantalon'],
+  ['shirt', 'Shirt'],
+  ['pants', 'Pants'],
   ['graphic', 'T-shirt'],
 ] as const
-const wearBusy = ref('')
-async function dress(layer: Layer, input: HTMLInputElement) {
-  const upload = input.files?.[0]
-  if (!upload) return
-  const c = current.value
-  const previous = c.clothing?.[layer]
-  input.value = ''
-  wearBusy.value = layer
-  pause()
-  try {
-    const image = await png(upload)
-    const header = new DataView(await image.slice(0, 24).arrayBuffer())
-    if (layer !== 'graphic' && Math.abs(header.getUint32(16) / header.getUint32(20) - 585 / 559) > 0.01)
-      throw Error('Choisis un gabarit Roblox classique de 585 × 559 px.')
-    const attachment = { file: await file(image, 'image', group.id), name: upload.name.slice(0, 100) }
-    if (disposed || !project.value.clips.includes(c) || c.clothing?.[layer] !== previous)
-      throw Error('La tenue a changé pendant le chargement. Choisis à nouveau le vêtement.')
-    remember()
-    c.clothing = { ...c.clothing, [layer]: attachment }
-    remember()
-  } catch (e) {
-    notify(e)
-  } finally {
-    wearBusy.value = ''
-  }
-}
 function undress(layer: Layer) {
   remember()
   if (current.value.clothing) delete current.value.clothing[layer]
@@ -294,13 +256,8 @@ function changeTorso(value: Clip['torso']) {
   remember()
 }
 const json = computed(() => JSON.stringify(project.value))
-const normalizedName = computed(() => name.value.trim() || 'Nouveau montage')
+const normalizedName = computed(() => name.value.trim() || 'New project')
 const dirty = computed(() => synced.value !== json.value + normalizedName.value)
-const savedClips = computed(() =>
-  projects.value.flatMap((p) =>
-    p.data.clips.filter((x: Clip) => !x.card).map((c: Clip) => ({ clip: c, name: p.name })),
-  ),
-)
 const editable = computed(() =>
   current.value.items.find(
     (x) => (x.mode === 'object' || x.mode === 'rigid') && selectedObject.value === x.id,
@@ -322,10 +279,6 @@ const allItems = computed(() => {
         price: null,
       })
   return items
-})
-const available = computed(() => {
-  const q = search.value.toLowerCase().trim()
-  return allItems.value.filter((x) => !q || (x.name + ' ' + x.id).toLowerCase().includes(q))
 })
 const strip = ref<HTMLDivElement>()
 watch(
@@ -385,7 +338,7 @@ watch(json, () => {
 })
 watch([json, name], () => {
   clearTimeout(autosave)
-  if (dirty.value && message.value === 'Montage enregistré dans le cloud.') message.value = ''
+  if (dirty.value && message.value === 'Project saved to the cloud.') message.value = ''
   if (!suppress) {
     if (dirty.value)
       local.update(() => ({
@@ -449,7 +402,7 @@ function audioSync(start = false) {
   audio.volume = project.value.audio.volume * Math.max(0, factor)
   if (Number.isFinite(audio.duration))
     audio.currentTime = (time.value + project.value.audio.offset) % audio.duration
-  if (start) audio.play().catch(() => notify('Lecture audio bloquée par le navigateur.', true))
+  if (start) audio.play().catch(() => notify('Audio playback blocked by the browser.', true))
 }
 async function tick(t: number) {
   if (!playing.value) return
@@ -538,7 +491,7 @@ function applyBoard(clips: Clip[], focus: string, changed: boolean) {
     ),
   )
   modal.value = ''
-  if (changed) notify('Montage mis à jour. Annuler rétablit les plans précédents.')
+  if (changed) notify('Project updated. Undo restores the previous shots.')
 }
 function showCamera(edge: 'start' | 'end') {
   pause()
@@ -574,34 +527,35 @@ function applyBackdrops() {
   remember()
   for (const c of project.value.clips) if (c !== current.value && !c.card) copyBackdrop(c, current.value)
   remember()
-  notify('Fond appliqué aux tenues. Les cadrages restent identiques.')
+  notify('Backdrop applied to all outfits. Camera settings are unchanged.')
 }
 function applyCameras() {
   remember()
   for (const c of project.value.clips) copyCamera(c, current.value)
   remember()
-  notify('Cadrage appliqué à toutes les tenues.')
+  notify('Camera settings applied to all outfits.')
 }
 function add(c?: Clip) {
   if (project.value.clips.length >= 60) {
-    notify('Maximum de 60 tenues par montage.', true)
+    notify('A project can contain up to 60 outfits.', true)
     return
   }
   remember()
   const n = project.value.clips.length
-  const next: Clip = c ? JSON.parse(JSON.stringify(c)) : clip(n)
+  const next: Clip = c ? JSON.parse(JSON.stringify(c)) : outfit(n)
   next.id = crypto.randomUUID()
-  if (c) next.title = (next.title + ' · copie').slice(0, 44)
+  if (c) next.title = (next.title + ' · copy').slice(0, 44)
   project.value.clips.splice(index.value + 1, 0, next)
   choose(index.value + 1)
   remember()
 }
 function erase() {
   remember()
-  removeClip(project.value, index.value)
+  if (project.value.clips.length === 1) project.value.clips = [outfit()]
+  else removeClip(project.value, index.value)
   choose(Math.min(index.value, project.value.clips.length - 1))
   remember()
-  notify('Tenue supprimée. Utilise Annuler pour la récupérer.')
+  notify('Outfit deleted. Use Undo to restore it.')
 }
 function move(from: number, to: number) {
   if (from < 0 || to < 0 || to >= project.value.clips.length || from === to) return
@@ -611,6 +565,43 @@ function move(from: number, to: number) {
   choose(to)
   remember()
 }
+const cutting = ref(false)
+const cutPoint = computed(() => {
+  const { c, start, fraction } = position(project.value, time.value)
+  return { start, offset: fraction * c.duration, end: c.duration }
+})
+function startCut() {
+  pause()
+  const { start, offset, end } = cutPoint.value
+  if (end < 1) {
+    notify('A split needs at least one second of footage.', true)
+    return
+  }
+  cutting.value = !cutting.value
+  if (cutting.value && (offset < 0.5 || end - offset < 0.5)) seek(start + end / 2)
+  if (cutting.value)
+    nextTick(() =>
+      document.querySelector('.split-panel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+    )
+}
+watch(
+  () => current.value.id,
+  () => (cutting.value = false),
+)
+function trim(which: 'before' | 'after') {
+  const { offset, end } = cutPoint.value
+  if (offset < 0.49 || end - offset < 0.49) return
+  remember()
+  try {
+    const right = divideShot(current.value, offset / end)
+    if (which === 'before') Object.assign(current.value, { ...right, id: current.value.id })
+    cutting.value = false
+    choose(index.value)
+    remember()
+  } catch (e) {
+    notify(e)
+  }
+}
 function split() {
   const { c, fraction } = position(project.value, time.value)
   if (
@@ -618,7 +609,7 @@ function split() {
     (1 - fraction) * c.duration < 0.49 ||
     project.value.clips.length >= 60
   ) {
-    notify('Place le curseur à au moins 0,5 s de chaque extrémité.', true)
+    notify('Place the cursor at least 0.5 s from each end.', true)
     return
   }
   remember()
@@ -645,17 +636,13 @@ function turn(e: PointerEvent) {
   const deg = dragAngle + (e.clientX - dragOrigin) * 1.1
   cameraPoint.value.angle = Math.round(((((deg + 180) % 360) + 360) % 360) - 180)
 }
-function preset(n: number) {
-  const { name, ...data } = looks[n]
-  Object.assign(current.value, data, { arms: data.skin })
-}
 function openPanel(p: string) {
   mobile.value = p
   if (p !== 'library') panel.value = p
   if (p === 'camera' && !current.value.card && !playing.value && !cameraEdge.value) showCamera('start')
   if (innerWidth <= 860)
     nextTick(() =>
-      document.querySelector('.mobiletools')?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      document.querySelector('.editgrid .isMobile')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
     )
 }
 type Picked = Product & { texture?: string; privateFile?: string; modelFile?: string }
@@ -666,59 +653,31 @@ function displayItem(c: Clip) {
 }
 const progressImport = ref('')
 const autoPrice = computed(() => priceFor({ ...current.value, price: '' }))
-const skinTones = ['#fce5d2', '#ffcf9f', '#e9ae83', '#c28c68', '#8d583b', '#54382e', '#e5e4df']
 function skinTone(hex: string) {
-  const c = current.value
   remember()
-  if (c.pants === c.skin) c.pants = hex
-  if (c.top === c.skin) c.top = hex
-  c.skin = hex
-  c.arms = hex
+  Object.assign(current.value, { skin: hex, arms: hex, top: hex, pants: hex })
   remember()
 }
-async function matchSkin() {
-  const m = current.value.items.find((x) => x.mode === 'mask')
-  if (!m) return
-  try {
-    const img = await loadImage(m.privateFile ? fileUrl(m.privateFile) : textureUrl(m.texture!))
-    const sample = document.createElement('canvas')
-    sample.width = sample.height = 64
-    const ctx = sample.getContext('2d')!
-    ctx.drawImage(img, 0, 0, 64, 64)
-    const pixels = ctx.getImageData(0, 0, 64, 64).data
-    const bins = new Map<number, number[]>()
-    for (let i = 0; i < pixels.length; i += 4) {
-      const [r, g, b, a] = pixels.subarray(i, i + 4)
-      if (a < 200 || r + g + b < 42) continue
-      const k = (r >> 4) * 256 + (g >> 4) * 16 + (b >> 4)
-      const bin = bins.get(k) || [0, 0, 0, 0]
-      bin[0] += r
-      bin[1] += g
-      bin[2] += b
-      bin[3]++
-      bins.set(k, bin)
-    }
-    const best = [...bins.values()].sort((a, b) => b[3] - a[3])[0]
-    if (!best) throw Error('Aucune couleur dominante.')
-    if (current.value.items.includes(m))
-      skinTone(
-        '#' +
-          best
-            .slice(0, 3)
-            .map((n) =>
-              Math.round(n / best[3])
-                .toString(16)
-                .padStart(2, '0'),
-            )
-            .join(''),
-      )
-  } catch (e) {
-    notify(e)
-  }
+function setBackdrop(hex: string) {
+  remember()
+  current.value.bg = hex
+  remember()
+}
+function removeItem(i: number) {
+  remember()
+  current.value.items.splice(i, 1)
+  selectedObject.value = ''
+  remember()
+}
+function resetFit() {
+  if (!editable.value) return
+  remember()
+  Object.assign(editable.value, { y: 0, z: 0, angle: 0, scale: 1 })
+  remember()
 }
 function titleCard(type: 'intro' | 'outro') {
   if (project.value.clips.length >= 60) {
-    notify('Maximum de 60 plans par montage.', true)
+    notify('Maximum of 60 shots per project.', true)
     return
   }
   remember()
@@ -740,7 +699,7 @@ async function picture(input: HTMLInputElement) {
     const url = fileUrl(await file(await png(f), 'image', group.id))
     if (request !== pictureRevision || disposed) return
     if (c.picture !== original || !project.value.clips.includes(c))
-      throw Error('La carte a changé pendant le chargement de la photo.')
+      throw Error('The card changed while loading the photo.')
     c.picture = url
   } catch (e) {
     notify(e)
@@ -748,8 +707,8 @@ async function picture(input: HTMLInputElement) {
 }
 function duplicateToAll() {
   remember()
-  const { pose, duration, transition } = current.value
-  for (const c of project.value.clips) if (!c.card) Object.assign(c, { pose, duration, transition })
+  const { pose, duration, transition, turns } = current.value
+  for (const c of project.value.clips) if (!c.card) Object.assign(c, { pose, duration, transition, turns })
   choose(index.value)
   remember()
 }
@@ -773,27 +732,17 @@ function baseItem(p: Picked, kind: EditItem['mode']): EditItem {
     angle: 0,
   }
 }
-async function checkWearable(p: Product) {
-  if (!editing || profile.value.id !== group.id) throw Error('Profil modifié. Rouvre la recherche.')
-  const probe = JSON.parse(JSON.stringify(current.value)) as Clip
-  await applyTo(probe, allItems.value.find((x) => x.id === p.id) || p, 'auto', true)
-}
-async function applyTo(c: Clip, p: Picked, method: string, previewOnly = false) {
+async function applyTo(c: Clip, p: Picked) {
   const torso = torsoById.get(p.id)
-  if (torso && method !== 'poster') {
+  if (torso) {
     c.torso = torso
     c.classicArms = false
     return
   }
-  if (p.kind === 27 && method !== 'poster')
-    throw Error('Ce torse ne fait pas partie des modèles R6 disponibles.')
+  if (p.kind === 27) throw Error('This torso is not one of the available R6 rigs.')
   const layer = r6Layer[p.kind]
-  if (layer && method !== 'poster') {
-    const { clothing, clothingPng } = await import('./wardrobe')
-    if (previewOnly) {
-      await clothingPng(p)
-      return
-    }
+  if (layer) {
+    const { clothing } = await import('./wardrobe')
     const entry = await clothing(p, group.id)
     if (layer === 'face') {
       c.face = entry
@@ -803,39 +752,28 @@ async function applyTo(c: Clip, p: Picked, method: string, previewOnly = false) 
   }
   const texture = p.texture || masks.value.find((m) => m.id === p.id)?.texture
   let entry: EditItem
-  if (method === 'poster') {
-    if (!p.image) throw Error('Cet objet ne propose pas de vignette.')
-    entry = baseItem(p, 'poster')
-  } else if (texture || p.privateFile) {
+  if (texture || p.privateFile) {
     entry = baseItem({ ...p, texture }, 'mask')
     if (!entry.image) entry.image = texture ? textureUrl(texture) : fileUrl(p.privateFile!)
     c.face = undefined
   } else {
-    if (!rigidKinds.has(p.kind)) throw Error('Type incompatible avec le mannequin R6.')
-    try {
-      const { inspect, mounted } = await import('./wardrobe')
-      entry = { ...baseItem(p, 'rigid'), mount: await inspect(p.id) }
-      const test = await mounted(entry)
-      disposeTree(test)
-    } catch (error) {
-      if (!group.keys.catalog) throw error
-      entry = baseItem(p, 'object')
-      if (renderer) {
-        await renderer.prepare({ ...c, items: [entry] })
-        void repaint()
-      }
-    }
+    if (!rigidKinds.has(p.kind)) throw Error('This item cannot be worn on an R6 avatar.')
+    // Never infer an attachment or size from a catalogue thumbnail.
+    const { inspect, mounted } = await import('./wardrobe')
+    entry = { ...baseItem(p, 'rigid'), mount: await inspect(p.id) }
+    const test = await mounted(entry)
+    disposeTree(test)
   }
   const items = c.items.filter(
     (it) => it.id !== entry.id && (!['poster', 'mask'].includes(entry.mode) || it.mode !== entry.mode),
   )
-  if (items.length >= 24) throw Error('Il y a déjà 24 objets sur cette tenue.')
+  if (items.length >= 24) throw Error('There are already 24 items on this outfit.')
   c.items = [...items, entry]
 }
-async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
+async function importItem(chosen?: Picked | Picked[]) {
   if (adding.value) return
   if (current.value.card) {
-    notify('Choisis une tenue dans la timeline pour équiper un objet.', true)
+    notify('Choose an outfit in the timeline to wear an item.', true)
     return
   }
   pause()
@@ -843,8 +781,7 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
   adding.value = true
   editorErr.value = ''
   failures.value = []
-  const target = current.value,
-    method = forceEquip ? 'auto' : mode.value
+  const target = current.value
   const next = JSON.parse(JSON.stringify(target)) as Clip
   const original = JSON.stringify(target)
   const problems: string[] = []
@@ -853,7 +790,7 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
   async function addItem(p: Picked) {
     try {
       progressImport.value = p.name
-      await applyTo(next, p, method)
+      await applyTo(next, p)
       count++
     } catch (e) {
       problems.push(p.name + ' · ' + (e as Error).message)
@@ -862,15 +799,13 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
   try {
     if (Array.isArray(chosen)) {
       for (const piece of chosen) {
-        if (!editing || profile.value.id !== group.id)
-          throw Error('Ajout interrompu après le changement de page.')
+        if (!editing || profile.value.id !== group.id) throw Error('Adding interrupted after page change.')
         await addItem(allItems.value.find((x) => x.id === piece.id) || piece)
       }
     } else if (chosen) await addItem(chosen)
     else
       for (const input of sources(link.value)) {
-        if (!editing || profile.value.id !== group.id)
-          throw Error('Import interrompu après le changement de page.')
+        if (!editing || profile.value.id !== group.id) throw Error('Import interrupted after page change.')
         progressImport.value = input.id
         try {
           if (input.type !== 'item') {
@@ -881,7 +816,7 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
             )
             const ids = outfit.assets.map((x) => x.id)
             if (!ids.length && !Object.keys(outfit.colors).length)
-              throw Error('Cette tenue ne contient aucun élément compatible R6.')
+              throw Error('This outfit does not contain any R6 compatible elements.')
             Object.assign(next, outfit.colors, { title: outfit.name })
             skipped += outfit.skipped
             for (const piece of outfit.assets) {
@@ -894,7 +829,6 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
             const design = designs.value.find((j) => j.marketId === id)
             if (
               design &&
-              method === 'auto' &&
               (design.texture || installedImage(design)) &&
               (!design.mesh || design.mesh === MESH || design.geometry)
             ) {
@@ -912,8 +846,7 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
               continue
             }
             const local = allItems.value.find((x) => x.id === id)
-            if (torsoById.has(id) && method !== 'poster')
-              await addItem({ id, name: 'Torse R6', kind: 27, price: null, image: '' })
+            if (torsoById.has(id)) await addItem({ id, name: 'R6 torso', kind: 27, price: null, image: '' })
             else await addItem(local || (await api<Product>('item?id=' + id, undefined, group.id)))
           }
         } catch (e) {
@@ -926,7 +859,7 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
       current.value.id !== target.id ||
       JSON.stringify(target) !== original
     )
-      throw Error('La tenue a changé. Relance l’ajout sur la tenue voulue.')
+      throw Error('The outfit changed. Add the item again.')
     if (count) {
       Object.assign(target, next)
       selectedObject.value = ''
@@ -934,17 +867,11 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
       remember()
       if (innerWidth <= 860 && !problems.length)
         document.querySelector('.monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-      notify(
-        count === 1
-          ? method === 'poster'
-            ? 'Vignette ajoutée.'
-            : 'Tenue mise à jour.'
-          : count + ' éléments ajoutés.',
-      )
+      notify(count === 1 ? 'Outfit updated.' : count + ' items added.')
     }
-    if (skipped) problems.push(skipped + ' éléments du profil ne sont pas repris sur ce R6.')
+    if (skipped) problems.push(skipped + ' elements of the profile are not included in this R6.')
     failures.value = problems
-    if (problems.length) editorErr.value = count ? 'Import partiel' : 'Ajout impossible'
+    if (problems.length) editorErr.value = count ? 'Partial import' : 'Could not add item'
   } catch (e) {
     editorErr.value = (e as Error).message
   } finally {
@@ -952,29 +879,6 @@ async function importItem(chosen?: Picked | Picked[], forceEquip = false) {
     adding.value = false
   }
 }
-async function privateMask(input: HTMLInputElement) {
-  const img = input.files?.[0]
-  if (!img) return
-  input.value = ''
-  const target = current.value
-  try {
-    const id = await file(await png(img), 'image', group.id)
-    if (disposed || !editing || profile.value.id !== group.id || target !== current.value)
-      throw Error('La tenue active a changé. Choisis à nouveau le masque.')
-    mode.value = 'auto'
-    await importItem({
-      id,
-      name: img.name.slice(0, 100),
-      kind: 42,
-      price: null,
-      image: fileUrl(id),
-      privateFile: id,
-    })
-  } catch (e) {
-    notify(e)
-  }
-}
-
 function installedImage(j: Job) {
   return j.image && (j.image === template.value || masks.value.some((m) => m.texture === j.image))
     ? j.image
@@ -1020,12 +924,6 @@ const maskChoices = computed(() => {
   return choices
 })
 const initialSeries = ref<string[]>([])
-function openSeries() {
-  initialSeries.value = []
-  pause()
-  void loadDesigns()
-  modal.value = 'series'
-}
 function insertSeries(clips: Clip[], start: number) {
   remember()
   project.value.clips = clips
@@ -1034,7 +932,7 @@ function insertSeries(clips: Clip[], start: number) {
   remember()
   if (innerWidth <= 860)
     nextTick(() => document.querySelector('.monitor')?.scrollIntoView({ block: 'start' }))
-  notify('Série ajoutée. Chaque plan reste modifiable.')
+  notify('Batch added. You can edit each shot.')
 }
 async function loadDesigns() {
   if (designLoading.value) return
@@ -1079,8 +977,8 @@ async function useDesign(j: Job) {
       modelFile = await file(await resolveGeometry(j.mesh), 'mesh', group.id)
     }
     if (!editing || profile.value.id !== group.id || target !== current.value.id)
-      throw Error('Choisis à nouveau la tenue à habiller.')
-    mode.value = 'auto'
+      throw Error('Select the outfit again.')
+
     const catalogItem = catalog.value.find((x) => x.id === j.marketId)
     adding.value = false
     await importItem({
@@ -1125,10 +1023,9 @@ async function fromAnalytics() {
   if (sharedMedia.value?.input) {
     link.value = sharedMedia.value.input
     sharedMedia.value = undefined
-    mode.value = 'auto'
-    source.value = 'catalog'
+
     openPanel('library')
-    notify('Lien reçu. Touche + pour l’ajouter à la tenue.')
+    notify('Link received. Touch + to add to the outfit.')
     return
   }
   const batch = pendingBatch.value
@@ -1143,7 +1040,6 @@ async function fromAnalytics() {
   const job = pendingDesign.value
   if (job && job.profile === group.id) {
     pendingDesign.value = undefined
-    source.value = 'designs'
     void loadDesigns()
     openPanel('library')
     await useDesign(job)
@@ -1152,8 +1048,7 @@ async function fromAnalytics() {
   if (!pendingItem.value) return
   link.value = pendingItem.value
   pendingItem.value = ''
-  mode.value = 'auto'
-  source.value = 'catalog'
+
   openPanel('library')
   if (current.value.card) add()
   await importItem()
@@ -1224,14 +1119,14 @@ async function save(explicit = true, copy = false) {
       localSource.value = undefined
     }
     projects.value = [saved, ...projects.value.filter((x) => x.id !== saved.id)]
-    if (explicit && !dirty.value) notify('Montage enregistré dans le cloud.')
+    if (explicit && !dirty.value) notify('Project saved to the cloud.')
   } catch (e) {
     const status = (e as { status?: number }).status
     // Never replay a copy under a fresh id or retry stale versions. The server
     // accepts a lost acknowledgement only for an identical document.
     waitingForNetwork.value = !copy && dirty.value && (!status || status >= 500)
     if (waitingForNetwork.value) {
-      saveIssue.value = 'Enregistrement en ligne interrompu.'
+      saveIssue.value = 'Online recording interrupted.'
       if (!disposed && !document.hidden && navigator.onLine && retries < 3)
         retryTimer = window.setTimeout(resumeSave, [5000, 15000, 30000][retries++])
     } else saveIssue.value = (e as Error).message
@@ -1259,9 +1154,9 @@ async function openDoc(doc?: DocumentItem, source = 0) {
   saveIssue.value = ''
   suppress = true
   recovered.value = source
-  project.value = doc ? JSON.parse(JSON.stringify(doc.data)) : { format: '9:16', clips: [clip()] }
+  project.value = doc ? JSON.parse(JSON.stringify(doc.data)) : { format: '9:16', clips: [outfit()] }
   id.value = doc?.id || crypto.randomUUID()
-  name.value = doc?.name || 'Nouveau montage'
+  name.value = doc?.name || 'New project'
   version.value = doc?.version || 0
   synced.value = json.value + normalizedName.value
   prev = json.value
@@ -1287,7 +1182,7 @@ async function recoverLocal(note: LocalCopy<DocumentItem>) {
 }
 function noteLength(d: DocumentItem) {
   const n = d.data.clips.length
-  return n + (n === 1 ? ' plan · ' : ' plans · ') + seconds(total(d.data)) + ' s'
+  return n + (n === 1 ? ' shot · ' : ' shots · ') + seconds(total(d.data))
 }
 function recoverFilm(doc: DocumentItem) {
   const suffix = ' · v' + doc.version
@@ -1300,7 +1195,7 @@ function recoverClip(c: Clip) {
   if (project.value.clips.length >= 60 || saving.value) return
   add(c)
   modal.value = ''
-  notify('Plan récupéré. Annuler retire uniquement la copie.')
+  notify('Shot recovered. Undo removes the copy.')
 }
 async function removeDoc(d: DocumentItem) {
   if (saving.value || removeBusy.value) return
@@ -1330,16 +1225,15 @@ async function music(f?: File) {
     prior = destination.audio
   audioBusy.value = true
   try {
-    if (f.size > 6000000 || !f.type.startsWith('audio/'))
-      throw Error('Choisis un fichier audio de 6 Mo maximum.')
+    if (f.size > 6000000 || !f.type.startsWith('audio/')) throw Error('Choose an audio file of up to 6 MB.')
     pause()
     const ctx = new OfflineAudioContext(1, 1, 44100)
     await ctx.decodeAudioData(await f.arrayBuffer()).catch(() => {
-      throw Error('Utilise un MP3, AAC ou WAV lisible de 6 Mo maximum.')
+      throw Error('Choose a supported MP3, AAC or WAV file up to 6 MB.')
     })
     const audio = await file(f, 'audio', group.id)
     if (disposed || project.value !== destination || destination.audio !== prior)
-      throw Error('Le montage ou la piste a changé. Choisis à nouveau le son.')
+      throw Error('The project or track has changed. Choose the sound again.')
     destination.audio = { name: f.name.slice(0, 150), file: audio, volume: 0.7, offset: 0, fade: 0.3 }
   } catch (e) {
     notify(e)
@@ -1364,7 +1258,7 @@ function applyTiming(durations: number[]) {
   remember()
   if (innerWidth <= 860)
     nextTick(() => document.querySelector('.monitor')?.scrollIntoView({ block: 'start' }))
-  notify('Durées calées sur le rythme. Annuler rétablit le montage précédent.')
+  notify('Shots synced to the beat. Undo restores the previous timings.')
 }
 const exportPlan = computed(() => ({ film: project.value, quality: quality.value, fps: fps.value }))
 const cloudProblem = computed(() => videoProblem(exportPlan.value))
@@ -1378,7 +1272,7 @@ function resumeExports() {
   if (!editing || !alert || alert.group !== group.group || !videoNotice(alert.kind)) return
   pendingAlert.value = undefined
   if (modal.value && modal.value !== 'videos') {
-    notify('La liste de tes vidéos est à jour dans Mes exports.')
+    notify('The list of your videos is up to date in My Exports.')
     void cloud.refresh()
     return
   }
@@ -1422,7 +1316,7 @@ async function render() {
     outputFile.value = new File([output.blob], fileName, { type: output.blob.type })
     outputUrl.value = URL.createObjectURL(outputFile.value)
   } catch (e) {
-    exportError.value = controller.signal.aborted ? 'Export arrêté.' : (e as Error).message
+    exportError.value = controller.signal.aborted ? 'Export stopped.' : (e as Error).message
   } finally {
     rendering.value = false
     controller = undefined
@@ -1475,7 +1369,7 @@ onMounted(async () => {
     renderer = new Renderer(stage.value!)
     await repaint()
   } catch {
-    failure.value = 'Le rendu WebGL est indisponible sur cet appareil.'
+    failure.value = 'This device cannot render WebGL.'
   }
   await Promise.all([refresh(), loadDesigns()])
   await fromAnalytics()
@@ -1512,27 +1406,27 @@ onUnmounted(() => {
     <div class="heading">
       <div>
         <div class="row">
-          <h1>Montage</h1>
-          <span class="tag gray">{{ seconds(length) }} s</span>
+          <h1>Video editor</h1>
+          <span class="tag gray">{{ seconds(length) }}</span>
           <button
             v-if="exportsList.length || unconfirmed"
             class="tag video-access"
             @click="showVideos"
-            aria-label="Mes exports"
+            aria-label="My exports"
           >
             <LoaderCircle v-if="activeVideo" class="spin" /><CloudDownload v-else />
-            {{ activeVideo ? 'Export ' + activeVideo.percent + ' %' : 'Mes exports' }}
+            {{ activeVideo ? 'Export ' + activeVideo.percent + ' %' : 'My exports' }}
           </button>
         </div>
         <div class="row projectTitle">
           <input
             maxlength="70"
             v-model="name"
-            aria-label="Nom du montage"
-            @blur="name = name.trim() || 'Nouveau montage'"
+            aria-label="Project name"
+            @blur="name = name.trim() || 'New project'"
           /><small v-if="(dirty || saving) && !saveIssue" class="row"
-            ><LoaderCircle class="spin" v-if="saving" />{{ saving ? 'Enregistrement…' : 'En attente' }}</small
-          ><small v-else-if="version && !dirty" class="row positive"><CloudCheck /> Enregistré</small>
+            ><LoaderCircle class="spin" v-if="saving" />{{ saving ? 'Saving…' : 'Pending' }}</small
+          ><small v-else-if="version && !dirty" class="row positive"><CloudCheck /> Saved</small>
         </div>
       </div>
       <div class="row wraprow">
@@ -1545,25 +1439,25 @@ onUnmounted(() => {
             }
           "
         >
-          <FolderOpen />Projets
+          <FolderOpen />Projects
         </button>
         <button @click="save()" :disabled="saving">
-          <LoaderCircle v-if="saving" class="spin" /><Save v-else />Enregistrer
+          <LoaderCircle v-if="saving" class="spin" /><Save v-else />Save
         </button>
         <button class="primary" @click="startExport" :disabled="!!failure || adding">
-          <Download />Exporter
+          <Download />Export
         </button>
       </div>
     </div>
     <div v-if="(recovered || localSource) && !saveIssue" class="note row wraprow section">
       <History /><span class="grow" v-if="localSource"
-        >Reprise de cet appareil. Enregistre pour garder cette copie en ligne.</span
+        >Recovered from this device. Save to keep this copy online.</span
       >
-      <span class="grow" v-else>Copie de la version {{ recovered }}. Le montage d’origine est conservé.</span>
-      <button :disabled="saving" @click="save()">Enregistrer cette copie</button>
+      <span class="grow" v-else>Copy version {{ recovered }}. The original project is unchanged.</span>
+      <button :disabled="saving" @click="save()">Save this copy</button>
     </div>
     <div class="note row wraprow section" v-else-if="notes.length && !saveIssue">
-      <MonitorSmartphone /><span class="grow">Une modification reste à vérifier sur cet appareil.</span>
+      <MonitorSmartphone /><span class="grow">There is still a change to check on this device.</span>
       <button
         @click="
           () => {
@@ -1573,160 +1467,165 @@ onUnmounted(() => {
           }
         "
       >
-        Voir les copies
+        View copies
       </button>
     </div>
     <div class="warn row wraprow section" v-if="saveIssue" role="status">
       <span class="grow"
         >{{ saveIssue }}
-        <template v-if="dirty && stored">Copie chiffrée sur cet appareil pour cette session.</template>
-        <template v-else-if="dirty && unavailable"
-          >Copie locale indisponible. Garde cet onglet ouvert.</template
-        >
+        <template v-if="dirty && stored">Encrypted copy on this device for this session.</template>
+        <template v-else-if="dirty && unavailable">Local copy unavailable. Keep this tab open.</template>
       </span>
-      <button v-if="waitingForNetwork" :disabled="saving" @click="save()">Réessayer</button>
-      <button v-else :disabled="saving" @click="save(true, true)">Sauver une copie</button>
+      <button v-if="waitingForNetwork" :disabled="saving" @click="save()">Retry</button>
+      <button v-else :disabled="saving" @click="save(true, true)">Save Copy</button>
     </div>
     <div class="editgrid">
       <section class="library card stack" :class="{ isMobile: mobile === 'library' }">
         <div class="row between">
-          <h2>Objets Roblox</h2>
-          <button class="icon" title="Actualiser le catalogue" @click="loadCatalog(true)">
-            <RefreshCw :class="{ spin: catalogLoading }" />
-          </button>
+          <h2>Roblox items</h2>
+          <span class="tag gray">R6</span>
         </div>
-        <form class="row url" @submit.prevent="importItem()">
-          <input
-            v-model="link"
-            ref="linkField"
-            aria-label="Lien ou ID Roblox"
-            placeholder="Liens, ID ou @pseudo"
-            maxlength="4096"
-            :disabled="adding"
-            @paste="pasteRoblox"
-            @input="editorErr = ''"
-          />
-          <button class="primary" title="Ajouter l’objet" :disabled="!link.trim() || adding">
-            <LoaderCircle v-if="adding" class="spin" /><Plus v-else />
-          </button>
-        </form>
-        <div class="row between as">
-          <small>Ajouter comme</small
-          ><select v-model="mode" aria-label="Mode d’insertion">
-            <option value="auto">Sur le R6</option>
-            <option value="poster">Vignette</option>
-          </select>
-        </div>
-        <small v-if="adding" role="status" class="truncate">Chargement · {{ progressImport }}</small>
-        <div class="warn issues" v-if="editorErr">
-          <div class="row between">
-            <b>{{ editorErr }}</b><button class="plain" @click="editorErr = ''"><X /></button>
-          </div>
-          <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
-          <button v-if="failures.length && !profile.keys.catalog" @click="configureKey('catalog')">
-            Accès Roblox
-          </button>
-        </div>
-        <div class="tabs sources">
-          <button :class="{ active: source === 'catalog' }" @click="source = 'catalog'">Catalogue</button
-          ><button
-            :class="{ active: source === 'designs' }"
-            @click="
-              () => {
-                source = 'designs'
-                loadDesigns()
-              }
-            "
-          >
-            Atelier</button
-          ><button
-            :class="{ active: source === 'saved' }"
-            @click="
-              () => {
-                source = 'saved'
-                refresh()
-              }
-            "
-          >
-            Tenues
-          </button>
-        </div>
-        <button
-          v-if="source === 'catalog'"
-          class="finder"
-          :disabled="adding || !!current.card"
-          @click="
-            () => {
-              pause()
-              modal = 'finder'
-            }
-          "
-        >
-          <Search />Rechercher sur Roblox
-        </button>
-        <div class="searchBox" v-if="source === 'catalog'">
-          <Search /><input
-            placeholder="Filtrer ma collection…"
-            v-model="search"
-            type="search"
-            aria-label="Chercher un objet"
-          />
-        </div>
-        <div class="items" v-if="source === 'catalog'">
-          <button
-            v-for="it in available"
-            :key="it.id"
-            :disabled="adding"
-            @click="importItem(it)"
-            :title="it.name"
-            :class="{ picked: current.items.some((x) => x.id === it.id) }"
-          >
-            <img :src="it.image || textureUrl(it.texture || '')" loading="lazy" alt="" />
-            <span class="truncate">{{ it.name }}</span>
-            <i v-if="current.items.some((x) => x.id === it.id)"><Check /></i>
-          </button>
-          <div class="empty" v-if="!available.length">
-            {{ catalogLoading ? 'Chargement…' : catalogError || 'Aucun résultat.' }}
-          </div>
-        </div>
-        <div class="saved stack tight" v-else-if="source === 'designs'">
-          <button class="row" v-for="j in designs" :key="j.id" @click="useDesign(j)" :disabled="adding">
-            <img class="thumb" v-if="previewDesign(j)" :src="previewDesign(j)" loading="lazy" alt="" /><Box
-              v-else
+        <p v-if="current.card" class="muted">Select an outfit to add items.</p>
+        <template v-else>
+          <form class="row url" @submit.prevent="importItem()">
+            <input
+              v-model="link"
+              ref="linkField"
+              aria-label="Roblox item ID or link"
+              placeholder="Paste an item ID or link"
+              inputmode="url"
+              autocomplete="off"
+              maxlength="4096"
+              :disabled="adding"
+              @paste="pasteRoblox"
+              @input="editorErr = ''"
             />
-            <span class="grow truncate"
-              >{{ j.name
-              }}<small
-                >{{ j.step === 'draft' ? 'Brouillon' : j.marketId ? 'Fiche · ' + j.marketId : 'Atelier' }} ·
-                {{ stamp(j.created) }}</small
-              ></span
-            ><Plus />
-          </button>
-          <small v-if="!designs.length">{{
-            designLoading
-              ? 'Chargement…'
-              : 'Enregistre un premier masque dans l’atelier pour l’essayer sur le R6.'
-          }}</small>
-          <button @click="navigate('ugc')">Ouvrir l’atelier <ArrowRight /></button>
-        </div>
-        <div class="saved stack tight" v-else>
-          <button class="row" v-for="(row, i) in savedClips" :key="i" @click="add(row.clip)">
-            <img v-if="displayItem(row.clip)" class="thumb" :src="displayItem(row.clip)" />
-            <div v-else class="thumb" :style="{ background: row.clip.top }" />
-            <span class="grow truncate"
-              >{{ row.clip.title }}<small>{{ row.name }}</small></span
-            ><Plus />
-          </button>
-          <p v-if="!savedClips.length" class="muted">
-            Les tenues de tes montages enregistrés apparaîtront ici.
-          </p>
-        </div>
+            <button class="primary" title="Add item" aria-label="Add item" :disabled="!link.trim() || adding">
+              <LoaderCircle v-if="adding" class="spin" /><Plus v-else />
+            </button>
+          </form>
+          <small v-if="adding" role="status" class="truncate">Loading · {{ progressImport }}</small>
+          <div class="warn issues" v-if="editorErr">
+            <div class="row between">
+              <b>{{ editorErr }}</b><button class="plain" @click="editorErr = ''"><X /></button>
+            </div>
+            <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
+            <button v-if="failures.length && !profile.keys.catalog" @click="configureKey('catalog')">
+              Roblox access
+            </button>
+          </div>
+          <small>Paste several links or IDs separated by spaces to add them together.</small>
+          <div class="worn-list stack tight">
+            <h3>Wearing</h3>
+            <div
+              v-if="
+                !current.face && !current.items.length && !Object.values(current.clothing || {}).some(Boolean)
+              "
+              class="wear-empty"
+            >
+              <Shirt /><b>No items yet</b><small>Add a Roblox item above to try it on.</small>
+            </div>
+            <template v-for="[layer, label] of layers" :key="layer">
+              <div class="row worn" v-if="current.clothing?.[layer]">
+                <img
+                  class="thumb"
+                  :src="current.clothing[layer]?.thumb || fileUrl(current.clothing[layer]!.file)"
+                />
+                <span class="grow truncate"
+                  >{{ current.clothing[layer]?.name }}<small>{{ label }}</small></span
+                >
+                <button class="icon danger" :aria-label="'Remove ' + label" @click="undress(layer)">
+                  <X />
+                </button>
+              </div>
+            </template>
+            <div v-if="current.face" class="row worn">
+              <img class="thumb" :src="fileUrl(current.face.file)" /><span class="grow truncate"
+                >{{ current.face.name }}<small>Face</small></span
+              ><button class="icon danger" @click="current.face = undefined" title="Remove face">
+                <X />
+              </button>
+            </div>
+            <div class="row worn" v-for="(it, i) in current.items" :key="it.id">
+              <img v-if="it.image" :src="it.image" class="thumb" /><Box v-else /><span class="grow truncate"
+                >{{ it.name
+                }}<small>{{
+                  it.mode === 'poster' ? 'Thumbnail' : it.mode === 'mask' ? '3D mask' : slotNames[it.slot]
+                }}</small></span
+              >
+              <button
+                v-if="it.mode === 'object' || it.mode === 'rigid'"
+                class="icon"
+                title="Adjust item"
+                @click="selectedObject = selectedObject === it.id ? '' : it.id"
+              >
+                <SlidersHorizontal />
+              </button>
+              <button
+                @click="
+                  () => {
+                    removeItem(i)
+                  }
+                "
+                class="icon danger"
+                title="Remove item"
+              >
+                <X />
+              </button>
+            </div>
+            <div v-if="editable" class="stack tight">
+              <button
+                type="button"
+                class="plain"
+                :disabled="adding"
+                v-if="editable.mode === 'object' || editable.mount"
+                @click="
+                  importItem({
+                    id: editable.id,
+                    name: editable.name,
+                    kind: editable.kind,
+                    image: editable.image,
+                    price: editable.price ?? null,
+                  })
+                "
+              >
+                <RefreshCw /> Refit from Roblox
+              </button>
+              <button type="button" class="plain" @click="resetFit"><RotateCcw /> Reset fit</button>
+              <label v-if="editable.mode === 'object'"
+                >Position<select v-model="editable.slot">
+                  <option v-for="s in slotOptions" :key="s" :value="s">{{ slotNames[s] }}</option>
+                </select></label
+              >
+              <label v-for="k in ['scale', 'y', 'z', 'angle'] as const" :key="k"
+                >{{ { scale: 'Scale', y: 'Height', z: 'Depth', angle: 'Rotation' }[k] }} ·
+                {{ editable[k] }}
+                <input
+                  type="range"
+                  v-model.number="editable[k]"
+                  :min="k === 'scale' ? 0.15 : k === 'angle' ? -180 : -3"
+                  :max="k === 'angle' ? 180 : 3"
+                  :step="k === 'angle' ? 1 : 0.05"
+                />
+              </label>
+            </div>
+          </div>
+          <div
+            v-if="current.items.length || Object.values(current.clothing || {}).some(Boolean)"
+            class="row between wear-total"
+          >
+            <strong>Outfit price</strong
+            ><button class="plain" type="button" @click="openPanel('text')">
+              {{ priceFor(current) === null ? 'Set price' : priceFor(current) + ' R$' }}<ChevronRight />
+            </button>
+          </div>
+        </template>
       </section>
       <dialog
         v-if="expanded"
         id="fullview"
         ref="previewDialog"
-        aria-label="Aperçu du montage"
+        aria-label="Project preview"
         @close="closePreview"
       ></dialog>
       <div v-if="expanded" class="monitor placeholder" aria-hidden="true" />
@@ -1734,9 +1633,9 @@ onUnmounted(() => {
         <section class="monitor card" :class="{ expanded }">
           <div class="monitorTop row between">
             <div class="row">
-              <button title="Annuler" class="icon" :disabled="!undoStack.length" @click="restore(true)">
+              <button title="Undo" class="icon" :disabled="!undoStack.length" @click="restore(true)">
                 <Undo2 /></button
-              ><button title="Rétablir" class="icon" :disabled="!redoStack.length" @click="restore(false)">
+              ><button title="Redo" class="icon" :disabled="!redoStack.length" @click="restore(false)">
                 <Redo2 />
               </button>
             </div>
@@ -1751,18 +1650,13 @@ onUnmounted(() => {
               </button>
             </div>
             <div class="row">
-              <button
-                class="icon"
-                title="Réinitialiser la caméra"
-                :disabled="!!current.card"
-                @click="resetCamera"
-              >
+              <button class="icon" title="Reset camera" :disabled="!!current.card" @click="resetCamera">
                 <RotateCcw />
               </button>
               <button
                 ref="expandButton"
                 class="icon"
-                :title="expanded ? 'Réduire l’aperçu' : 'Agrandir l’aperçu'"
+                :title="expanded ? 'Exit full screen' : 'Enlarge preview'"
                 :aria-pressed="expanded"
                 @click="togglePreview"
               >
@@ -1771,20 +1665,15 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="stage">
-            <canvas
-              ref="stage"
-              @pointerdown="down"
-              @pointermove="turn"
-              aria-label="Prévisualisation 3D du montage"
-            />
+            <canvas ref="stage" @pointerdown="down" @pointermove="turn" aria-label="3D editing preview" />
             <div class="warn" v-if="failure">{{ failure }}</div>
             <div role="status" v-else-if="buffering" class="loadingFrame row">
-              <LoaderCircle class="spin" />Chargement de la tenue…
+              <LoaderCircle class="spin" />Loading outfit…
             </div>
           </div>
           <div class="playbar row">
-            <button class="icon" title="Revenir au début" @click="seek(0)"><SkipBack /></button>
-            <button class="dark" :title="playing ? 'Pause' : 'Lecture'" @click="play">
+            <button class="icon" title="Go to start" @click="seek(0)"><SkipBack /></button>
+            <button class="dark" :title="playing ? 'Pause' : 'Play'" @click="play">
               <Pause v-if="playing" /><Play v-else fill="currentColor" />
             </button>
             <input
@@ -1793,7 +1682,7 @@ onUnmounted(() => {
               :max="length"
               step=".001"
               :value="time"
-              aria-label="Position de lecture"
+              aria-label="Playback position"
               @input="seek(+($event.target as HTMLInputElement).value)"
             />
             <span
@@ -1823,10 +1712,10 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="stack" v-if="current.card && panel !== 'sound'">
-          <h3>{{ current.card === 'intro' ? 'Introduction' : 'Écran de fin' }}</h3>
-          <label>Titre<input maxlength="60" v-model="current.text" /></label>
-          <label>Sous-titre<input maxlength="90" v-model="current.subtitle" /></label>
-          <label>Texte<input type="color" v-model="current.ink" /></label>
+          <h3>{{ current.card === 'intro' ? 'Introduction' : 'End screen' }}</h3>
+          <label>Title<input maxlength="60" v-model="current.text" /></label>
+          <label>Subtitle<input maxlength="90" v-model="current.subtitle" /></label>
+          <label>Text<input type="color" v-model="current.ink" /></label>
           <BackdropControls
             :clip="current"
             :format="project.format"
@@ -1835,30 +1724,32 @@ onUnmounted(() => {
             @pause="pause"
           />
           <label class="drop"
-            ><ImageIcon />Importer une image<input
+            ><ImageIcon />Import Image<input
               type="file"
               accept="image/png,image/jpeg,image/webp"
               @change="picture($event.target as HTMLInputElement)"
           /></label>
           <div class="row">
-            <button v-if="group.icon" @click="current.picture = group.icon">Logo du groupe</button
-            ><button v-if="current.picture" @click="current.picture = ''">Sans image</button>
+            <button v-if="group.icon" @click="current.picture = group.icon">Group logo</button
+            ><button v-if="current.picture" @click="current.picture = ''">No image</button>
           </div>
-          <label
-            >Transition<select v-model="current.transition">
-              <option v-for="a in options" :key="a[0]" :value="a[0]">{{ a[1] }}</option>
-            </select></label
-          >
-          <button @click="erase"><Trash2 />Supprimer cet écran</button>
+          <MotionPicker
+            :clip="current"
+            :playing="previewClip"
+            @mark="remember"
+            @pause="pause"
+            @preview="previewMotion"
+          />
+          <button @click="erase"><Trash2 />Remove this screen</button>
         </div>
         <div class="stack" v-else-if="panel === 'style'">
           <div class="row between">
-            <h3>Style de la tenue</h3>
+            <h3>Avatar</h3>
             <span class="tag gray">{{ index + 1 }} / {{ project.clips.length }}</span>
           </div>
           <div class="row torso">
-            <strong>Torse R6</strong>
-            <div class="tabs grow" role="group" aria-label="Torse R6">
+            <strong>R6 torso</strong>
+            <div class="tabs grow" role="group" aria-label="R6 torso">
               <button
                 v-for="[key, title] in torsos"
                 :key="key"
@@ -1872,164 +1763,23 @@ onUnmounted(() => {
           </div>
           <div class="row wraprow" v-if="current.torso === 'woman' || current.torso === 'robloxGirl'">
             <span v-if="current.torso === 'robloxGirl'" class="tag">ROBLOX Girl · 376547767</span>
-            <label class="row"><input type="checkbox" v-model="current.classicArms" />Bras classiques</label>
+            <label class="row"><input type="checkbox" v-model="current.classicArms" />Classic arms</label>
           </div>
-          <div class="styles">
-            <button
-              v-for="(l, i) in looks"
-              :key="l.name"
-              :style="{ background: l.bg }"
-              :class="{ picked: current.top === l.top }"
-              :title="l.name"
-              @click="preset(i)"
-            >
-              <Shirt :fill="l.top" :color="l.top" />
-            </button>
+          <div class="row between">
+            <b>Skin tone</b><HexField label="Skin tone" :value="current.skin" @change="skinTone" />
           </div>
-          <div class="row skin">
-            <b>Peau</b
-            ><button
-              v-for="tone in skinTones"
-              class="tone"
-              :key="tone"
-              :style="{ background: tone }"
-              :aria-label="'Couleur ' + tone"
-              :aria-pressed="current.skin === tone"
-              @click="skinTone(tone)"
-            />
-          </div>
-          <button v-if="current.items.some((i) => i.mode === 'mask')" @click="matchSkin">
-            Reprendre la teinte du masque
-          </button>
-          <div class="palette">
-            <label v-for="[key, title] in colors" :key="key"
-              ><input type="color" v-model="current[key]" />{{ title }}</label
-            >
-          </div>
-          <div class="fields">
-            <label
-              >Animation<select v-model="current.pose">
-                <option v-for="a in angles" :key="a[0]" :value="a[0]">{{ a[1] }}</option>
-              </select></label
-            >
-            <label
-              >Transition<select v-model="current.transition">
-                <option v-for="a in options" :key="a[0]" :value="a[0]">{{ a[1] }}</option>
-              </select></label
-            >
-          </div>
+          <StudioColors v-if="!current.backdrop" :clip="current" @set="setBackdrop" />
+          <button v-else type="button" @click="openPanel('camera')">Edit background image</button>
+          <MotionPicker
+            :clip="current"
+            :playing="previewClip"
+            @mark="remember"
+            @pause="pause"
+            @preview="previewMotion"
+          />
           <button v-if="project.clips.length > 1" @click="duplicateToAll">
-            Même durée et animation pour tout
+            Apply timing and motion to all outfits
           </button>
-          <div class="stack tight">
-            <h3>Vêtements classiques</h3>
-            <div class="clothes">
-              <div v-for="[key, title] in layers" :key="key">
-                <label :class="{ set: current.clothing?.[key] }" :title="current.clothing?.[key]?.name">
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    :aria-label="title"
-                    @change="dress(key, $event.target as HTMLInputElement)"
-                    :disabled="!!wearBusy"
-                  />
-                  <LoaderCircle v-if="wearBusy === key" class="spin" /><img
-                    v-else-if="current.clothing?.[key]"
-                    :src="fileUrl(current.clothing[key]!.file)"
-                  /><Plus v-else />{{ title }}
-                </label>
-                <button
-                  v-if="current.clothing?.[key]"
-                  @click="undress(key)"
-                  class="icon danger"
-                  :aria-label="'Retirer ' + title"
-                >
-                  <X />
-                </button>
-              </div>
-            </div>
-            <small>Gabarits de 585 × 559 px ou image libre pour le t-shirt.</small>
-          </div>
-          <div class="stack tight">
-            <div class="row between">
-              <h3>Objets ajoutés</h3>
-              <label class="maskUpload"
-                ><Plus /> Mon masque<input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  aria-label="Texture du masque"
-                  :disabled="adding"
-                  @change="privateMask($event.target as HTMLInputElement)"
-              /></label>
-            </div>
-            <div v-if="current.face" class="row worn">
-              <img class="thumb" :src="fileUrl(current.face.file)" /><span class="grow truncate"
-                >{{ current.face.name }}<small>Visage</small></span
-              ><button class="icon danger" @click="current.face = undefined" title="Retirer le visage">
-                <X />
-              </button>
-            </div>
-            <button
-              class="pickmore"
-              v-if="!current.items.length && !current.face"
-              @click="
-                () => {
-                  openPanel('library')
-                  link = ''
-                  search = ''
-                  nextTick(() => linkField?.focus())
-                }
-              "
-            >
-              <Box />Choisir un objet
-            </button>
-            <div class="row worn" v-for="(it, i) in current.items" :key="it.id">
-              <img :src="it.image" class="thumb" /><span class="grow truncate"
-                >{{ it.name
-                }}<small>{{
-                  it.mode === 'poster' ? 'Vignette' : it.mode === 'mask' ? 'Masque 3D' : it.slot
-                }}</small></span
-              >
-              <button
-                v-if="it.mode === 'object' || it.mode === 'rigid'"
-                class="icon"
-                title="Ajuster l’objet"
-                @click="selectedObject = selectedObject === it.id ? '' : it.id"
-              >
-                <SlidersHorizontal />
-              </button>
-              <button
-                @click="
-                  () => {
-                    current.items.splice(i, 1)
-                    remember()
-                  }
-                "
-                class="icon danger"
-                title="Retirer l’objet"
-              >
-                <X />
-              </button>
-            </div>
-            <div v-if="editable" class="stack tight">
-              <label v-if="editable.mode === 'object'"
-                >Position<select v-model="editable.slot">
-                  <option v-for="s in slotOptions" :key="s">{{ s }}</option>
-                </select></label
-              >
-              <label v-for="k in ['scale', 'y', 'z', 'angle'] as const" :key="k"
-                >{{ { scale: 'Échelle', y: 'Hauteur', z: 'Profondeur', angle: 'Rotation' }[k] }} ·
-                {{ editable[k] }}
-                <input
-                  type="range"
-                  v-model.number="editable[k]"
-                  :min="k === 'scale' ? 0.15 : k === 'angle' ? -180 : -3"
-                  :max="k === 'angle' ? 180 : 3"
-                  :step="k === 'angle' ? 1 : 0.05"
-                />
-              </label>
-            </div>
-          </div>
         </div>
         <CameraControls
           v-else-if="panel === 'camera'"
@@ -2053,65 +1803,62 @@ onUnmounted(() => {
         <div class="stack" v-else-if="panel === 'text'">
           <div class="fields">
             <label
-              >Code CAC<input v-model.trim="current.code" maxlength="24" placeholder="Code de la tenue"
+              >Outfit code<input v-model.trim="current.code" maxlength="24" placeholder="e.g. BE1AED"
             /></label>
             <label
-              >Prix en Robux<input
+              >Price in Robux<input
                 type="number"
                 min="0"
                 max="99999999"
                 v-model.number="current.price"
-                :placeholder="autoPrice === null ? 'Prix manuel' : 'Auto · ' + autoPrice"
+                :placeholder="autoPrice === null ? 'Manual price' : 'Auto · ' + autoPrice"
                 @input="current.showPrice = true"
             /></label>
           </div>
           <label class="row"
-            ><input type="checkbox" v-model="current.showPrice" />Afficher le prix
+            ><input type="checkbox" v-model="current.showPrice" />Show price
             <small v-if="priceFor(current) !== null">{{ priceFor(current) }} R$</small></label
           >
           <small v-if="priceFor(current) === null && current.showPrice"
-            >Indique le prix, il manque au moins un tarif catalogue.</small
+            >Enter a price to include items with no listed cost.</small
           >
-          <h3>Texte à l’écran</h3>
+          <h3>Text on screen</h3>
           <label
-            >Pour cette tenue<input
-              v-model="current.text"
-              maxlength="60"
-              placeholder="Titre ou ID de l’objet"
+            >For this outfit<input v-model="current.text" maxlength="60" placeholder="Title or item ID"
           /></label>
           <div class="row">
             <label class="grow"
               >Position<select v-model="current.textPos">
-                <option value="top">En haut</option>
-                <option value="center">Centré</option>
-                <option value="bottom">En bas</option>
+                <option value="top">Top</option>
+                <option value="center">Centered</option>
+                <option value="bottom">Bottom</option>
               </select></label
             >
-            <label>Couleur<input type="color" v-model="current.ink" /></label>
+            <label>Color<input type="color" v-model="current.ink" /></label>
           </div>
           <button v-if="current.items.length" @click="current.text = current.items[0].name">
-            Utiliser le nom de l’objet
+            Use item name
           </button>
           <button
             v-if="current.items[0]?.id && /^\d+$/.test(current.items[0].id)"
             @click="current.text = current.items[0].id"
           >
-            Inscrire l’ID
+            Use item ID
           </button>
           <button class="ghost danger" v-if="current.text" @click="current.text = ''">
-            <Trash2 /> Effacer le texte
+            <Trash2 /> Clear Text
           </button>
           <div class="fields">
             <button @click="titleCard('intro')"><Plus />Intro</button
-            ><button @click="titleCard('outro')"><Plus />Écran de fin</button>
+            ><button @click="titleCard('outro')"><Plus />End screen</button>
           </div>
         </div>
         <div class="stack" v-else>
-          <h3>Piste audio</h3>
+          <h3>Audio track</h3>
           <label class="drop"
             ><LoaderCircle v-if="audioBusy" class="spin" /><Music2 v-else />{{
-              project.audio ? 'Remplacer' : 'Importer un son'
-            }}<small>MP3, AAC ou WAV · 6 Mo maximum</small
+              project.audio ? 'Replace' : 'Import sound'
+            }}<small>MP3, AAC or WAV · 6 MB max</small
             ><input
               type="file"
               accept="audio/*"
@@ -2130,7 +1877,7 @@ onUnmounted(() => {
                 @input="audioSync()"
             /></label>
             <label
-              >Début du son (s)<input
+              >Sound start (s)<input
                 type="number"
                 step=".1"
                 min="0"
@@ -2145,7 +1892,7 @@ onUnmounted(() => {
                 "
             /></label>
             <label
-              >Fondu audio · {{ project.audio.fade ?? 0.3 }} s<input
+              >Audio fondue · {{ project.audio.fade ?? 0.3 }} s<input
                 type="range"
                 min="0"
                 max="3"
@@ -2153,7 +1900,7 @@ onUnmounted(() => {
                 v-model.number="project.audio.fade"
                 @input="audioSync()"
             /></label>
-            <small>La piste boucle si elle est plus courte que le montage.</small>
+            <small>The loop track if it is shorter than edit.</small>
             <button
               :disabled="audioBusy"
               @click="
@@ -2163,7 +1910,7 @@ onUnmounted(() => {
                 }
               "
             >
-              <Music2 /> Caler au rythme
+              <Music2 /> Rhythming
             </button>
             <button
               class="ghost danger"
@@ -2174,13 +1921,13 @@ onUnmounted(() => {
                 }
               "
             >
-              <Trash2 />Supprimer la piste
+              <Trash2 />Delete Track
             </button>
           </template>
         </div>
       </section>
       <div class="mobiletools toolsnav card">
-        <button :class="{ active: mobile === 'library' }" @click="openPanel('library')"><Box />Objets</button>
+        <button :class="{ active: mobile === 'library' }" @click="openPanel('library')"><Box />Items</button>
         <button
           v-for="t in tabs"
           :key="t.key"
@@ -2196,45 +1943,29 @@ onUnmounted(() => {
             <button
               type="button"
               class="plain arrange"
-              title="Organiser les plans"
-              aria-label="Organiser les plans"
-              :disabled="adding || !!wearBusy || rendering"
+              title="Arrange shots"
+              aria-label="Arrange shots"
+              :disabled="adding || rendering"
               @click="openBoard"
             >
-              <LayoutGrid />Tenues <span class="tag gray">{{ project.clips.length }}</span>
+              <LayoutGrid />Outfits <span class="tag gray">{{ project.clips.length }}</span>
             </button>
           </h2>
           <div class="row controls">
-            <button
-              type="button"
-              class="series"
-              title="Série de masques"
-              @click="openSeries"
-              :disabled="adding || !!wearBusy"
-            >
-              <Clapperboard /><span>Série</span>
-            </button>
-            <button
-              title="Déplacer à gauche"
-              class="icon"
-              :disabled="index === 0"
-              @click="move(index, index - 1)"
-            >
+            <button title="Move left" class="icon" :disabled="index === 0" @click="move(index, index - 1)">
               <ArrowLeft />
             </button>
             <button
-              title="Déplacer à droite"
+              title="Move right"
               class="icon"
               :disabled="index === project.clips.length - 1"
               @click="move(index, index + 1)"
             >
               <ArrowRight />
             </button>
-            <button title="Dupliquer la tenue" class="icon" @click="add(current)"><Copy /></button>
-            <button title="Supprimer la tenue" class="icon danger" @click="erase"><Trash2 /></button>
-            <button class="primary" title="Nouvelle tenue" @click="add()">
-              <Plus /><span>Ajouter</span>
-            </button>
+            <button title="Duplicate outfit" class="icon" @click="add(current)"><Copy /></button>
+            <button title="Delete outfit" class="icon danger" @click="erase"><Trash2 /></button>
+            <button class="primary" title="New outfit" @click="add()"><Plus /><span>Add</span></button>
           </div>
         </div>
         <div class="strip" ref="strip">
@@ -2258,11 +1989,7 @@ onUnmounted(() => {
               }}<small
                 >{{ c.duration }} s ·
                 {{
-                  c.card
-                    ? 'Titre'
-                    : c.movement === 'path'
-                      ? 'Trajet'
-                      : angles.find((a) => a[0] === c.pose)?.[1]
+                  c.card ? 'Title' : c.movement === 'path' ? 'Path' : angles.find((a) => a[0] === c.pose)?.[1]
                 }}</small
               ></span
             >
@@ -2272,19 +1999,19 @@ onUnmounted(() => {
               :style="{ left: position(project, time).fraction * 100 + '%' }"
             />
           </button>
-          <button class="plustile" @click="add()" title="Ajouter une tenue"><Plus /></button>
+          <button class="plustile" @click="add()" title="Add an outfit"><Plus /></button>
         </div>
         <div class="row duration">
           <input
-            aria-label="Nom de la tenue"
+            aria-label="Name of the outfit"
             v-model="current.title"
             maxlength="44"
-            placeholder="Nom de la tenue"
+            placeholder="Name of the outfit"
           />
           <label class="row"
-            >Durée<input
+            >Duration<input
               type="range"
-              aria-label="Durée de la tenue"
+              aria-label="Shot duration"
               min=".5"
               max="12"
               step=".1"
@@ -2292,7 +2019,41 @@ onUnmounted(() => {
               @input="cameraEdge === 'end' ? showCamera('end') : choose(index)"
             /><b>{{ current.duration }} s</b></label
           >
-          <button class="icon" title="Scinder ici" @click="split"><Scissors /></button>
+          <button
+            class="split-toggle"
+            title="Split or trim shot"
+            :aria-expanded="cutting"
+            @click="startCut"
+            :disabled="current.duration < 1"
+          >
+            <Scissors />Split
+          </button>
+        </div>
+        <div v-if="cutting" class="split-panel stack tight">
+          <div class="row between">
+            <strong>Split or trim</strong><small>Keep at least 0.5 s on each side.</small
+            ><button class="icon" aria-label="Close split tool" @click="cutting = false"><X /></button>
+          </div>
+          <div class="row">
+            <b>{{ seconds(cutPoint.offset) }}</b>
+            <input
+              type="range"
+              aria-label="Split point"
+              min=".5"
+              :max="cutPoint.end - 0.5"
+              :value="cutPoint.offset"
+              step=".01"
+              @input="seek(cutPoint.start + Number(($event.target as HTMLInputElement).value))"
+            />
+            <b>{{ seconds(cutPoint.end - cutPoint.offset) }}</b>
+          </div>
+          <div class="split-actions" v-if="cutPoint.offset >= 0.49 && cutPoint.end - cutPoint.offset >= 0.49">
+            <button @click="trim('before')">Trim start</button>
+            <button class="primary" :disabled="project.clips.length >= 60" @click="split">
+              <Scissors />Split here
+            </button>
+            <button @click="trim('after')">Trim end</button>
+          </div>
         </div>
       </section>
     </div>
@@ -2307,19 +2068,6 @@ onUnmounted(() => {
       @apply="applyBoard"
     />
     <Tempo v-if="modal === 'tempo' && project.audio" :film="project" @close="close" @apply="applyTiming" />
-    <Finder
-      v-if="modal === 'finder'"
-      :verify="checkWearable"
-      :initial="search"
-      @close="close"
-      @pick="
-        (items) => {
-          close()
-          mode = 'auto'
-          importItem(items, true)
-        }
-      "
-    />
     <MaskSeries
       v-if="modal === 'series'"
       :initial="initialSeries"
@@ -2331,7 +2079,7 @@ onUnmounted(() => {
       @insert="insertSeries"
     />
     <Modal
-      :title="previousProject ? 'Historique du montage' : 'Mes projets'"
+      :title="previousProject ? 'Project history' : 'My projects'"
       v-if="modal === 'projects'"
       @close="close"
     >
@@ -2349,7 +2097,7 @@ onUnmounted(() => {
       />
       <div class="stack" v-else>
         <button class="primary" @click="openDoc()" :disabled="saving || removeBusy">
-          <Plus />Nouveau montage
+          <Plus />New project
         </button>
         <LocalNotes
           :notes="notes"
@@ -2361,7 +2109,7 @@ onUnmounted(() => {
           @restore="recoverLocal"
         />
         <p v-if="loadIssue" class="warn">
-          Liste des projets indisponible. <button @click="refresh">Actualiser</button>
+          List of projects not available. <button @click="refresh">Refresh</button>
         </p>
         <div class="row doc" v-for="d in projects" :key="d.id">
           <button class="row grow" @click="openDoc(d)" :disabled="saving || removeBusy">
@@ -2374,15 +2122,15 @@ onUnmounted(() => {
             /><Clapperboard v-else /><span class="grow truncate"
               >{{ d.name
               }}<small
-                >{{ d.data.clips.length }} {{ d.data.clips.length === 1 ? 'plan' : 'plans' }} ·
+                >{{ d.data.clips.length }} {{ d.data.clips.length === 1 ? 'shot' : 'shots' }} ·
                 {{ seconds(total(d.data)) }} · {{ stamp(d.modified) }}</small
               ></span
             ><ChevronRight />
           </button>
           <button
             class="icon"
-            title="Historique du montage"
-            :aria-label="'Historique de ' + d.name"
+            title="Project history"
+            :aria-label="'History of ' + d.name"
             :disabled="removeBusy"
             @click="
               () => {
@@ -2396,19 +2144,18 @@ onUnmounted(() => {
           <button
             class="ghost danger"
             :disabled="saving || removeBusy"
-            :aria-label="'Supprimer ' + d.name"
+            :aria-label="'Delete ' + d.name"
             @click="removeDoc(d)"
           >
-            <Trash2 />{{ removeId === d.id ? 'Confirmer' : '' }}
+            <Trash2 />{{ removeId === d.id ? 'Confirm' : '' }}
           </button>
           <small v-if="removeId === d.id" class="remove-info"
-            >Confirmer efface aussi les versions de ce projet.
-            <button class="plain" :disabled="removeBusy" @click="removeId = ''">Annuler</button></small
+            >Confirm also erases the versions of this project.
+            <button class="plain" :disabled="removeBusy" @click="removeId = ''">Cancel</button></small
           >
         </div>
         <p v-if="!projects.length" class="note">
-          Les modifications sont enregistrées automatiquement pour retrouver tes montages sur tes autres
-          appareils.
+          Save a project to access it on your other devices. Further changes sync automatically.
         </p>
       </div>
       <p class="warn" v-if="saveIssue">{{ saveIssue }}</p>
@@ -2420,7 +2167,7 @@ onUnmounted(() => {
       @close="close"
       @create="anotherVideo"
     />
-    <Modal title="Exporter la vidéo" v-if="modal === 'export'" @close="close">
+    <Modal title="Export video" v-if="modal === 'export'" @close="close">
       <div class="stack">
         <template v-if="!outputUrl">
           <div class="tabs export-tabs" v-if="videos?.available || background">
@@ -2430,7 +2177,7 @@ onUnmounted(() => {
               :class="{ active: !background }"
               @click="background = false"
             >
-              <MonitorSmartphone />Cet appareil
+              <MonitorSmartphone />This device
             </button>
             <button
               :disabled="rendering || submitting"
@@ -2438,24 +2185,24 @@ onUnmounted(() => {
               :class="{ active: background }"
               @click="background = true"
             >
-              <CloudUpload />En arrière-plan
+              <CloudUpload />Background
             </button>
           </div>
           <div class="row between">
             <b class="truncate">{{ name }}</b><span class="tag"
-              >{{ project.format }} · {{ seconds(length) }} s</span
+              >{{ project.format }} · {{ seconds(length) }}</span
             >
           </div>
           <div class="fields">
             <label
-              >Résolution<select v-model.number="quality" :disabled="rendering || submitting">
+              >Resolution<select v-model.number="quality" :disabled="rendering || submitting">
                 <option :value="540">540p</option>
                 <option :value="720">720p HD</option>
                 <option :value="1080">1080p Full HD</option>
               </select></label
             >
             <label
-              >Images par seconde<select v-model.number="fps" :disabled="rendering || submitting">
+              >Frames per second<select v-model.number="fps" :disabled="rendering || submitting">
                 <option :value="24">24</option>
                 <option :value="30">30</option>
                 <option :value="60">60</option>
@@ -2464,31 +2211,30 @@ onUnmounted(() => {
           </div>
           <p class="muted">
             {{ size(project.format, quality).join(' × ') }} pixels ·
-            {{ project.audio ? 'Avec piste audio' : 'Sans piste audio' }}
+            {{ project.audio ? 'With audio track' : 'Without audio track' }}
           </p>
           <template v-if="background && videos">
             <p class="note">
-              Une machine privée chez Modal calcule le MP4. Une fois l’export lancé, tu peux fermer l’onglet.
-              La vidéo reste disponible 24 h dans Mes exports.
+              Once the cloud export starts, you can close this tab. The MP4 will be available in My exports
+              for 24 hours.
             </p>
             <div class="stack tight">
               <div class="row between">
-                <b>Temps de calcul</b><span class="tag">{{ videos.remaining }} / {{ videos.limit }} min</span>
+                <b>Cloud render time</b
+                ><span class="tag">{{ videos.remaining }} / {{ videos.limit }} min</span>
               </div>
               <small
-                >Sur 30 jours glissants. Chaque export réserve {{ videos.minutes }} min. Après confirmation,
-                seules les minutes entamées sont décomptées.</small
+                >Each export reserves {{ videos.minutes }} min against a rolling 30-day limit. Unused full
+                minutes are returned when the server confirms completion.</small
               >
             </div>
             <p v-if="cloudError" class="warn" role="alert">{{ cloudError }}</p>
-            <p v-if="videos.busy" class="muted">
-              Un export est en cours. Tu pourras en lancer un autre dès qu’il sera terminé.
-            </p>
+            <p v-if="videos.busy" class="muted">An export is in progress. Start another when it finishes.</p>
             <p v-else-if="exportsList.length >= exportLimit" class="muted">
-              Supprime une vidéo pour libérer une place.
+              Delete an export to free up space.
             </p>
             <p v-else-if="videos.remaining < videos.minutes" class="warn">
-              Temps insuffisant. Prochain créneau prévu le {{ videos.next ? stamp(videos.next) : '—' }}.
+              Not enough render time. Next available slot {{ videos.next ? stamp(videos.next) : '—' }}.
             </p>
             <p v-else-if="cloudProblem" class="warn">{{ cloudProblem }}</p>
             <button
@@ -2498,28 +2244,28 @@ onUnmounted(() => {
               @click="submitVideo"
             >
               <LoaderCircle class="spin" v-if="submitting" /><CloudUpload v-else />
-              {{ submitting ? 'Envoi en cours…' : 'Lancer le MP4' }}
+              {{ submitting ? 'Starting export…' : 'Start MP4 export' }}
             </button>
             <button v-if="exportsList.length || unconfirmed" @click="showVideos" :disabled="submitting">
-              <CloudDownload />Mes exports · {{ exportsList.length }}
+              <CloudDownload />My exports · {{ exportsList.length }}
             </button>
-            <button v-else-if="cloudError" @click="cloud.refresh"><RefreshCw />Actualiser</button>
+            <button v-else-if="cloudError" @click="cloud.refresh"><RefreshCw />Refresh</button>
           </template>
           <template v-else>
             <p class="note">
-              L’export s’effectue sur cet appareil. Garde cet onglet ouvert. Le format sera MP4 ou WebM selon
-              les codecs disponibles.
+              Keep this tab open while the video exports. The file will be MP4 or WebM depending on your
+              device.
             </p>
             <template v-if="rendering"
               ><progress :value="progress" max="1" />
               <div class="row between">
-                <b>{{ Math.round(progress * 100) }} %</b><button @click="controller?.abort()">Arrêter</button>
+                <b>{{ Math.round(progress * 100) }} %</b><button @click="controller?.abort()">Stop</button>
               </div></template
             >
-            <button v-else class="primary" @click="render"><Download />Générer la vidéo</button>
+            <button v-else class="primary" @click="render"><Download />Generate video</button>
             <p class="warn" v-if="exportError">{{ exportError }}</p>
             <button v-if="!videos && cloudError && !rendering" @click="cloud.refresh">
-              <RefreshCw />Vérifier l’export à distance
+              <RefreshCw />Check remote export
             </button>
           </template>
         </template>
@@ -2527,11 +2273,11 @@ onUnmounted(() => {
           <video :src="outputUrl" controls playsinline />
           <div class="row">
             <a class="btn primary grow" :href="outputUrl" :download="outputFile?.name"
-              ><Download />Télécharger {{ outputFile?.type === 'video/mp4' ? 'MP4' : 'WebM' }}</a
+              ><Download />Download {{ outputFile?.type === 'video/mp4' ? 'MP4' : 'WebM' }}</a
             >
-            <button v-if="shareable" @click="share"><Share2 />Partager</button>
+            <button v-if="shareable" @click="share"><Share2 />Share</button>
           </div>
-          <button @click="startExport">Changer la qualité</button>
+          <button @click="startExport">Change quality</button>
         </template>
       </div>
     </Modal>
@@ -2591,19 +2337,10 @@ onUnmounted(() => {
   gap: 12px;
   padding: 18px;
   height: var(--h);
-  overflow: hidden;
+  overflow: auto;
 }
 .library .url button {
   padding: 10px;
-}
-.library .finder {
-  color: var(--purple);
-  background: var(--light);
-  border-color: transparent;
-  min-height: 39px;
-}
-.library .finder:hover {
-  border-color: #b9abfa;
 }
 .issues {
   overflow-y: auto;
@@ -2615,144 +2352,60 @@ onUnmounted(() => {
 .issues > div + div {
   margin-top: 5px;
 }
-.clothes label,
-.maskUpload {
-  overflow: hidden;
-}
-.maskUpload:focus-within {
-  outline: 2px solid var(--purple);
-  outline-offset: 3px;
-}
-.maskUpload {
-  position: relative;
-  cursor: pointer;
-  flex-direction: row;
-  align-items: center;
-  color: var(--purple);
-}
-.maskUpload input {
-  opacity: 0;
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-  cursor: pointer;
-}
-.as select {
-  min-height: 28px;
-  padding: 4px 7px;
-  font-size: 12px;
-}
-.searchBox {
-  position: relative;
-}
-.searchBox input {
-  padding: 8px 8px 8px 34px;
-  font-size: 13px;
-  border: 0;
-  background: #f5f6fa;
-}
-.searchBox svg {
-  position: absolute;
-  left: 9px;
-  top: 10px;
-  color: var(--muted);
-  width: 16px;
-  height: 16px;
-}
-.sources,
 .wideTabs {
   width: 100%;
 }
-.sources button {
-  padding-inline: 6px;
-}
-.sources button,
 .wideTabs button {
   flex: 1;
 }
-.items {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 13px 10px;
+.library {
   overflow: auto;
-  grid-auto-rows: max-content;
-  align-content: start;
   scrollbar-width: thin;
-  padding: 2px 6px 8px 2px;
 }
-.items button {
-  padding: 0;
-  min-width: 0;
-  display: block;
-  text-align: left;
-  background: transparent;
-  box-shadow: none;
-  border: 0;
-  position: relative;
-  height: max-content;
+.worn-list {
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
-.items .truncate {
-  display: block;
-  width: 100%;
-  font-size: 11px;
-  line-height: 1.55;
-}
-.items button img {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1;
-  border-radius: 12px;
-  background: #f4f4f8;
-  border: 1px solid #eeeff5;
-  object-fit: contain;
-}
-.items button.picked img,
-.items button:hover img {
-  border: 1px solid var(--purple);
-  background: #f1eeff;
-}
-.items i {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
+.wear-empty {
+  padding: 30px 12px;
   display: grid;
-  place-items: center;
-  background: var(--purple);
-  color: white;
+  justify-items: center;
+  gap: 9px;
+  color: var(--muted);
+  text-align: center;
 }
-.items i svg {
-  width: 13px;
-  height: 13px;
+.wear-empty svg {
+  width: 34px;
+  height: 34px;
+  color: var(--purple);
+  margin-bottom: 5px;
 }
-.items .empty {
-  grid-column: 1/-1;
+.wear-total {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
-.saved {
-  overflow: auto;
+.wear-total .plain {
+  color: var(--purple);
 }
-.doc {
-  flex-wrap: wrap;
-  gap: 8px;
+.split-panel {
+  padding: 10px 12px;
+  background: var(--raised);
+  border-radius: 11px;
 }
-.doc button:first-child {
-  min-width: 100px;
-  flex-basis: 0;
+.split-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: 6px;
 }
-.remove-info {
-  width: 100%;
-  line-height: 1.55;
+.split-actions button,
+.split-toggle {
+  padding: 6px 9px;
+  font-size: 12px;
 }
-.doc:has(.remove-info) button:first-child {
-  flex-basis: 100%;
-}
-.saved button,
-.doc button {
-  text-align: left;
+.split-toggle[aria-expanded='true'] {
+  background: var(--light);
+  color: var(--purple);
 }
 .monitor {
   grid-area: monitor;
@@ -2760,7 +2413,7 @@ onUnmounted(() => {
   min-width: 0;
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: var(--h);
-  background: linear-gradient(115deg, #e8e8f1, #f0f1f8);
+  background: linear-gradient(125deg, #23232f, #16161d);
   padding: 11px 18px 15px;
 }
 .monitorTop {
@@ -2771,7 +2424,7 @@ onUnmounted(() => {
 }
 
 .formats {
-  background: #dcdfea;
+  background: var(--border);
 }
 .formats button {
   min-width: 48px;
@@ -2787,7 +2440,7 @@ onUnmounted(() => {
   max-height: 100%;
   max-width: 100%;
   border-radius: 8px;
-  box-shadow: 0 6px 26px #3e406427;
+  box-shadow: 0 6px 26px #00000033;
   cursor: grab;
   touch-action: none;
 }
@@ -2873,7 +2526,7 @@ onUnmounted(() => {
 .clothes label {
   cursor: pointer;
   position: relative;
-  border: 1px dashed #cccddb;
+  border: 1px dashed var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2910,30 +2563,12 @@ onUnmounted(() => {
   min-height: 23px;
   width: 23px;
   height: 23px;
-  box-shadow: 0 1px 5px #34305929;
+  box-shadow: 0 1px 5px #00000033;
   border-radius: 50%;
-  background: white;
+  background: var(--surface);
 }
 .clothes button svg {
   width: 13px;
-}
-.styles {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 9px;
-}
-.styles button {
-  aspect-ratio: 1;
-  padding: 3px;
-  border: 0;
-}
-.styles button.picked {
-  outline: 2px solid var(--purple);
-  outline-offset: 2px;
-}
-.styles svg {
-  width: 66%;
-  height: 66%;
 }
 .inspector label {
   font-size: 12px;
@@ -2942,41 +2577,6 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 530;
   max-width: 100%;
-}
-.skin {
-  justify-content: space-between;
-  font-size: 12px;
-  gap: 4px;
-}
-.tone {
-  height: 25px;
-  min-height: 0;
-  width: 25px;
-  min-width: 0;
-  padding: 0;
-  border-radius: 100%;
-  border: 1px solid #0001;
-}
-.tone[aria-pressed='true'] {
-  outline: 2px solid var(--purple);
-  outline-offset: 2px;
-}
-.palette {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 9px;
-}
-.palette label {
-  text-align: center;
-  color: #646777;
-  font-weight: 520;
-  align-items: center;
-  font-size: 11px;
-}
-.palette input {
-  width: 100%;
-  height: 32px;
-  padding: 1px 3px;
 }
 .worn {
   font-size: 13px;
@@ -3031,7 +2631,7 @@ onUnmounted(() => {
   padding: 7px 12px;
 }
 .timeline .series:hover {
-  border-color: #c3b4ff;
+  border-color: #54487c;
 }
 .timeline .primary {
   padding: 8px 11px;
@@ -3054,7 +2654,7 @@ onUnmounted(() => {
   gap: 10px;
   min-height: 64px;
   border: 1px solid #0001;
-  background: color-mix(in srgb, var(--tint), white 47%);
+  background: color-mix(in srgb, var(--tint), var(--surface) 81%);
   text-align: left;
 }
 .strip .thumb,
@@ -3080,8 +2680,8 @@ onUnmounted(() => {
   min-width: 58px;
   justify-content: center;
   box-shadow: none;
-  background: #fafaff;
-  border: 1px dashed #c3bddc;
+  background: var(--surface);
+  border: 1px dashed #54487c;
   color: var(--purple);
 }
 .cursor {
@@ -3174,6 +2774,10 @@ video {
   .stage canvas {
     touch-action: pan-y;
   }
+  .split-panel {
+    scroll-margin-top: calc(var(--preview) + 10px);
+    scroll-margin-bottom: 20px;
+  }
   .timeline {
     order: 2;
     padding: 10px 12px;
@@ -3185,9 +2789,9 @@ video {
     padding: 5px;
     position: sticky;
     top: calc(var(--preview) + 5px);
-    scroll-margin-top: calc(var(--preview) + 5px);
+
     z-index: 5;
-    box-shadow: 0 4px 12px #19183416;
+    box-shadow: 0 4px 12px #00000033;
   }
   .library,
   .inspector {
@@ -3210,6 +2814,8 @@ video {
   }
   .library.isMobile,
   .inspector.isMobile {
+    scroll-margin-top: calc(var(--preview) + 77px);
+    padding-top: 16px;
     display: flex;
   }
   .inspector .toolsnav {
@@ -3296,6 +2902,11 @@ video {
     z-index: 0;
     height: 260px;
   }
+  .library.isMobile,
+  .inspector.isMobile,
+  .split-panel {
+    scroll-margin-top: 68px;
+  }
   .mobiletools {
     top: 0;
     scroll-margin-top: 0;
@@ -3365,7 +2976,7 @@ video {
 .loadingFrame {
   z-index: 2;
   background: #201e32d6;
-  color: white;
+  color: #ffffff;
   font-size: 12px;
   padding: 8px 13px;
   border-radius: 20px;

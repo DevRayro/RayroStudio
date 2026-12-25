@@ -39,7 +39,7 @@ export function pinch(fit: Fit, before: Touch, after: Touch, anchor: Touch) {
 }
 export function dimensions(source: { width: number; height: number }, fit: Fit) {
   const ratio = source.width / source.height
-  if (!Number.isFinite(ratio) || ratio <= 0) throw Error('Dimensions de texture invalides.')
+  if (!Number.isFinite(ratio) || ratio <= 0) throw Error('Invalid texture dimensions.')
   const side = size * fit.scale
   if (fit.shape === 'stretch') return { width: side, height: side }
   const landscape = ratio >= 1
@@ -160,18 +160,18 @@ export function paint(target: HTMLCanvasElement, image: HTMLImageElement, fit: F
 type Triangle = [number, number, number, number, number, number]
 export function unwrap(buffer: ArrayBuffer) {
   const f = new Float32Array(buffer)
-  if (!f.length || f.length % 24 || f.length > 12000 * 8) throw Error('Maillage UV illisible.')
+  if (!f.length || f.length % 24 || f.length > 12000 * 8) throw Error('Unreadable UV mesh.')
   const triangles: Triangle[] = []
   let outside = false
   for (let i = 0; i < f.length; i += 24) {
     const t: Triangle = [f[i + 3], f[i + 4], f[i + 11], f[i + 12], f[i + 19], f[i + 20]]
-    if (!t.every(Number.isFinite)) throw Error('Repères UV non valides.')
+    if (!t.every(Number.isFinite)) throw Error('Invalid UV marks.')
     if (t.some((x) => x < -0.00001 || x > 1.00001)) outside = true
     const [a, b, c, d, e, h] = t
     // Ignore faces that project to less than a hundredth of a pixel.
     if (Math.abs((c - a) * (h - b) - (d - b) * (e - a)) > 2e-8) triangles.push(t)
   }
-  if (!triangles.length) throw Error('Aucune surface UV utilisable sur ce modèle.')
+  if (!triangles.length) throw Error('No UV surface usable on this model.')
   return { triangles, outside }
 }
 export function drawGuide(canvas: HTMLCanvasElement, triangles: Triangle[], coverage = false, stroke = 1.6) {
@@ -213,6 +213,6 @@ export function transparency(coverage: Uint8ClampedArray, rgba: Uint8ClampedArra
 }
 export function asPng(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Échec de création du PNG.'))), 'image/png'),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Failed to create PNG.'))), 'image/png'),
   )
 }

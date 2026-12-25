@@ -14,6 +14,10 @@ local workspace = {GetChildren = function() return copies end}
 workspace.WaitForChild=function(_,key) if key=="RayroLocalAtelier" then return dock end end
 local game = {PlaceId = 0, GetService = function(_,id) return services[id] end}
 services.RunService = {IsRunning=function() return false end}
+local deferred
+local task={delay=function(_,callback) assert(not deferred) deferred=callback end}
+local now = 0
+local os={clock=function() return now end}
 local change
 services.Selection = {
     Set = function(_,list) selection = list selectedCount += 1 if change then change() end end,
@@ -89,6 +93,17 @@ do
 %%TOOLBAR%%
 end
 assert(#copies == count and restored == count and selection[1]==copies[1])
+local initial = 0
+if dock and prepared and count==1 then
+    assert(deferred and dialogs==0)
+    if %%CHANGE%% then selection={} end
+    deferred()
+    initial=%%CHANGE%% and 0 or 1
+    assert(dialogs==initial)
+    now=5
+else
+    assert(not deferred)
+end
 if dock then
     assert(callbacks.RayroPanel and widget.Enabled and controls.Preview.CurrentCamera)
     if prepared then assert(controls.OpenDialog) else assert(not controls.OpenDialog) end
@@ -102,11 +117,11 @@ if dock then
             selection={copies[i%count+1]}
             if count==1 then selection={} end
             controls.OpenDialog.fire()
-            assert(dialogs==i-1)
+            assert(dialogs==initial+i-1)
             controls["Pick"..i].fire()
             controls.OpenDialog.fire()
             controls.OpenDialog.fire()
-            assert(dialogs==i)
+            assert(dialogs==initial+i)
         end
     end
     widget.Enabled=false

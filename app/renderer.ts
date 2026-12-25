@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { framingAt, motionTime } from '../shared/motion'
 import { backdropFrame } from '../shared/backdrop'
+import { studioStops } from '../shared/stage'
 import { avatar } from './r6'
 import { slate, details } from './captions'
 import { accessory } from './character'
@@ -48,9 +49,11 @@ export class Renderer {
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     })
-    const key = new T.DirectionalLight(0xfffcf9, 1.35)
-    key.position.set(-4, 7, 9)
-    this.scene.add(new T.HemisphereLight(0xffffff, 0xeeeefb, 2.2), key)
+    const key = new T.DirectionalLight(0xfff9f4, 1.76)
+    key.position.set(-5, 8, 8)
+    const rim = new T.DirectionalLight(0xfffaff, 2.1)
+    rim.position.set(1, 4, -5)
+    this.scene.add(new T.HemisphereLight(0xffffff, 0xdadef5, 1.98), key, rim)
     this.ctx = canvas.getContext('2d', { alpha: false })!
   }
   resize(w: number, h: number) {
@@ -88,7 +91,7 @@ export class Renderer {
           if (item.mode === 'object') actor.parents[item.slot].add(await accessory(item))
           if (item.mode === 'rigid' && item.mount) {
             const anchor = actor.anchors.get(item.mount.anchor)
-            if (!anchor) throw Error('Cette attache n’existe pas sur le R6.')
+            if (!anchor) throw Error('This attachment does not exist on the R6.')
             const { mounted } = await import('./wardrobe')
             anchor.add(await mounted(item))
           }
@@ -135,11 +138,14 @@ export class Renderer {
         ctx.fillRect(0, 0, w, h)
       }
     } else if (c.back !== 'solid') {
-      const g = ctx.createRadialGradient(w * 0.52, h * 0.39, 0, w * 0.5, h * 0.45, h * 0.68)
-      g.addColorStop(0, '#ffffffaa')
-      g.addColorStop(0.64, '#ffffff21')
-      g.addColorStop(1, '#2c234615')
+      const g = ctx.createLinearGradient(0, 0, 0, h)
+      for (const [at, color] of studioStops(c.bg)) g.addColorStop(at, color)
       ctx.fillStyle = g
+      ctx.fillRect(0, 0, w, h)
+      const glow = ctx.createRadialGradient(w / 2, h * 0.46, 0, w / 2, h * 0.46, Math.max(w * 0.6, h * 0.5))
+      glow.addColorStop(0, '#ffffff0f')
+      glow.addColorStop(1, '#ffffff00')
+      ctx.fillStyle = glow
       ctx.fillRect(0, 0, w, h)
       if (c.back === 'grid') {
         ctx.strokeStyle = '#ffffff60'
@@ -161,8 +167,8 @@ export class Renderer {
       slate(ctx, c, elapsed / c.duration, poster)
     } else {
       const {
-        center,
-        full,
+        center: target,
+        full: view,
         shadow: weight,
         angle,
         tilt,
@@ -172,16 +178,27 @@ export class Renderer {
         floor: box.min.y,
         top: box.max.y,
         waist: actor.waist,
-        span: Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * 2,
+        span:
+          2 *
+          Math.hypot(
+            Math.max(Math.abs(box.min.x), Math.abs(box.max.x)),
+            c.turns || c.pose === 'spin' || c.destination || c.angle
+              ? Math.max(Math.abs(box.min.z), Math.abs(box.max.z))
+              : 0,
+          ),
         labels: !!(c.code?.trim() || (c.showPrice && priceFor(c) !== null) || c.text),
       })
+      // A low horizon keeps space for the code and the price, even with tall hair.
+      const studio = c.focus === 'body' && !c.destination && h > w && c.back === 'gradient' && !background
+      const full = studio ? Math.max(view, 9.78 / c.zoom, (box.max.y - box.min.y) / 0.565 / c.zoom) : view
+      const center = studio ? (box.min.y + box.max.y) / 2 + full * 0.035 : target
       const distance = 16,
         halfWidth = (full * w) / h / 2
       Object.assign(this.camera, { left: -halfWidth, right: halfWidth, top: full / 2, bottom: -full / 2 })
       this.camera.updateProjectionMatrix()
       this.camera.position.set(0, center + Math.sin(rad(tilt)) * distance, distance * Math.cos(rad(tilt)))
       this.camera.lookAt(0, center, 0)
-      actor.pose(progress, t, c, angle)
+      actor.pose(progress, c.pose === 'idle' ? elapsed : t, c, angle)
       if (weight > 0 && (c.backdrop || c.back !== 'solid')) {
         const plane = new T.Vector3(0, 0, 0)
         this.camera.updateMatrixWorld()
@@ -189,13 +206,34 @@ export class Renderer {
         ctx.save()
         ctx.globalAlpha *= weight
         ctx.translate(w / 2, ((1 - plane.y) * h) / 2)
-        ctx.scale(h / full, (h / full) * 0.18)
-        const shadow = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 1.94)
-        shadow.addColorStop(0, '#26233f55')
-        shadow.addColorStop(0.55, '#25244127')
-        shadow.addColorStop(1, '#25244100')
-        ctx.fillStyle = shadow
-        ctx.fillRect(-2, -2, 4, 4)
+        const unit = h / full
+        ctx.scale(unit, unit)
+        function ellipse(x: number, y: number, rx: number, ry: number, strength: number) {
+          ctx.save()
+          ctx.translate(x, y)
+          ctx.scale(rx, ry)
+          ctx.globalAlpha *= strength
+          const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+          shadow.addColorStop(0, '#060311fa')
+          shadow.addColorStop(0.42, '#070419ac')
+          shadow.addColorStop(0.76, '#08051d40')
+          shadow.addColorStop(1, '#08051d00')
+          ctx.fillStyle = shadow
+          ctx.fillRect(-1, -1, 2, 2)
+          ctx.restore()
+        }
+        const lift = Math.max(0, actor.root.position.y)
+        ellipse(0.24, -0.05, 2.85, 0.49, 0.64 - lift)
+        ellipse(0.63, -0.09, 2.16, 0.25, 0.71 - lift)
+        const yaw = actor.root.rotation.y
+        for (const sign of [-1, 1])
+          ellipse(
+            sign * Math.cos(yaw) * 0.5,
+            sign * Math.sin(yaw) * Math.sin(rad(tilt)) * 0.5,
+            1.05,
+            0.17,
+            0.92 - lift * 1.6,
+          )
         ctx.restore()
       }
       this.gl.render(this.scene, this.camera)
@@ -217,7 +255,11 @@ export class Renderer {
       }
       if (c.text) {
         const x = w / 2,
-          y = h * { top: 0.115, center: 0.5, bottom: 0.887 }[c.textPos]
+          y =
+            h *
+            { top: 0.115, center: 0.5, bottom: c.showPrice && priceFor(c) !== null ? 0.942 : 0.887 }[
+              c.textPos
+            ]
         const fs = Math.min(u * 0.087, (w * 0.84) / Math.max(1, c.text.length * 0.59))
         ctx.save()
         ctx.font = '800 ' + fs + 'px Manrope, sans-serif'
@@ -264,7 +306,7 @@ export class Renderer {
 export async function mixAudio(f: Film) {
   if (!f.audio) return
   const buffer = await fetch(fileUrl(f.audio.file)).then((res) => {
-    if (!res.ok) throw Error('Piste audio indisponible.')
+    if (!res.ok) throw Error('Audio track unavailable.')
     return res.arrayBuffer()
   })
   const ctx = new OfflineAudioContext(2, Math.round(total(f) * 48000), 48000)
@@ -305,9 +347,7 @@ export async function encode(
     (!(await media.canEncodeVideo(codec, { width, height })) ||
       (audio && !(await media.canEncodeAudio('opus'))))
   )
-    throw Error(
-      'Cet appareil ne prend pas en charge cet export. Essaie une résolution plus petite ou un autre navigateur.',
-    )
+    throw Error('This device does not support this export. Try a smaller resolution or another browser.')
   const renderer = new Renderer(document.createElement('canvas'))
   renderer.resize(width, height)
   const target = new media.BufferTarget()

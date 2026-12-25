@@ -14,7 +14,7 @@ export const digest = async (text: string) => to64(await crypto.subtle.digest('S
 // Ephemeral storage on this one device. The bearer cookie, its verifier and
 // the keys for Roblox credentials are never sent back to the editor.
 export async function scratchKey(session: string, group: string, space: string | null) {
-  check(space === 'montage' || space === 'atelier' || space === 'serie', 'Espace de récupération inconnu.')
+  check(space === 'montage' || space === 'atelier' || space === 'serie', 'Unknown recovery space.')
   const source = await crypto.subtle.importKey('raw', from64(session), 'HKDF', false, ['deriveBits'])
   const material = await crypto.subtle.deriveBits(
     {
@@ -96,13 +96,13 @@ export function mergeSale(previous: Sale, s: Sale): Sale {
   }
 }
 export async function smallBody(req: Request, max = 900000) {
-  check(Number(req.headers.get('content-length') || 0) <= max, 'Envoi trop volumineux.', 413)
+  check(Number(req.headers.get('content-length') || 0) <= max, 'Upload too large.', 413)
   const data = await req.arrayBuffer()
-  check(data.byteLength <= max, 'Envoi trop volumineux.', 413)
+  check(data.byteLength <= max, 'Upload too large.', 413)
   return data
 }
 export async function jsonBody(req: Request, max = 900000) {
-  check(req.headers.get('content-type')?.includes('application/json'), 'Format de requête invalide.', 415)
+  check(req.headers.get('content-type')?.includes('application/json'), 'Invalid query format.', 415)
   const bytes = await smallBody(req, max)
   try {
     const value = JSON.parse(new TextDecoder().decode(bytes))

@@ -29,14 +29,14 @@ local function choose(index)
     end)
     choosing = false
     if widget then widget.Enabled = true end
-    if refresh then refresh(not ok and "Réessaie ou insère le fichier depuis Documents." or nil) end
+    if refresh then refresh(not ok and "Try again or insert the file from Documents." or nil) end
 end
 
 local function submit(expected, shown)
     if not prepared or sending or choosing then return end
     local number, mask = which()
     if not number or expected ~= number or shown ~= mask then
-        if refresh then refresh("La sélection a changé. Vérifie le masque.") end
+        if refresh then refresh("Selection changed. Check the mask.") end
         return
     end
     if number == lastNumber and os.clock() - lastTime < 1.5 then return end
@@ -45,18 +45,18 @@ local function submit(expected, shown)
     -- This only opens the official dialog. There is no fee or publishing API.
     local ok = pcall(function() plugin:SaveSelectedToRoblox() end)
     sending = false
-    if not ok and refresh then refresh("Clic droit sur le masque puis Save to Roblox.") end
+    if not ok and refresh then refresh("Right-click the mask and choose Save to Roblox.") end
 end
 
 -- Keep these independent. The toolbar also works if a widget API is unavailable.
 for index, row in rows do
     local number = tostring(index)
-    local caption = #rows == 1 and "Rayro" or "Masque " .. number
-    local button = toolbar:CreateButton("RayroSelect" .. number, "Sélectionner le masque " .. number, "", caption)
+    local caption = #rows == 1 and "Rayro" or "Mask " .. number
+    local button = toolbar:CreateButton("RayroSelect" .. number, "Select mask " .. number, "", caption)
     button.Click:Connect(function() choose(index) end)
 end
 if %%PREPARED%% then
-    local sendButton = toolbar:CreateButton("RayroSave", "Ouvrir la fenêtre officielle de Roblox", "", "Envoi")
+    local sendButton = toolbar:CreateButton("RayroSave", "Open the Roblox upload dialog", "", "Upload")
     sendButton.Click:Connect(function() submit(which()) end)
 end
 

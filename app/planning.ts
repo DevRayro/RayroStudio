@@ -44,7 +44,7 @@ export function prepareOn(day: string, zone: string, now = Date.now()) {
   if (day === dayOf(now, zone) && day !== suggested.slice(0, 10)) return day + 'T23:59'
   return day + suggested.slice(10)
 }
-const fullStamp = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeZone: 'UTC' })
-const monthStamp = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+const fullStamp = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: 'UTC' })
+const monthStamp = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 export const calendarDay = (key: string) => fullStamp.format(new Date(key + 'T00:00Z'))
 export const calendarMonth = (key: string) => monthStamp.format(new Date(monthOf(key) + '-01T00:00Z'))

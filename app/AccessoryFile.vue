@@ -7,21 +7,21 @@ defineProps<{ report: Inspection; id: string; profile: string }>()
   <div class="stack tight">
     <div v-if="report.bytes" class="row wraprow">
       <a :href="'/api/accessory?p=' + profile + '&id=' + id" download>
-        <Download /> {{ id === 'template' ? 'Télécharger le modèle' : 'Télécharger le masque' }} .rbxm
+        <Download /> {{ id === 'template' ? 'Download the template' : 'Download the mask' }} .rbxm
       </a>
       <small
-        >Fichier Studio vérifié ·
-        {{ (report.bytes / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) }} Ko</small
+        >Studio file verified ·
+        {{ (report.bytes / 1024).toLocaleString('en-GB', { maximumFractionDigits: 1 }) }} KB</small
       >
     </div>
     <small v-else-if="report.fileError"
-      >L’export .rbxm est indisponible. Le contrôle de la place est indépendant.</small
+      >The export.rbxm is unavailable. Control of the place is independent.</small
     >
     <small v-if="report.validator === 'passed'" class="positive">
-      <CircleCheck /> Contrôle technique réussi. La modération et l’envoi restent à valider dans Studio.
+      <CircleCheck /> Successful technical control. Moderation and sending remain to be validated in Studio.
     </small>
     <div class="note" v-else-if="report.validator === 'check'">
-      <b>Roblox signale un point à vérifier dans Studio.</b>
+      <b>Roblox points out a point to check in Studio.</b>
       <p v-for="(hint, index) in report.hints" :key="index">{{ hint }}</p>
     </div>
   </div>

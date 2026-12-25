@@ -18,7 +18,7 @@ export function costLedger(store: DurableObjectStorage, group: string, body?: un
   const entries = (body as { changes?: unknown })?.changes
   check(
     Array.isArray(entries) && entries.length >= 1 && entries.length <= 100,
-    'Choisis de 1 à 100 objets à modifier.',
+    'Choose from 1 to 100 objects to change.',
   )
   const ids = new Set<string>()
   const updates: CostRow[] = []
@@ -28,7 +28,7 @@ export function costLedger(store: DurableObjectStorage, group: string, body?: un
       version = proposal?.version
     check(
       isId(item) && !ids.has(item) && Number.isSafeInteger(version) && version >= 0,
-      'Vérifie la sélection d’objets.',
+      'Check the selection of objects.',
     )
     ids.add(item)
     let costs: Costs | null = null
@@ -42,7 +42,7 @@ export function costLedger(store: DurableObjectStorage, group: string, body?: un
       continue
     check(
       version === (previous?.version ?? 0),
-      'Les frais ont changé depuis un autre appareil. Recharge les montants du groupe.',
+      'Charges have changed since another device. Recharge the amounts of the group.',
       409,
     )
     if (!previous && !costs) continue

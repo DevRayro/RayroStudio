@@ -11,7 +11,7 @@ const wrap = (v: number, period: number) => ((v % period) + period) % period
 export function peaks(samples: Float32Array[], rate: number, offset: number) {
   const len = Math.min(...samples.map((x) => x.length))
   if (!samples.length || !Number.isFinite(rate) || rate < 1000 || !len || !Number.isFinite(offset))
-    throw Error('Piste illisible.')
+    throw Error('Unreadable track.')
   const origin = Math.floor(wrap(offset, len / rate) * rate)
   const hop = Math.max(1, Math.round(rate * 0.01))
   const size = Math.floor(Math.min(len, rate * 60) / hop)
@@ -163,7 +163,7 @@ export function rhythmPlan(clips: Shape[], bpm: number, every: number, phase: nu
 }
 export async function inspectSound(url: string, offset: number) {
   const r = await fetch(url, { redirect: 'error' })
-  if (!r.ok) throw Error('Piste indisponible.')
+  if (!r.ok) throw Error('Track not available.')
   const data = await r.arrayBuffer()
   const ctx = new OfflineAudioContext(1, 1, 16000)
   const buffer = await ctx.decodeAudioData(data)

@@ -10,17 +10,17 @@ export class Fault extends Error {
     super(message)
   }
 }
-export function check(value: unknown, reason = 'Demande invalide.', status = 400): asserts value {
+export function check(value: unknown, reason = 'Invalid request.', status = 400): asserts value {
   if (!value) throw new Fault(reason, status)
 }
 export function numeric(s: string) {
-  check(isId(s), 'Identifiant Roblox invalide.')
+  check(isId(s), 'Invalid Roblox ID.')
   return s
 }
 export function limited(value: unknown, max: number, min = 0) {
   check(
     typeof value === 'string' && value.trim().length >= min && value.trim().length <= max,
-    'Longueur de texte invalide.',
+    'Invalid text length.',
   )
   return value.trim()
 }
@@ -29,17 +29,17 @@ export async function remote(url: string, opts: RequestInit = {}, purpose = 'Rob
   try {
     response = await fetch(url, { ...opts, redirect: 'manual', signal: AbortSignal.timeout(20000) })
   } catch {
-    throw new Fault(purpose + ' ne répond pas. Vérifie la dernière opération avant de réessayer.', 502)
+    throw new Fault(purpose + ' Check the last operation before you try again.', 502)
   }
   if (!response.ok) {
     const reason =
       response.status === 429
-        ? 'Limite de requêtes. Réessaie dans une minute.'
+        ? 'Limit of requests. Try again in a minute.'
         : response.status === 401 || response.status === 403
-          ? 'Accès refusé. Vérifie la clé et ses autorisations.'
+          ? 'Access denied. Check the key and its authorizations.'
           : response.status === 404
-            ? 'Introuvable ou privé.'
-            : 'Opération refusée.'
+            ? 'Undiscoverable or private.'
+            : 'Operation refused.'
     throw new Fault(
       purpose + ' (' + response.status + '). ' + reason,
       response.status === 429 ? 429 : 502,
@@ -52,7 +52,7 @@ export async function remote(url: string, opts: RequestInit = {}, purpose = 'Rob
   try {
     return JSON.parse(text)
   } catch {
-    throw new Fault('Réponse Roblox illisible.', 502)
+    throw new Fault('Answer Roblox unreadable.', 502)
   }
 }
 export async function images(ids: string[], type = 'assets'): Promise<Record<string, string>> {
@@ -82,15 +82,15 @@ export async function groupInfo(id: string) {
   const identity = async () => {
     let result
     try {
-      result = await remote('https://groups.roblox.com/v1/groups/' + id, {}, 'Groupe Roblox')
+      result = await remote('https://groups.roblox.com/v1/groups/' + id, {}, 'Roblox group')
     } catch (e) {
       if (!(e instanceof Fault) || [401, 403, 404].includes(e.upstreamStatus || 0)) throw e
-      const basic = await remote('https://groups.roblox.com/v2/groups?groupIds=' + id, {}, 'Groupe Roblox')
+      const basic = await remote('https://groups.roblox.com/v2/groups?groupIds=' + id, {}, 'Roblox group')
       result = Array.isArray(basic?.data) ? basic.data.find((x: any) => String(x?.id) === id) : null
     }
     check(
       String(result?.id) === id && typeof result.name === 'string' && result.name.trim(),
-      'Ce groupe est introuvable.',
+      'This group can’t be found.',
     )
     return result
   }
@@ -144,10 +144,14 @@ export async function catalogue(group: string) {
 }
 export async function product(id: string): Promise<Product> {
   const [x, m] = await Promise.all([
-    remote('https://economy.roblox.com/v2/assets/' + numeric(id) + '/details', {}, 'Objet du catalogue'),
+    remote(
+      'https://economy.roblox.com/v2/assets/' + numeric(id) + '/details',
+      {},
+      'Subject matter of the catalogue',
+    ),
     images([id]).catch(() => ({}) as Record<string, string>),
   ])
-  check(String(x.AssetId) === id && x.Name, 'Objet indisponible.')
+  check(String(x.AssetId) === id && x.Name, 'Object not available.')
   return {
     id,
     name: x.Name,
@@ -208,38 +212,38 @@ export async function latest(p: Pick<Profile, 'place' | 'universe'>, key: string
   const info = await remote(
     cloud + 'place-version-history-api/v1/' + numeric(p.place) + '/history?pageSize=10',
     { headers: { 'x-api-key': key } },
-    'Historique de la place',
+    'History of the place',
   )
   const versions = (info.placeVersions || []).map((v: any) => Number(v.version)).filter(Number.isSafeInteger)
-  check(versions.length, 'Impossible de déterminer la dernière sauvegarde de la place.')
+  check(versions.length, 'Could not read the latest saved place version.')
   return String(Math.max(...versions))
 }
 export async function salePage(group: string, sales: string, cursor = '') {
   // One optional owner-provisioned binding. Never accept session cookies from the site.
-  check(sales, 'Accès aux transactions absent. Importe un relevé Roblox ou configure le secret du groupe.')
+  check(sales, 'Access to missing transactions. Import a Roblox record or configure the group’s secret.')
   const r = await remote(
     'https://economy.roblox.com/v2/groups/' +
       numeric(group) +
       '/transactions?transactionType=Sale&limit=100&cursor=' +
       encodeURIComponent(cursor),
     { headers: { Cookie: '.ROBLOSECURITY=' + sales } },
-    'Ventes Roblox',
+    'Roblox sales',
   )
-  check(Array.isArray(r.data), 'Format des transactions inconnu.')
+  check(Array.isArray(r.data), 'Unknown transaction format.')
   const rows: Sale[] = r.data.map(mapTransaction)
   return { rows, cursor: r.nextPageCursor || '' }
 }
 export async function saleSchedule(id: string, p: Pick<Profile, 'group'>, key: string, start: number) {
   check(
     start > Date.now() + 60000 && start < Date.now() + 30 * 86400000,
-    'Choisis une date dans les 30 prochains jours.',
+    'Choose a date within the next 30 days.',
   )
   const x = await product(id)
   check(
     x.group === p.group && x.kind === 42 && x.collectible && /^[a-f0-9-]{36}$/i.test(x.collectible),
-    'Vérifie le groupe et le type. Il faut un accessoire de visage déjà publié.',
+    'Check the group and the type. You need a face accessory already published.',
   )
-  check(x.onSale === false, 'L’objet est déjà en vente ou son état de vente ne peut pas être vérifié.')
+  check(x.onSale === false, 'The object is already on sale or its condition of sale cannot be verified.')
   await remote(
     'https://itemconfiguration.roblox.com/v1/collectibles/' + x.collectible,
     {
@@ -247,7 +251,7 @@ export async function saleSchedule(id: string, p: Pick<Profile, 'group'>, key: s
       headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ onSaleTime: new Date(start).toISOString() }),
     },
-    'Programmation Marketplace',
+    'Marketplace Programming',
   )
   return { name: x.name, start }
 }
@@ -264,21 +268,21 @@ function cdnUrl(url: string) {
   return u.href
 }
 export async function thumbnail3d(id: string, key: string) {
-  check(key, 'Ajoute une clé Open Cloud avec thumbnail:read pour les objets 3D hors bibliothèque.')
+  check(key, 'Adds an Open Cloud key with thumbnail:read for 3D objects out of library.')
   const data = await remote(
     'https://thumbnails.roblox.com/v1/assets-thumbnail-3d?assetId=' + numeric(id) + '&useGltf=false',
     { headers: { 'x-api-key': key } },
-    'Aperçu 3D',
+    'Overview 3D',
   )
   check(
     data.imageUrl && data.state === 'Completed',
     data.state === 'Pending'
-      ? 'Roblox prépare la vue 3D. Réessaie dans quelques instants.'
-      : 'Roblox ne propose pas de vue 3D pour cet objet.',
+      ? 'Roblox prepares the 3D view. Try again in a few moments.'
+      : 'Roblox does not offer a 3D view for this object.',
   )
   const info = await remote(cdnUrl(data.imageUrl))
   const hash = (s: string) => {
-    check(typeof s === 'string' && /^[\w-]{10,150}$/.test(s), 'Format de vue 3D inconnu.')
+    check(typeof s === 'string' && /^[\w-]{10,150}$/.test(s), 'Unknown 3D view format.')
     return s
   }
   return { obj: hash(info.obj), mtl: hash(info.mtl), textures: (info.textures || []).slice(0, 12).map(hash) }

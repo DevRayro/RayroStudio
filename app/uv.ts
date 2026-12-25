@@ -1,7 +1,7 @@
 // Rasterize Studio's compositing templates once per layer. Integer lookups avoid seams
 // at triangle edges and allow the same classic clothing to fit each R6 torso.
 export function bakeUV(tris: Float32Array, w: number, h: number, sw: number, sh: number) {
-  if (tris.length % 12) throw Error('Modèle de vêtement invalide.')
+  if (tris.length % 12) throw Error('Invalid clothing model.')
   const map = new Int32Array(w * h).fill(-1)
   for (let i = 0; i < tris.length; i += 12) {
     const [x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2] = tris.subarray(i, i + 12)

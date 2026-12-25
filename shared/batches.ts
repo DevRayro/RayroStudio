@@ -35,11 +35,11 @@ export type BatchPlan = {
   }[]
 }
 export const paceOptions: { value: StepTime; label: string }[] = [
-  { value: 'together', label: 'À la suite' },
-  { value: 'hour', label: 'Un par heure' },
-  { value: 'day', label: 'Un par jour' },
-  { value: 'twoDays', label: 'Un tous les deux jours' },
-  { value: 'week', label: 'Un par semaine' },
+  { value: 'together', label: 'Next' },
+  { value: 'hour', label: 'One per hour' },
+  { value: 'day', label: 'One per day' },
+  { value: 'twoDays', label: 'One every two days' },
+  { value: 'week', label: 'One per week' },
 ]
 const increments = { together: 0, hour: 0, day: 1, twoDays: 2, week: 7 }
 

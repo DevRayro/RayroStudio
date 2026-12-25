@@ -7,10 +7,10 @@ export type Costs = Record<Expense, number>
 export type CostRow = { item: string; version: number; updated: number; costs: Costs | null }
 export const emptyCosts = (): Costs => ({ upload: 0, advance: 0, repaid: 0, creation: 0, promotion: 0 })
 export const labels: Record<Expense, string> = {
-  upload: 'Frais d’envoi',
-  advance: 'Avance versée',
-  repaid: 'Avance remboursée',
-  creation: 'Création et autres frais',
+  upload: 'Shipping costs',
+  advance: 'Advances paid',
+  repaid: 'Refunded advance',
+  creation: 'Creation and other costs',
   promotion: 'Promotion',
 }
 export function costProblem(amounts: Costs) {
@@ -18,8 +18,8 @@ export function costProblem(amounts: Costs) {
     !amounts ||
     costFields.some((k) => !Number.isSafeInteger(amounts[k]) || amounts[k] < 0 || amounts[k] > 999999999)
   )
-    return 'Saisis des nombres entiers de 0 à 999 999 999 R$.'
-  if (amounts.repaid > amounts.advance) return 'Le remboursement dépasse l’avance versée.'
+    return 'Enter whole numbers from 0 to 99999 999 R$.'
+  if (amounts.repaid > amounts.advance) return 'The refund exceeds the advance paid.'
   return ''
 }
 export function sameCosts(a: Costs | null, b: Costs | null) {
@@ -64,7 +64,7 @@ export function costTable(sales: Sale[], catalog: Product[], saved: CostRow[]) {
     sums.set(s.item, info)
   }
   const recorded = new Map(saved.map((row) => [row.item, row]))
-  for (const row of saved) if (row.costs && !names.has(row.item)) names.set(row.item, 'Objet ' + row.item)
+  for (const row of saved) if (row.costs && !names.has(row.item)) names.set(row.item, 'Item ' + row.item)
   return Array.from(names, ([id, name]) => {
     const row = recorded.get(id),
       costs = row?.costs ?? null
@@ -82,7 +82,7 @@ export function costTable(sales: Sale[], catalog: Product[], saved: CostRow[]) {
     (a, b) =>
       b.sales.released - a.sales.released ||
       b.sales.count - a.sales.count ||
-      a.name.localeCompare(b.name, 'fr') ||
+      a.name.localeCompare(b.name, 'en') ||
       a.id.localeCompare(b.id),
   )
 }
@@ -104,20 +104,20 @@ export function rollup(items: CostEntry[]) {
 export function costCsv(list: CostEntry[], group: string) {
   const rows = [
     [
-      'Groupe',
-      'Objet',
+      'Group',
+      'Item',
       'ID',
-      'Ventes',
-      'Net versé',
-      'Net en attente',
-      'Net sans état confirmé',
-      'Frais renseignés',
+      'Sales',
+      'Released earnings',
+      'Net on hold',
+      'Net without confirmed status',
+      'Costs provided',
       ...costFields.map((k) => labels[k]),
-      'Dépenses',
-      'Résultat versé',
-      'Résultat si les attentes sont versées',
-      'Ventes supplémentaires estimées',
-      'Saisie UTC',
+      'Expenses',
+      'Profit paid',
+      'Result if expectations are met',
+      'Estimated additional sales',
+      'UTC input',
     ],
     ...list.map((i) => [
       group,
@@ -127,7 +127,7 @@ export function costCsv(list: CostEntry[], group: string) {
       i.sales.released,
       i.sales.held,
       i.sales.other,
-      i.costs ? 'Oui' : 'Non',
+      i.costs ? 'Yes' : 'No',
       ...costFields.map((k) => i.costs?.[k]),
       i.result?.spent,
       i.result?.balance,

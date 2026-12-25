@@ -72,19 +72,12 @@ export type Film = {
   clips: Clip[]
   audio?: { file: string; name: string; volume: number; offset: number; fade?: number }
 }
-export const looks = [
-  { name: 'R6 Studio', top: '#e5e4df', pants: '#e5e4df', skin: '#e5e4df', bg: '#c6d5f3' },
-  { name: 'Iris', top: '#6753dc', pants: '#252339', skin: '#ffd6b2', bg: '#d9d4ff' },
-  { name: 'Matcha', top: '#c6ec7c', pants: '#293733', skin: '#ac6446', bg: '#d8efd1' },
-  { name: 'Pêche', top: '#ff8a80', pants: '#77566a', skin: '#ffd1b4', bg: '#ffd5c2' },
-  { name: 'Minuit', top: '#242933', pants: '#39445f', skin: '#bb7759', bg: '#92bdf4' },
-  { name: 'Nuage', top: '#e7edf8', pants: '#66768f', skin: '#f9ba84', bg: '#dde6f5' },
-] as const
+// Keep a neutral unanimated base for stills, the fitting room and title cards.
 export function clip(n = 0): Clip {
-  const { name, ...colors } = looks[0]
+  const colors = { top: '#e5e4df', pants: '#e5e4df', skin: '#e5e4df', bg: '#7499c1' }
   return {
     id: crypto.randomUUID(),
-    title: 'Tenue ' + (n + 1),
+    title: 'Outfit ' + (n + 1),
     items: [],
     duration: 3,
     pose: 'static',
@@ -104,8 +97,20 @@ export function clip(n = 0): Clip {
     movement: 'still',
   }
 }
+export function outfit(n = 0): Clip {
+  return { ...clip(n), pose: 'idle', turns: 1, duration: 8, showPrice: true }
+}
+export const slotNames: Record<EditItem['slot'], string> = {
+  Tête: 'Head',
+  Visage: 'Face',
+  Dos: 'Back',
+  Torse: 'Chest',
+  Taille: 'Waist',
+  Épaules: 'Shoulders',
+  Main: 'Hand',
+}
 export function bodyParts(c: Pick<Clip, 'torso' | 'classicArms'>) {
-  // Girl is the classic fitted torso (48474356) with block limbs. The separate
+  // Keep the stored 'girl' key for the fitted Woman torso (48474356). The separate
   // ROBLOX Girl bundle (376547767) is available only through explicit ID import.
   const body =
     c.torso === 'woman'
@@ -150,10 +155,10 @@ export function card(kind: 'intro' | 'outro', group: string, picture: string): C
     ...clip(),
     card: kind,
     picture,
-    title: open ? 'Introduction' : 'Écran de fin',
+    title: open ? 'Introduction' : 'End screen',
     duration: open ? 2.4 : 3,
     text: group,
-    subtitle: open ? 'Mes tenues Roblox' : 'Rejoins le groupe sur Roblox',
+    subtitle: open ? 'My Roblox outfits' : 'Join the group on Roblox',
     textPos: 'center',
     ink: '#ffffff',
     back: 'solid',
@@ -169,7 +174,7 @@ export function position(f: Film, t: number) {
       return { index, start, c, fraction: Math.max(0, Math.min(1, (t - start) / c.duration)) }
     start += c.duration
   }
-  throw Error('Aucune tenue dans le montage.')
+  throw Error('There are no outfits in this project.')
 }
 export function size(format: Format, short: number) {
   const long = 2 * Math.round((short * 8) / 9)

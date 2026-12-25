@@ -22,9 +22,9 @@ import type { Profile } from '../shared/model'
 
 const props = defineProps<{ src: string; model?: ArrayBuffer; profile: Profile; title?: string }>()
 const modes = [
-  ['model', 'Modèle 3D'],
-  ['wear', 'Sur R6'],
-  ['icon', 'Vignette'],
+  ['model', '3D model'],
+  ['wear', 'On R6'],
+  ['icon', 'Thumbnail'],
 ] as const
 const viewport = ref<HTMLDivElement>(),
   dialog = ref<HTMLDialogElement>(),
@@ -42,10 +42,10 @@ const icon = computed(() => mode.value === 'icon')
 const worn = computed(() => mode.value === 'wear')
 const description = computed(() =>
   icon.value
-    ? 'Estimation de la vignette du masque'
+    ? 'Estimation of mask thumbnail'
     : worn.value
-      ? 'Aperçu du masque sur un avatar R6'
-      : 'Masque en 3D. Fais glisser ou utilise les flèches pour le tourner.',
+      ? 'Overview of the mask on an R6 avatar'
+      : '3D mask. Drag or use arrows to turn it.',
 )
 let renderer: T.WebGLRenderer | undefined,
   object: Awaited<ReturnType<typeof buildPreview>> | undefined,
@@ -245,7 +245,7 @@ onMounted(() => {
     resize.observe(viewport.value!)
     void load()
   } catch {
-    err.value = 'WebGL est indisponible sur cet appareil.'
+    err.value = 'WebGL is unavailable on this device.'
   }
 })
 onDeactivated(collapse)
@@ -267,11 +267,11 @@ watch([full, small], reset)
 function save() {
   if (!object || busy.value || err.value || lost.value) return
   const label =
-    (props.title || 'masque')
+    (props.title || 'mask')
       .normalize('NFC')
       .replace(/[^\p{L}\d._-]+/gu, '-')
       .replace(/^\.+/, '')
-      .slice(0, 85) || 'masque'
+      .slice(0, 85) || 'mask'
   const suffix = icon.value ? '-vignette' : worn.value ? '-R6' : '-3D'
   draw(true)
   canvas.value?.toBlob((b) => {
@@ -281,11 +281,11 @@ function save() {
 }
 </script>
 <template>
-  <dialog ref="dialog" class="viewDialog" aria-label="Aperçu en plein écran" @cancel.prevent="collapse" />
+  <dialog ref="dialog" class="viewDialog" aria-label="Full screen view" @cancel.prevent="collapse" />
   <Teleport :to="dialog || 'body'" :disabled="!expanded || !dialog">
     <div class="view" :class="{ expanded }" :aria-busy="busy">
       <div class="row between tools">
-        <div class="tabs modes" role="group" aria-label="Mode d’aperçu">
+        <div class="tabs modes" role="group" aria-label="Preview Mode">
           <button
             type="button"
             v-for="[key, label] of modes"
@@ -297,7 +297,7 @@ function save() {
             {{ label }}
           </button>
         </div>
-        <button type="button" class="icon wide" title="Agrandir ou réduire" @click="toggle">
+        <button type="button" class="icon wide" title="Enlarge or reduce" @click="toggle">
           <Shrink v-if="expanded" /><Expand v-else />
         </button>
       </div>
@@ -326,41 +326,41 @@ function save() {
         />
         <div v-if="busy || err || lost" class="notice" role="status">
           <LoaderCircle v-if="busy" class="spin" />
-          <p v-else>{{ lost ? 'Réouverture de la vue 3D…' : err }}</p>
-          <button type="button" v-if="err && renderer" @click="load">Réessayer</button>
+          <p v-else>{{ lost ? 'Reopening the 3D view…' : err }}</p>
+          <button type="button" v-if="err && renderer" @click="load">Retry</button>
         </div>
       </div>
       <div class="row bottom" :class="{ fitting: worn }">
         <template v-if="icon">
-          <span>{{ fromCamera ? 'Caméra UGC' : 'Vue de face' }}<small>Estimation · 420 px</small></span>
+          <span>{{ fromCamera ? 'UGC camera' : 'Front view' }}<small>Estimation · 420 px</small></span>
           <button type="button" @click="small = !small" class="chip" :aria-pressed="small">
-            <Maximize v-if="small" /><Minimize v-else />{{ small ? 'Ajuster' : '120 px' }}
+            <Maximize v-if="small" /><Minimize v-else />{{ small ? 'Adjust' : '120 px' }}
           </button>
         </template>
         <template v-else>
           <select v-if="worn" v-model="body" aria-label="Silhouette R6">
             <option value="classic">Normal</option>
-            <option value="woman">Woman</option>
-            <option value="girl">Girl</option>
+            <option value="woman">Girl</option>
+            <option value="girl">Woman</option>
           </select>
           <button
             type="button"
             v-if="worn"
             class="icon framing"
-            :title="full ? 'Cadrer le visage' : 'Voir en pied'"
-            :aria-label="full ? 'Cadrer le visage' : 'Voir en pied'"
+            :title="full ? 'Frame face' : 'See on foot'"
+            :aria-label="full ? 'Frame face' : 'See on foot'"
             @click="full = !full"
           >
             <ScanFace v-if="full" /><PersonStanding v-else />
-            <b>{{ full ? 'Visage' : 'En pied' }}</b>
+            <b>{{ full ? 'Visage' : 'Full body' }}</b>
           </button>
-          <button type="button" title="Dézoomer" class="icon" @click="adjust(-0.15)"><Minus /></button>
-          <button type="button" title="Zoomer" class="icon" @click="adjust(0.15)"><Plus /></button>
-          <button type="button" title="Vue de face" class="icon" @click="reset"><RotateCcw /></button>
+          <button type="button" title="Dezoomer" class="icon" @click="adjust(-0.15)"><Minus /></button>
+          <button type="button" title="Zoom" class="icon" @click="adjust(0.15)"><Plus /></button>
+          <button type="button" title="Front view" class="icon" @click="reset"><RotateCcw /></button>
         </template>
         <button
           type="button"
-          title="Télécharger l’aperçu PNG"
+          title="Download PNG Overview"
           class="icon"
           @click="save"
           :disabled="busy || !!err || lost"
@@ -379,8 +379,8 @@ function save() {
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(#cbc9e25e 1px, transparent 1.2px) center / 17px 17px,
-    radial-gradient(ellipse at 50% 40%, #faf9ff, #e9e9f4);
+    radial-gradient(#8c8ba943 1px, transparent 1.2px) center / 17px 17px,
+    radial-gradient(ellipse at 50% 40%, #393844, #22222d);
   min-height: 320px;
   height: clamp(355px, 51vh, 580px);
   overflow: hidden;
@@ -427,7 +427,7 @@ canvas:active {
 canvas.iconView {
   cursor: default;
   touch-action: auto;
-  background: white;
+  background: var(--surface);
   border-radius: 6px;
   filter: drop-shadow(0 4px 8px #38263618);
 }
@@ -439,13 +439,13 @@ canvas.hidden {
   margin: var(--room) var(--room) 0;
 }
 .modes {
-  background: #e2e3efdb;
+  background: var(--border);
   padding: 3px;
   border-radius: 11px;
   gap: 1px;
 }
 .modes button {
-  color: #50546b;
+  color: var(--purple);
   padding-inline: 12px;
   min-height: 31px;
 }
@@ -453,17 +453,17 @@ canvas.hidden {
   color: var(--purple);
 }
 .wide {
-  background: #ffffffbc;
+  background: var(--surface);
   color: var(--ink);
   height: 36px;
   width: 36px;
 }
 .bottom {
   margin: 0 auto var(--room);
-  background: #fff;
+  background: var(--surface);
   border-radius: 12px;
   padding: 3px;
-  box-shadow: 0 5px 15px #38375d12;
+  box-shadow: 0 5px 15px #00000033;
   width: fit-content;
   max-width: calc(100% - 12px);
   gap: 2px;
@@ -471,7 +471,7 @@ canvas.hidden {
 .bottom button {
   min-height: 35px;
   height: 35px;
-  color: #52576c;
+  color: var(--ink);
 }
 .bottom button:hover {
   color: var(--purple);
@@ -491,8 +491,8 @@ canvas.hidden {
 .bottom select,
 .bottom .chip {
   border: none;
-  background: #f2effe;
-  color: #5035c5;
+  background: var(--raised);
+  color: var(--purple);
   border-radius: 8px;
   min-height: 33px;
   height: 33px;
@@ -529,7 +529,7 @@ canvas.hidden {
   padding: 10px 12px;
   text-align: center;
   font-size: 13px;
-  background: #fffffff5;
+  background: var(--surface);
   border-radius: 12px;
   display: flex;
   align-items: center;

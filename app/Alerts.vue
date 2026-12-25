@@ -56,12 +56,12 @@ const changed = computed(
 const expired = computed(() => on(state.value) && !active.value)
 const label = computed(() =>
   !on(choices.value)
-    ? 'Désactiver'
+    ? 'Disable'
     : active.value
-      ? 'Enregistrer'
+      ? 'Save'
       : expired.value
-        ? 'Réactiver les alertes'
-        : 'Activer les alertes',
+        ? 'Reactivating alerts'
+        : 'Enable alerts',
 )
 async function load() {
   if (!expanded.value || busy.value) return
@@ -101,8 +101,8 @@ async function load() {
     worker.value = registration
   } catch {
     trouble.value = state.value
-      ? 'Le navigateur n’a pas activé le service de notifications. Réessaie depuis une fenêtre normale.'
-      : 'Impossible de lire tes réglages. Vérifie ta connexion.'
+      ? 'The browser did not activate the notification service. Retry from a normal window.'
+      : 'You can’t read your settings, check your connection.'
   } finally {
     busy.value = false
   }
@@ -145,15 +145,15 @@ async function save(disable = false) {
         await previousSubscription.unsubscribe().catch(() => false)
     }
     current.value = !!saved.active
-    message.value = subscribe ? 'Alertes actives sur cet appareil.' : 'Alertes désactivées pour ce groupe.'
+    message.value = subscribe ? 'Active alerts on this device.' : 'Alerts disabled for this group.'
   } catch (e) {
     if (supported) permission.value = Notification.permission
     if (permission.value === 'denied' && subscribe) return
     trouble.value = (e as any)?.status
       ? (e as Error).message
       : (e as Error)?.name === 'NotAllowedError'
-        ? 'Autorisation non accordée. Aucun réglage modifié.'
-        : 'Modification non confirmée. Relis les réglages avant de réessayer.'
+        ? 'Authorization not granted. No adjustment modified.'
+        : 'Unconfirmed change. Reread the settings before retrying.'
   } finally {
     busy.value = false
   }
@@ -172,44 +172,43 @@ onUnmounted(() => {
   <section class="alerts" ref="visible">
     <button class="row wide-button" type="button" :aria-expanded="expanded" @click="toggle" :disabled="busy">
       <BellRing v-if="active" /><Bell v-else />
-      <span class="grow">Alertes sur cet appareil</span>
+      <span class="grow">Alerts on this device</span>
       <Check v-if="active && !expanded" class="active-alert" />
       <LoaderCircle v-if="busy" class="spin" /><ChevronDown v-else class="caret" />
     </button>
     <div v-if="expanded" class="stack tight options">
       <small v-if="install"
-        >Sur iPhone ou iPad, utilise Partager puis « Sur l’écran d’accueil ». Ouvre Rayro depuis son icône
-        pour activer les alertes.</small
+        >On iPhone or iPad, tap Share, then Add to Home Screen. Open Rayro from its icon to enable
+        alerts.</small
       >
       <small v-else-if="!supported"
-        >Ce navigateur ne gère pas les alertes web. Essaie une version récente de Chrome, Safari ou
-        Firefox.</small
+        >This browser does not manage web alerts. Try a recent version of Chrome, Safari or Firefox.</small
       >
       <small v-else-if="permission === 'denied'"
-        >Notifications bloquées. Tu peux autoriser Rayro dans les réglages de ton appareil.</small
+        >Locked notifications. You can allow Rayro in your device settings.</small
       >
       <template v-else-if="state && worker">
         <small
-          >Pour <strong>{{ group.name }}</strong> sur cet appareil, même si tu as fermé Rayro.</small
+          >For <strong>{{ group.name }}</strong> on this device, even if you closed Rayro.</small
         >
         <label class="row">
-          <Box /><span class="grow">Masques UGC<small>Prêts à soumettre, archivés ou à vérifier</small></span
+          <Box /><span class="grow">UGC masks<small>Ready to submit, archived or audit</small></span
           ><input type="checkbox" v-model="choices.masks" :disabled="busy" />
         </label>
         <label class="row" v-if="isDesktop">
-          <Monitor /><span class="grow">Studio distant<small>Bureau prêt ou démarrage interrompu</small></span
+          <Monitor /><span class="grow">Remote Studio<small>Office Ready or Start Discontinued</small></span
           ><input type="checkbox" v-model="choices.desktop" :disabled="busy" />
         </label>
         <label class="row">
           <Clapperboard /><span class="grow"
-            >Exports MP4<small>Vidéo disponible ou export à vérifier</small></span
+            >MP4 exports<small>Video available or export to check</small></span
           ><input type="checkbox" v-model="choices.movies" :disabled="busy" />
         </label>
         <small v-if="expired"
-          >L’abonnement du navigateur n’est plus actif. Réactive les alertes pour ce groupe.</small
+          >The browser subscription is no longer active. Reactivates alerts for this group.</small
         >
         <small
-          >Le nom des créations reste privé. Les alertes s’arrêtent à la déconnexion ou le
+          >The names of the creations remain private. Alerts stop at disconnection or the
           {{ stamp(state.until) }}.</small
         >
       </template>
@@ -229,12 +228,12 @@ onUnmounted(() => {
           @click="save(true)"
           :disabled="busy"
         >
-          Désactiver
+          Disable
         </button>
       </div>
       <div v-if="trouble" class="stack tight" role="alert">
         <small class="warn">{{ trouble }}</small>
-        <button type="button" @click="load" :disabled="busy">Relire les réglages</button>
+        <button type="button" @click="load" :disabled="busy">Reread Settings</button>
       </div>
       <small v-if="message" class="active-alert" role="status">{{ message }}</small>
     </div>
@@ -277,6 +276,6 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 .active-alert {
-  color: #177454;
+  color: var(--green);
 }
 </style>

@@ -57,20 +57,20 @@ export function workload({ film, quality, fps }: ExportPlan) {
 
 export function videoProblem(plan: ExportPlan) {
   if (![24, 30, 60].includes(plan.fps) || ![540, 720, 1080].includes(plan.quality))
-    return 'Choisis une résolution et une cadence valides.'
+    return 'Choose a valid resolution and pace.'
   const seconds = plan.film.clips.reduce((s, c) => s + c.duration, 0)
   if (!(seconds > 0 && seconds <= videoDuration))
-    return 'Pour un export en arrière-plan, limite le montage à 90 s.'
+    return 'For an export in the background, limit the edit to 90 seconds.'
   if (workload(plan) <= 1650) return ''
   const configs = [1080, 720, 540].flatMap((quality) => [60, 30, 24].map((fps) => ({ quality, fps })))
   const alt = configs.find(
     (c) => c.quality <= plan.quality && c.fps <= plan.fps && workload({ ...plan, ...c }) <= 1650,
   )
   return alt
-    ? 'Trop d’images animées pour ce réglage. Essaie ' +
+    ? 'Too many animated images for this setting ' +
         alt.quality +
-        'p à ' +
+        'p at ' +
         alt.fps +
-        ' i/s ou exporte sur cet appareil.'
-    : 'Ce montage comporte trop d’animation pour le serveur. Raccourcis-le ou exporte sur cet appareil.'
+        ' fps or export on this device.'
+    : 'This setup has too much animation for the server. Shorten it or export it to this device.'
 }

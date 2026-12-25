@@ -25,23 +25,23 @@ const common = computed(() => [
   ),
 ])
 const zones = computed(() => {
-  return supported.filter((z) => !common.value.includes(z)).sort((a, b) => a.localeCompare(b, 'fr'))
+  return supported.filter((z) => !common.value.includes(z)).sort((a, b) => a.localeCompare(b, 'en'))
 })
 </script>
 <template>
   <select
     v-model="model"
     :disabled="disabled"
-    :aria-label="device ? 'Fuseau de l’atelier' : 'Fuseau de cette programmation'"
+    :aria-label="device ? 'Workshop time zone' : 'Schedule time zone'"
   >
-    <option v-if="device" value="">Suivre l’appareil · {{ local }}</option>
-    <optgroup label="Repères">
+    <option v-if="device" value="">Use device time zone · {{ local }}</option>
+    <optgroup label="Common time zones">
       <option v-for="name in common" :value="name" :key="name">
         {{ name.replaceAll('_', ' ')
-        }}{{ name === local && !device ? ' · ici' : name === preferred ? ' · groupe' : '' }}
+        }}{{ name === local && !device ? ' · device' : name === preferred ? ' · group' : '' }}
       </option>
     </optgroup>
-    <optgroup v-if="zones.length" label="Tous les fuseaux">
+    <optgroup v-if="zones.length" label="All time zones">
       <option v-for="name in zones" :value="name" :key="name">{{ name.replaceAll('_', ' ') }}</option>
     </optgroup>
   </select>

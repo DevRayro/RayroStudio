@@ -10,7 +10,7 @@ export async function accessory(item: EditItem) {
   const [obj, mtl] = await Promise.all(
     [doc.obj, doc.mtl].map(async (k) => {
       const r = await fetch(url(k))
-      if (!r.ok) throw Error('Modèle Roblox inaccessible.')
+      if (!r.ok) throw Error('Roblox model inaccessible.')
       return r.text()
     }),
   )

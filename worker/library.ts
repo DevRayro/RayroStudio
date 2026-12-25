@@ -3,7 +3,7 @@ import { isId, type Product } from '../shared/model'
 
 const bytesMax = 12_000_000
 export function guardCDN(s: unknown) {
-  check(typeof s === 'string' && s.length < 5000, 'Adresse de média absente.')
+  check(typeof s === 'string' && s.length < 5000, 'Media address not available.')
   const u = new URL(s)
   check(
     u.protocol === 'https:' &&
@@ -11,12 +11,12 @@ export function guardCDN(s: unknown) {
       !u.port &&
       !u.username &&
       !u.password,
-    'Adresse de média refusée.',
+    'Media address refused.',
   )
   return u.href
 }
 export async function collect(res: Response, max = bytesMax) {
-  check(res.body && +(res.headers.get('content-length') || 0) <= max, 'Fichier trop volumineux.', 413)
+  check(res.body && +(res.headers.get('content-length') || 0) <= max, 'File too large.', 413)
   const stream = res.body.getReader(),
     blocks: Uint8Array[] = []
   let length = 0
@@ -26,11 +26,11 @@ export async function collect(res: Response, max = bytesMax) {
     length += chunk.value.byteLength
     if (length > max) {
       await stream.cancel()
-      throw new Fault('Fichier trop volumineux.', 413)
+      throw new Fault('File too large.', 413)
     }
     blocks.push(chunk.value)
   }
-  check(length > 0, 'Fichier vide.')
+  check(length > 0, 'Empty file.')
   const bytes = new Uint8Array(length)
   let offset = 0
   for (const block of blocks) {
@@ -41,7 +41,7 @@ export async function collect(res: Response, max = bytesMax) {
 }
 async function retrieve(url: string) {
   const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(18000) })
-  if (res.status === 429) throw new Fault('Roblox limite les requêtes. Réessaie dans une minute.', 429)
+  if (res.status === 429) throw new Fault('Roblox limits requests, try again in a minute.', 429)
   return res
 }
 export async function readAsset(id: string, credentials?: () => Promise<string>) {
@@ -56,11 +56,11 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
     const info = await remote(
       cloud + 'asset-delivery-api/v1/assetId/' + id,
       { headers: { 'x-api-key': key } },
-      'Fichier Roblox',
+      'Roblox file',
     )
     response = await retrieve(guardCDN(info.location))
   }
-  check(response.ok, 'Accès au fichier refusé par Roblox. Vérifie la clé et les droits de lecture.', 403)
+  check(response.ok, 'Access to the file refused by Roblox. Check the key and read rights.', 403)
   const bytes = await collect(response)
   const sample = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength))
   if (sample[0] === 31 && sample[1] === 139) {
@@ -84,9 +84,9 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
         numeric(id) +
         '?selectionTypes=0&selectionTypes=1&selectionTypes=2&selectionTypes=3&selectionTypes=4&selectionTypes=5&selectionTypes=6'
       : 'outfits/' + numeric(id) + '/details'
-  const r = await remote('https://avatar.roblox.com/v4/' + endpoint, {}, 'Tenue Roblox')
+  const r = await remote('https://avatar.roblox.com/v4/' + endpoint, {}, 'Roblox outfit')
   const model = r.avatarModel || r.outfitModel
-  check(Array.isArray(model?.assets), 'Cette tenue n’est pas publique.')
+  check(Array.isArray(model?.assets), 'This outfit is not public.')
   const colors: Wardrobe['colors'] = {}
   for (const [k, origin] of [
     ['skin', 'headColor'],

@@ -28,12 +28,13 @@ export function divideShot(clip: Clip, fraction: number) {
     at - start < 0.000001 ||
     finish - at < 0.000001
   )
-    throw Error('Déplace la coupe ou reprends le mouvement entier.')
+    throw Error('Move the cut or resume the entire movement.')
   clip.duration = left
   if (
     clip.segment ||
     clip.card ||
     clip.turns ||
+    clip.pose === 'idle' ||
     clip.pose === 'spin' ||
     clip.movement !== 'still' ||
     clip.transition !== 'cut'

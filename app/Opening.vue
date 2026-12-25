@@ -7,12 +7,12 @@ const offline = ref(!navigator.onLine)
 const slow = ref(false)
 const name = computed(() =>
   props.sharing
-    ? 'du partage'
+    ? 'shared files'
     : screen.value === 'ugc'
-      ? 'de l’atelier UGC'
+      ? 'UGC workshop'
       : screen.value === 'video'
-        ? 'du montage'
-        : 'des ventes',
+        ? 'video editor'
+        : 'sales analytics',
 )
 let timer = 0
 function change() {
@@ -36,22 +36,20 @@ function refresh() {
   <section class="card empty opening" :role="error ? 'alert' : 'status'" :aria-busy="!error">
     <CloudOff v-if="error || offline" />
     <LoaderCircle v-else class="spin" />
-    <h2 v-if="offline">Connexion interrompue</h2>
-    <h2 v-else-if="error">Chargement {{ name }} interrompu</h2>
-    <h2 v-else>Ouverture {{ name }}…</h2>
-    <p v-if="offline">Retrouve une connexion pour accéder aux données de ton studio.</p>
+    <h2 v-if="offline">Connection interrupted</h2>
+    <h2 v-else-if="error">Could not open {{ name }}</h2>
+    <h2 v-else>Opening {{ name }}…</h2>
+    <p v-if="offline">Connect to the internet to open your studio.</p>
     <p v-else-if="error">
-      Un fichier de l’application est indisponible. Tu peux toujours revenir dans un autre onglet du studio.
+      An application file is unavailable. You can always go back to another tab in the studio.
     </p>
     <p v-else-if="slow">
-      Le chargement prend plus de temps que prévu. La page s’ouvrira dès que le transfert sera terminé.
+      Loading takes longer than expected. The page will open as soon as the transfer is complete.
     </p>
     <template v-if="error">
-      <small v-if="sharedMedia">Après l’actualisation, partage à nouveau tes fichiers ou ton lien.</small>
-      <small v-else
-        >Avant de recharger, enregistre les éventuelles modifications dans les autres onglets.</small
-      >
-      <button class="primary" :disabled="offline" @click="refresh"><RefreshCw />Recharger Rayro</button>
+      <small v-if="sharedMedia">After updating, share your files or link again.</small>
+      <small v-else>Before reloading, save any changes in the other tabs.</small>
+      <button class="primary" :disabled="offline" @click="refresh"><RefreshCw />Reload Rayro</button>
     </template>
   </section>
 </template>

@@ -50,9 +50,9 @@ import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 import { desktop, type Status } from './studioStatus'
 const props = defineProps<{ profile: Profile; item: string; jobs: Job[]; direct?: boolean }>()
 const stages = {
-  files: 'Transfert sécurisé du masque',
-  waiting: 'Ouverture de la session privée',
-  launch: 'Démarrage de Roblox Studio',
+  files: 'Secure transfer of mask',
+  waiting: 'Opening the private session',
+  launch: 'Starting Roblox Studio',
 }
 const keyboard = ref(false)
 const emit = defineEmits<{ close: []; jobs: [] }>()
@@ -133,9 +133,7 @@ function paste(field: 'name' | 'description') {
     return
   send(field + (isSeries.value ? ' ' + number.value : ''))
 }
-const label = computed(() =>
-  item.value === 'template' ? 'Modèle de la place UGC' : job.value?.name || 'Masque prêt',
-)
+const label = computed(() => (item.value === 'template' ? 'UGC template' : job.value?.name || 'Mask ready'))
 const thumb = computed(
   () =>
     jobThumbnail(job.value) ||
@@ -324,7 +322,7 @@ function lost(ws: WebSocket) {
   disconnect()
   if (!alive || document.hidden || closing.value || !active.value) return
   failures++
-  connection.value = 'Reconnexion à Studio…'
+  connection.value = 'Reconnection to Studio…'
   later = window.setTimeout(() => refresh(), Math.min(6000, 1000 * failures))
 }
 function next(changed = false) {
@@ -338,7 +336,7 @@ function next(changed = false) {
 function connect() {
   disconnect()
   if (!active.value || !alive || document.hidden || closing.value || !left.value) return
-  connection.value = failures ? 'Reconnexion à Studio…' : 'Ouverture de la fenêtre…'
+  connection.value = failures ? 'Reconnection to Studio…' : 'Opening the window…'
   const url = new URL('/api/desktop/socket', location.href)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   url.searchParams.set('p', props.profile.id)
@@ -408,7 +406,7 @@ function connect() {
 function visibility() {
   if (document.hidden || !navigator.onLine) {
     disconnect()
-    if (active.value) connection.value = 'Réseau interrompu. Reconnexion à Studio…'
+    if (active.value) connection.value = 'Network interrupted. Reconnection to Studio…'
     return
   }
   if (
@@ -526,7 +524,7 @@ function accept(status: Status) {
   if (status.ticket && status.phase !== 'off' && status.phase !== 'occupied')
     returnToStudio.value = props.profile.id
   else if (returnToStudio.value === props.profile.id) returnToStudio.value = ''
-  if (status.failed) trouble.value = 'Studio n’a pas pu s’ouvrir. Le masque reste disponible dans la file.'
+  if (status.failed) trouble.value = 'Studio could not open. The mask remains available in the queue.'
   clearTimeout(progressTimer)
   if (status.phase === 'open') {
     if (!socket) connect()
@@ -555,21 +553,23 @@ async function refresh() {
     if (seq !== revision || !alive || launching.value || closing.value) return
     const expired = active.value && status.phase === 'off'
     const ended = resolving.value === 'stop' && status.phase === 'off'
-    trouble.value = expired ? 'La session privée est fermée. Ton masque reste disponible dans la file.' : ''
+    trouble.value = expired
+      ? 'The private session is closed and your mask is still available in the queue.'
+      : ''
     if (resolving.value === 'start' && status.phase === 'off' && !status.updating) trouble.value = fallback
     if (
       resolving.value === 'stop' &&
       status.ticket === stopTicket &&
       (status.phase === 'open' || status.phase === 'preparing')
     )
-      trouble.value = 'La session est encore ouverte. Réessaie de la terminer.'
+      trouble.value = 'The session is still open. Try ending it again.'
     resolving.value = ''
     accept(status)
     if (ended) close()
   } catch (e) {
     if (seq !== revision || !alive) return
     trouble.value = resolving.value
-      ? 'Connexion interrompue. Vérification de la session sur le serveur…'
+      ? 'Connection interrupted. Checking the session on the server…'
       : (e as Error).message
     clearTimeout(progressTimer)
     if (resolving.value || (info.value && info.value.phase !== 'off'))
@@ -606,7 +606,7 @@ async function start() {
     resolving.value = 'start'
     fallback = (e as { status?: number }).status
       ? (e as Error).message
-      : 'Aucun démarrage confirmé sur le serveur. Le masque reste disponible.'
+      : 'No confirmed startup on the server. The mask remains available.'
     await refresh()
   }
 }
@@ -617,7 +617,7 @@ async function stop() {
   closing.value = true
   stopTicket = info.value.ticket
   disconnect()
-  connection.value = 'Fermeture de Studio…'
+  connection.value = 'Closing Studio…'
   try {
     const status = await desktop(props.profile.id, { action: 'stop', ticket: stopTicket })
     if (!alive) return
@@ -627,7 +627,7 @@ async function stop() {
     if (!alive) return
     closing.value = false
     resolving.value = 'stop'
-    connection.value = 'Vérification de la fermeture…'
+    connection.value = 'Checking the closure…'
     await refresh()
   } finally {
     closing.value = false
@@ -662,7 +662,7 @@ onMounted(() => {
       info.value = undefined
       void refresh().then(() => {
         if (alive && info.value?.phase === 'off')
-          trouble.value = 'Session terminée. La copie de la place UGC reste disponible.'
+          trouble.value = 'Session completed. The copy of the UGC place remains available.'
       })
     }
   }, 1000)
@@ -693,20 +693,18 @@ onBeforeUnmount(() => {
     ref="dlg"
     class="remote"
     :class="{ active, expanded }"
-    aria-label="Studio distant"
+    aria-label="Remote Studio"
     @cancel.prevent="close"
   >
     <article v-if="!active" class="stack">
       <header class="row between">
-        <h2>Studio distant</h2>
-        <button class="icon" title="Fermer" @click="close"><X /></button>
+        <h2>Remote Studio</h2>
+        <button class="icon" title="Close" @click="close"><X /></button>
       </header>
       <div v-if="trouble" class="warn" role="alert">{{ trouble }}</div>
       <div v-if="loading || resolving || closing || info?.phase === 'closing'" class="row">
-        <LoaderCircle class="spin" />{{
-          loading || resolving ? 'Lecture de la session…' : 'Fermeture de Studio…'
-        }}
-        <button v-if="resolving && trouble" @click="refresh">Actualiser</button>
+        <LoaderCircle class="spin" />{{ loading || resolving ? 'Checking session…' : 'Closing Studio…' }}
+        <button v-if="resolving && trouble" @click="refresh">Refresh</button>
       </div>
       <div v-else-if="progress" class="stack start">
         <span class="deskbadge"><LoaderCircle class="spin" /></span>
@@ -719,26 +717,26 @@ onBeforeUnmount(() => {
           ></span>
         </div>
         <p v-if="info?.started && now - info.started > 15000">
-          Le chargement prend plus de temps que prévu. La demande s’arrêtera dans {{ countdown }} si Studio ne
-          répond pas.
+          The loading takes longer than expected. The demand will stop in {{ countdown }} If Studio doesn't
+          answer.
         </p>
-        <p v-else>Studio est déjà installé. Tu peux reprendre cette session sur le même appareil.</p>
-        <button v-if="info?.ticket" @click="stop">Arrêter la session</button>
+        <p v-else>Studio is already installed. You can resume this session on the same device.</p>
+        <button v-if="info?.ticket" @click="stop">Stop session</button>
       </div>
       <div v-else-if="info?.phase === 'occupied'" class="note">
-        Studio est ouvert sur un autre appareil. Reprends la session sur cet appareil.
+        Studio is already running. Resume the session on the device that started it.
       </div>
       <template v-else-if="info">
         <div class="row hero">
           <img v-if="thumb" :src="thumb" alt="" />
           <span v-else class="deskbadge"><Box /></span>
           <div class="grow picker">
-            <label v-if="eligible.length" for="first-mask">Premier masque · {{ profile.groupName }}</label>
+            <label v-if="eligible.length" for="first-mask">First mask · {{ profile.groupName }}</label>
             <select id="first-mask" v-if="eligible.length" class="model-choice" v-model="choice">
               <option v-for="candidate in eligible" :key="candidate.id" :value="candidate.id">
                 {{ candidate.name }} · {{ candidate.image }}
               </option>
-              <option value="template">Essayer le modèle d’origine</option>
+              <option value="template">Try the original model</option>
             </select>
             <template v-else>
               <h3>{{ label }}</h3>
@@ -747,33 +745,32 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="!info.supported" class="note">
-          La session privée est disponible pour la place UGC du profil japannn.
+          The private session is available for the UGC place of the japannn profile.
         </div>
         <div v-else-if="info.remaining <= 0" class="note">
-          Le crédit Studio est épuisé. Les préparations programmées restent actives.
-          <span v-if="info.next">Nouvelle disponibilité le {{ stamp(info.next) }}.</span>
+          Studio credit is exhausted. Scheduled preparations remain active.
+          <span v-if="info.next">New availability on {{ stamp(info.next) }}.</span>
         </div>
         <div v-else-if="info.updating" class="note">
-          <LoaderCircle class="spin" /> Roblox a changé de version. Rayro vérifie la mise à jour en
-          arrière-plan. Aucune minute de session ne sera décomptée. Tu peux fermer cette fenêtre.
-          <button @click="checkStudio">Vérifier maintenant</button>
+          <LoaderCircle class="spin" /> Roblox has changed version. Rayro checks the background update. No
+          minute of session will be counted. You can close this window.
+          <button @click="checkStudio">Check Now</button>
         </div>
         <div v-else-if="!canStart" class="note">
-          Le fichier du masque n’est pas encore vérifié. Relance le diagnostic de la place dans Profils ou
-          ouvre une préparation terminée.
+          The mask file is not yet checked. Re-launchs the diagnosis of the place in Profiles or opens a
+          finished preparation.
         </div>
         <template v-else>
           <div v-if="item === 'template'" class="note">
-            Ce mode ouvre le modèle d’origine. Pour envoyer une nouvelle texture, ouvre le masque préparé dans
-            la file.
-            <button class="plain" @click="emit('jobs')">Voir les préparations <ArrowRight /></button>
+            This mode opens the original model. To send a new texture, open the mask prepared in the queue.
+            <button class="plain" @click="emit('jobs')">See preparations <ArrowRight /></button>
           </div>
           <div class="more" v-else-if="otherMasks.length">
             <div class="row between">
-              <b>Autres masques à ouvrir</b>
+              <b>Other masks to be opened</b>
               <span class="tag">{{ batch.length }} / {{ MAX_STUDIO_MASKS }}</span>
             </div>
-            <small>Une seule connexion. Chaque envoi se confirme dans Studio.</small>
+            <small>One session at a time. Confirm each upload in Studio.</small>
             <div class="choose">
               <label v-for="other in otherMasks" :key="other.id" class="row">
                 <input
@@ -794,7 +791,7 @@ onBeforeUnmount(() => {
                 <span class="grow truncate"
                   >{{ other.name
                   }}<small>{{
-                    duplicate(other) ? 'Même modèle et même texture' : 'Image ' + other.image
+                    duplicate(other) ? 'Same model and same texture' : 'Image ' + other.image
                   }}</small></span
                 >
                 <span v-if="additional.includes(other.id)" class="tag">{{
@@ -806,164 +803,147 @@ onBeforeUnmount(() => {
           <div v-if="item === 'template'" class="features">
             <Monitor />
             <div>
-              <b>Studio préinstallé · {{ info.minutes }} min maximum</b>
+              <b>Studio is ready · up to {{ info.minutes }} min</b>
               <p>
-                La session s’ouvre ici sur un serveur Linux privé. Elle s’efface si la vue reste fermée trois
-                minutes.
+                The session opens here on a private Linux server. It will disappear if the view remains closed
+                for three minutes.
               </p>
             </div>
             <LockKeyhole />
             <div>
-              <b>Connexion dans Roblox</b>
-              <p>Choisis la connexion rapide ou le code par e-mail sur roblox.com.</p>
+              <b>Sign in to Roblox</b>
+              <p>Use Quick Login or an email code on roblox.com.</p>
             </div>
             <ShieldCheck />
             <div>
-              <b>Tu valides chaque envoi</b>
-              <p>
-                Contrôle le groupe, la catégorie, la vignette et les frais dans Studio. Le lancement seul ne
-                dépense aucun Robux.
-              </p>
+              <b>Confirm each submission in Studio</b>
+              <p>Check the group, category, thumbnail and fees. Opening Studio costs no Robux.</p>
             </div>
           </div>
           <div v-else class="features">
             <ShieldCheck />
             <div>
-              <b>Session privée · {{ info.minutes }} min maximum</b>
+              <b>Private session · up to {{ info.minutes }} min</b>
               <p>
-                Vérifie {{ profile.groupName }}, Face Accessory et les frais avant de valider. La session se
-                ferme après 3 min sans connexion.
+                Check {{ profile.groupName }}, Face Accessory and fees before validating. The session closes
+                after 3 min without connection.
               </p>
             </div>
           </div>
           <div class="bar">
             <button class="primary launch" @click="start">
-              <Play /> Démarrer Studio{{ isSeries ? ' · ' + batch.length + ' masques' : '' }}
+              <Play /> Start Studio{{ isSeries ? ' · ' + batch.length + ' masks' : '' }}
             </button>
           </div>
           <small class="muted"
-            >{{ info.remaining }} min disponibles sur {{ info.limit }} pour 30 jours glissants, dans la limite
-            du crédit Modal. « Terminer » restitue le temps inutilisé. Chaque minute entamée compte.</small
+            >{{ info.remaining }} of {{ info.limit }} min left for the last 30 days, subject to your Modal
+            credit. Ending a session returns unused full minutes.</small
           >
         </template>
       </template>
-      <button v-else-if="trouble" @click="refresh"><RefreshCw /> Réessayer</button>
+      <button v-else-if="trouble" @click="refresh"><RefreshCw /> Retry</button>
     </article>
     <div v-else class="desk">
       <header class="row between">
         <div class="row desk-title">
-          <Monitor /><b>{{ isSeries ? batch.length + ' masques' : label }}</b>
+          <Monitor /><b>{{ isSeries ? batch.length + ' masks' : label }}</b>
         </div>
         <div class="row">
           <span class="time" :class="{ urgent: left <= 100 }"><Clock />{{ countdown }}</span>
           <button class="icon" title="Guide" @click="help = !help"><CircleHelp /></button>
-          <button class="stop" :disabled="closing || !!resolving" @click="stop"><Power /> Terminer</button>
-          <button class="icon" title="Réduire la session" @click="close"><X /></button>
+          <button class="stop" :disabled="closing || !!resolving" @click="stop"><Power /> End session</button>
+          <button class="icon" title="Minimize session" @click="close"><X /></button>
         </div>
       </header>
       <div v-if="help" class="tips">
-        <h3>Ouvrir et envoyer le masque</h3>
+        <h3>Submit a face accessory</h3>
         <p>
-          Écarte deux doigts pour agrandir Studio et fais glisser l’image pour te déplacer. Touche le
-          pourcentage pour tout voir. Un appui long ouvre le menu du clic droit. Les flèches font défiler la
-          fenêtre sous le centre de l’image. Le bouton <b>Cadrer</b> agrandit la boîte de dialogue active
-          lorsqu’elle est plus petite que la fenêtre. Si la fenêtre change, un geste commencé sur l’ancienne
-          est ignoré.
+          Pinch to zoom and drag to pan. Tap the percentage to reset the view. Long press to right-click. Use
+          <b>Frame</b> to zoom in on the current dialog.
         </p>
         <p>
-          Pour un petit bouton, touche <b>Viser</b> et place la cible sur l’image. Touche un autre point dans
-          la loupe pour affiner la position. Seuls <b>Cliquer</b> et <b>Clic droit</b> envoient le geste à
-          Studio. Pour les listes, utilise les touches Haut et Bas puis Entrée.
+          For a small button, select <b>Aim</b> and position the target. Fine-tune the point in the magnifier,
+          then tap <b>Click</b> or <b>Right click</b>.
         </p>
         <ol>
           <li>
-            Sur ton téléphone connecté, ouvre Roblox, puis <b>Plus → Connexion rapide</b>. Saisis le code
-            affiché par Studio et vérifie la demande dans l’appli.
+            On your signed-in phone, open Roblox and choose <b>More → Quick Login</b>. Enter the code shown in
+            Studio and verify the request in your Roblox app.
           </li>
           <li>
-            Pour passer par le site Roblox, touche <b>Sign in</b> ou <b>Login via Browser</b> dans Studio,
-            puis « Afficher Firefox ». Sur <b>roblox.com</b>, choisis « Email Me a One-Time Code » et utilise
-            le bouton « Clavier ». Garde tes codes pour toi. Si Firefox te propose d’ouvrir un lien, vérifie
-            que la destination est <b>Roblox Studio</b>, puis touche <b>Open Link</b>. Si Firefox reste au
-            premier plan, touche « Studio » dans la barre du bas.
+            For browser sign-in, choose <b>Login via Browser</b> in Studio. Check that the page is on
+            <b>roblox.com</b>. Keep login codes private. Only tap <b>Open Link</b> if Firefox is opening
+            Roblox Studio.
           </li>
           <li>
-            Une fois connecté, l’accessoire est chargé dans une copie isolée. Au besoin, touche « Rouvrir le
-            masque ». Dans le panneau Rayro, vérifie le nom et l’aperçu puis touche « Ouvrir l’envoi ». Tu
-            peux aussi utiliser <b>Plugins → Envoi</b> ou faire un clic droit dans Explorer et choisir « Save
-            to Roblox ». Si la sélection ne se charge pas, utilise « Insert from File » dans Workspace et
-            choisis <b>Documents → Masque.rbxm</b>.
+            In the Rayro panel, check the selected mask and preview. Tap <b>Open upload</b> or use
+            <b>Plugins → Upload</b>. You can also right-click the accessory and choose <b>Save to Roblox</b>.
           </li>
           <li v-if="isSeries">
-            Pour plusieurs masques, touche le numéro dans le panneau ou utilise <b>Plugins → Masque 1</b>,
-            puis <b>Envoi</b>. Le téléphone suit le numéro du panneau flottant quand Studio l’affiche. Sinon,
-            choisis le même numéro dans la liste « Texte à coller » de Rayro. Vérifie la vignette et le nom
-            avant chaque confirmation. Répète avec Masque 2, Masque 3, etc. Les fichiers suivants se nomment
-            Masque-02.rbxm, Masque-03.rbxm, etc.
+            Select each mask by number. Check its name and thumbnail before each submission.
           </li>
           <li>
-            Choisis <b>Avatar Asset → Face Accessory</b> puis <b>{{ profile.groupName }}</b>. Vérifie le nom,
-            la description et les frais affichés avant de confirmer toi-même. Le traitement par Roblox peut
-            prendre plus longtemps que cette session.
+            Choose <b>Avatar Asset → Face Accessory</b> and <b>{{ profile.groupName }}</b>. Check the name,
+            description and fees before confirming.
           </li>
           <li>
-            Garde l’ID si disponible. Dans la file, la détection automatique peut ensuite ranger la copie
-            vérifiée dans <b>old</b>.
+            Keep the listing ID. Rayro checks the mesh and texture before moving a verified copy to
+            <b>old</b> when automatic matching is enabled.
           </li>
         </ol>
         <p>
-          Le bouton × réduit la fenêtre. Reviens dans les trois minutes pour continuer. « Terminer » efface la
-          session et ses changements locaux.
+          The × button reduces the window. Come back within three minutes to continue. ”Finish” erases the
+          session and its local changes.
         </p>
-        <button @click="help = false">Revenir à Studio</button>
+        <button @click="help = false">Back to Studio</button>
       </div>
       <template v-else>
         <div class="strip" role="status">
           <span v-if="trouble">{{ trouble }}</span>
           <span v-else-if="keyboard && overflowUntil > now"
-            >Le réseau ralentit. Vérifie ta saisie avant de continuer.</span
+            >The connection is slow. Check what you typed before continuing.</span
           >
           <span v-else-if="staleUntil > now"
-            >La fenêtre a changé. Le geste a été ignoré. Vérifie la nouvelle fenêtre avant de réessayer.</span
+            >The window has changed. The gesture has been ignored. Check the new window before trying
+            again.</span
           >
           <span v-else-if="precision"
-            >Place la cible puis ajuste-la dans la loupe. Touche « Cliquer » pour envoyer le clic.</span
+            >Place the target and adjust it in the magnifying glass. Click to send the click.</span
           >
           <span v-else-if="state === 'browser'"
-            >Vérifie roblox.com. Après la connexion, touche « Open Link » si Firefox propose Roblox
+            >Verify roblox.com. After sign-in, choose Open Link if Firefox offers to launch Roblox
             Studio.</span
           >
           <span v-else-if="state === 'visible' && panel?.[2] === 480 && panel?.[3] === 198"
-            >Touche « Login via Browser » puis « Afficher Firefox » pour continuer sur roblox.com.</span
+            >Touch ” Login via Browser” and then ”View Firefox” to continue on roblox.com.</span
           >
           <span v-else-if="item === 'template'"
-            >Essai du modèle original · Ne le soumets pas. Connexion rapide depuis l’appli Roblox.</span
+            >Test the original model · Do not submit it. Use Quick Login in the Roblox app.</span
           >
           <span v-else-if="state === 'ready' && isSeries"
-            >Panneau Rayro → Masque 1 à {{ batch.length }} → Ouvrir l’envoi · Face Accessory ·
-            {{ profile.groupName }}. Vérifie le numéro et le nom.</span
+            >Rayro Panel → Mask 1 to {{ batch.length }} → Open mailing · Face Accessory ·
+            {{ profile.groupName }}. Check the number and name.</span
           >
           <span v-else-if="state === 'ready'"
-            >Masque chargé · Panneau Rayro → Ouvrir l’envoi · Avatar Asset → Face Accessory ·
+            >Loaded mask · Rayro panel → Open shipping · Avatar Asset → Face Accessory ·
             {{ profile.groupName }}</span
           >
           <span v-else
-            >Dans l’appli Roblox, ouvre Plus → Connexion rapide. Pour un code par e-mail, touche « Sign in
-            ».</span
+            >In the Roblox app, open Plus → Quick connection. For code by e-mail, key ”Sign in”.</span
           >
         </div>
         <div v-if="state === 'ready' && isSeries" class="paste row">
           <img v-if="jobThumbnail(selectedJob)" :src="jobThumbnail(selectedJob)" class="choice" alt="" />
           <span v-if="detected" class="row grow" role="status"
-            ><b>N° {{ detected }}</b>
-            <span class="grow truncate">{{ selectedJob?.name || 'Masque sélectionné' }}</span>
+            ><b>No. {{ detected }}</b>
+            <span class="grow truncate">{{ selectedJob?.name || 'Selected mask' }}</span>
           </span>
           <label v-else class="grow row"
-            >Texte à coller
+            >Text to paste
             <select v-model.number="number" class="grow">
-              <option :value="0" disabled>N° du masque dans Studio</option>
+              <option :value="0" disabled>Mask # in Studio</option>
               <option v-for="(id, i) in batch" :key="id" :value="i + 1">
-                {{ i + 1 }} · {{ jobs.find((j) => j.id === id)?.name || 'Masque' }}
+                {{ i + 1 }} · {{ jobs.find((j) => j.id === id)?.name || 'Mask' }}
               </option>
             </select>
           </label>
@@ -974,7 +954,7 @@ onBeforeUnmount(() => {
               <img
                 ref="frame"
                 :src="link"
-                alt="Fenêtre privée de Roblox Studio"
+                alt="Roblox Studio Private Window"
                 draggable="false"
                 :style="{ width: fit ? fit * zoom + 'px' : '100%' }"
                 @load="displayed"
@@ -992,21 +972,21 @@ onBeforeUnmount(() => {
               />
             </div>
             <div v-else class="centered stack">
-              <template v-if="closing"><LoaderCircle class="spin" />Fermeture…</template>
+              <template v-if="closing"><LoaderCircle class="spin" />Closing…</template>
               <template v-else-if="connection"
                 ><LoaderCircle class="spin" />{{ connection
-                }}<button v-if="failures > 1" @click="connect">Réessayer</button></template
+                }}<button v-if="failures > 1" @click="connect">Retry</button></template
               >
               <template v-else-if="state === 'signin'">
                 <Globe />
-                <b>Roblox a ouvert la connexion dans Firefox.</b>
-                <p>La fenêtre privée reste masquée tant que tu ne l’affiches pas.</p>
-                <button @click="send('browser')"><Eye /> Afficher Firefox pendant 4 min</button>
+                <b>Roblox opened the connection in Firefox.</b>
+                <p>The private window remains hidden until you display it.</p>
+                <button @click="send('browser')"><Eye /> Show Firefox for 4 min</button>
               </template>
               <template v-else-if="state === 'waiting'"
-                ><button @click="send('focus')"><Monitor /> Afficher Studio</button></template
+                ><button @click="send('focus')"><Monitor /> View Studio</button></template
               >
-              <template v-else><LoaderCircle class="spin" />Démarrage de Studio…</template>
+              <template v-else><LoaderCircle class="spin" />Starting Studio…</template>
             </div>
           </div>
           <StudioAim
@@ -1019,30 +999,28 @@ onBeforeUnmount(() => {
           />
         </div>
         <footer v-if="precision && canAim" class="toolbar precise-tools">
-          <button title="Quitter la loupe" @click="switchAim"><X />Retour</button>
-          <button :disabled="!aim" @click="confirmAim(true)">Clic droit</button>
-          <button class="armed" :disabled="!aim" @click="confirmAim()"><MousePointerClick />Cliquer</button>
+          <button title="Leave the magnifying glass" @click="switchAim"><X />Back</button>
+          <button :disabled="!aim" @click="confirmAim(true)">Right click</button>
+          <button class="armed" :disabled="!aim" @click="confirmAim()"><MousePointerClick />Click</button>
         </footer>
         <footer v-else class="toolbar">
-          <button class="icon" title="Zoom arrière" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
+          <button class="icon" title="Zoom out" :disabled="zoom <= 1" @click="resize(zoom - 0.5)">
             <ZoomOut />
           </button>
           <button
             class="icon"
-            title="Agrandir"
+            title="Enlarge"
             :disabled="!connected || zoom >= 5"
             @click="resize(zoom + 0.5)"
           >
             <ZoomIn />
           </button>
-          <button class="center" title="Recentrer la fenêtre" @click="resize(1)">
+          <button class="center" title="Refocus window" @click="resize(1)">
             {{ Math.round(100 * zoom) }} %
           </button>
-          <button v-if="canAim" @click="switchAim"><Crosshair /> Viser</button>
-          <button v-if="framing" title="Cadrer la boîte de dialogue" @click="centerPanel">
-            <Scan />Cadrer
-          </button>
-          <button class="icon" title="Plein écran" @click="expanded = !expanded">
+          <button v-if="canAim" @click="switchAim"><Crosshair /> Aim</button>
+          <button v-if="framing" title="Frame dialog" @click="centerPanel"><Scan />Frame</button>
+          <button class="icon" title="Fullscreen" @click="expanded = !expanded">
             <Minimize v-if="expanded" /><Maximize v-else />
           </button>
           <button
@@ -1051,29 +1029,29 @@ onBeforeUnmount(() => {
             :aria-pressed="keyboard"
             @click="send('keyboard')"
           >
-            <Keyboard />{{ keyboard ? 'Masquer le clavier' : 'Clavier' }}
+            <Keyboard />{{ keyboard ? 'Hide Keyboard' : 'Keyboard' }}
           </button>
           <button v-if="browser" @click="send('focus')"><Monitor /> Studio</button>
           <button v-if="!browser" :class="{ armed: menu }" @click="menu = !menu">
-            <MousePointerClick />Clic droit
+            <MousePointerClick />Right click
           </button>
-          <button v-if="state === 'ready' && selectedJob" @click="paste('name')"><Copy />Nom</button>
+          <button v-if="state === 'ready' && selectedJob" @click="paste('name')"><Copy />Name</button>
           <button v-if="state === 'ready' && selectedJob?.description" @click="paste('description')">
             <Copy />Description
           </button>
-          <button v-if="!browser" @click="send('back')">Champ précédent</button>
+          <button v-if="!browser" @click="send('back')">Previous field</button>
           <button @click="send('next')">Tab</button>
-          <button v-if="!browser" @click="send('up')"><ArrowUp />Haut</button>
-          <button v-if="!browser" @click="send('down')"><ArrowDown />Bas</button>
-          <button @click="send('enter')">Entrée</button><button @click="send('escape')">Échap</button>
-          <button class="icon" title="Défiler vers le haut" @click="wheelAtCenter('wheelUp')">
+          <button v-if="!browser" @click="send('up')"><ArrowUp />Top</button>
+          <button v-if="!browser" @click="send('down')"><ArrowDown />Bottom</button>
+          <button @click="send('enter')">Enter</button><button @click="send('escape')">Escape</button>
+          <button class="icon" title="Scroll Up" @click="wheelAtCenter('wheelUp')">
             <ChevronUp />
           </button>
-          <button class="icon" title="Défiler vers le bas" @click="wheelAtCenter('wheelDown')">
+          <button class="icon" title="Scroll Down" @click="wheelAtCenter('wheelDown')">
             <ChevronDown />
           </button>
-          <button v-if="!browser" @click="send('open')"><RotateCw />Rouvrir le masque</button>
-          <button @click="connect"><RefreshCw /> Reconnecter</button>
+          <button v-if="!browser" @click="send('open')"><RotateCw />Reopen the mask</button>
+          <button @click="connect"><RefreshCw /> Reconnect</button>
         </footer>
       </template>
     </div>
@@ -1092,7 +1070,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
 }
 .steps .reached {
-  background: var(--purple);
+  background: var(--accent);
 }
 .remote article {
   gap: 17px;
@@ -1113,8 +1091,8 @@ onBeforeUnmount(() => {
   margin: 3px 0;
 }
 .hero {
-  background: #f5f4fd;
-  border: 1px solid #eae8f7;
+  background: var(--raised);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 12px;
 }
@@ -1147,7 +1125,7 @@ onBeforeUnmount(() => {
   bottom: -1px;
   padding-block: 7px;
   margin-block: -7px;
-  background: white;
+  background: var(--surface);
   z-index: 1;
 }
 .choose {
@@ -1179,8 +1157,8 @@ onBeforeUnmount(() => {
 }
 .paste select {
   background: #363842;
-  border: 1px solid #52546c;
-  color: #fff;
+  border: 1px solid #515368;
+  color: #ffffff;
   min-height: 34px;
   padding: 5px 9px;
 }
@@ -1190,7 +1168,7 @@ onBeforeUnmount(() => {
 .paste .choice {
   width: 32px;
   height: 32px;
-  background: white;
+  background: var(--surface);
   border-radius: 7px;
   object-fit: contain;
 }
@@ -1199,13 +1177,13 @@ onBeforeUnmount(() => {
   padding: 4px 8px;
   background: #423767;
   border-radius: 6px;
-  color: #e4ddff;
+  color: var(--purple);
 }
 .hero img,
 .deskbadge {
   width: 54px;
   height: 54px;
-  background: white;
+  background: var(--surface);
   border-radius: 12px;
   object-fit: contain;
   display: grid;
@@ -1240,7 +1218,7 @@ onBeforeUnmount(() => {
   max-height: 100dvh;
   height: min(94dvh, 1000px);
   background: #15161d;
-  color: #fafafd;
+  color: #ffffff;
   overflow: hidden;
 }
 .remote.active.expanded {
@@ -1275,8 +1253,8 @@ onBeforeUnmount(() => {
 }
 .desk button {
   background: #30323e;
-  border: 1px solid #414351;
-  color: white;
+  border: 1px solid #515368;
+  color: #ffffff;
   min-height: 34px;
   padding: 7px 10px;
   font-size: 12px;
@@ -1285,15 +1263,15 @@ onBeforeUnmount(() => {
 }
 .desk button:hover,
 .desk button.armed {
-  background: var(--purple);
-  border-color: #a293fb;
+  background: var(--accent);
+  border-color: #54487c;
 }
 .desk .icon {
   min-width: 34px;
   padding: 7px;
 }
 .desk .stop {
-  color: #ffb6b9;
+  color: var(--danger);
   border-color: #814a59;
   background: #512f3b;
 }
@@ -1304,16 +1282,16 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #a6f2cb;
+  color: var(--green);
   font-variant-numeric: tabular-nums;
 }
 .urgent {
-  color: #ffbd79;
+  color: var(--gold);
 }
 .tips {
   overflow-y: auto;
   padding: 18px 26px;
-  color: #e3e3ed;
+  color: var(--muted);
   line-height: 1.55;
 }
 .tips ol {
@@ -1326,7 +1304,7 @@ onBeforeUnmount(() => {
 }
 .strip {
   font-size: 12px;
-  color: #d4d7e8;
+  color: var(--muted);
   padding: 8px 14px;
   background: #282938;
   flex: none;
@@ -1368,7 +1346,7 @@ onBeforeUnmount(() => {
 }
 .centered p {
   max-width: 54ch;
-  color: #bbbccd;
+  color: var(--muted);
 }
 .toolbar {
   display: flex;

@@ -32,9 +32,9 @@ const lines = computed(() =>
   week.map((_, i) => cells.value.slice(24 * i + first.value, 24 * i + first.value + columns.value)),
 )
 const labels = [
-  { id: 'count', name: 'Ventes' },
-  { id: 'net', name: 'Revenus nets' },
-  { id: 'buyers', name: 'Acheteurs uniques' },
+  { id: 'count', name: 'Sales' },
+  { id: 'net', name: 'Net income' },
+  { id: 'buyers', name: 'Unique buyers' },
 ] as const
 const ink = { count: '96,68,237', buyers: '38,103,206', net: '4,148,121' }
 watch(
@@ -66,12 +66,12 @@ function label(c: HourCell) {
     hourTitle(c.index) +
     ' · ' +
     fmt(c.count) +
-    (c.count === 1 ? ' vente' : ' ventes') +
+    (c.count === 1 ? ' sale' : ' sales') +
     ' · ' +
     fmt(c.net) +
     ' R$ · ' +
     fmt(c.buyers) +
-    (c.buyers === 1 ? ' acheteur' : ' acheteurs')
+    (c.buyers === 1 ? ' buyer' : ' buyers')
   )
 }
 async function navigate(index: number, event: KeyboardEvent) {
@@ -100,23 +100,23 @@ onBeforeUnmount(() => observer?.disconnect())
 <template>
   <section class="card pad hours">
     <div class="row between wraprow topLine">
-      <h2>Ventes par heure</h2>
+      <h2>Sales per hour</h2>
       <button v-if="peak" class="tag peak" @click="inspect(peak)" :title="label(peak)">
         <TrendingUp /> Pic · {{ week[Math.floor(peak.index / 24)].slice(0, 3) }} {{ peak.index % 24 }} h
       </button>
     </div>
     <div class="row between wraprow controls">
-      <select aria-label="Indicateur horaire" v-model="metric">
+      <select aria-label="Hourly indicator" v-model="metric">
         <option v-for="m in labels" :key="m.id" :value="m.id">{{ m.name }}</option>
       </select>
-      <div class="tabs" role="group" aria-label="Fuseau horaire">
+      <div class="tabs" role="group" aria-label="Time zone">
         <button :class="{ active: !local }" :aria-pressed="!local" @click="local = false">UTC</button>
         <button :class="{ active: local }" :aria-pressed="local" :title="timezone" @click="local = true">
-          Heure locale
+          Local time
         </button>
       </div>
     </div>
-    <div v-if="columns < 24" class="tabs slices" role="group" aria-label="Tranche horaire">
+    <div v-if="columns < 24" class="tabs slices" role="group" aria-label="Time range">
       <button
         v-for="n in 24 / columns"
         :key="n"
@@ -132,7 +132,7 @@ onBeforeUnmount(() => observer?.disconnect())
       :style="{ '--columns': columns }"
       class="heat"
       role="group"
-      aria-label="Ventes par jour et par heure. Parcourir avec les flèches et ouvrir avec Entrée."
+      aria-label="Sales per day and per hour. Browse with arrows and open with Entrance."
     >
       <div class="heatline hours-labels" aria-hidden="true">
         <span />
@@ -166,19 +166,19 @@ onBeforeUnmount(() => observer?.disconnect())
       <span class="grow">
         <b>{{ hourTitle(current.index) }}</b>
         <small
-          >{{ fmt(current.count) }} {{ current.count === 1 ? 'vente' : 'ventes' }} · {{ fmt(current.net) }} R$
-          · {{ fmt(current.buyers) }} {{ current.buyers === 1 ? 'acheteur' : 'acheteurs' }}</small
+          >{{ fmt(current.count) }} {{ current.count === 1 ? 'sale' : 'sales' }} · {{ fmt(current.net) }} R$ ·
+          {{ fmt(current.buyers) }} {{ current.buyers === 1 ? 'buyer' : 'buyers' }}</small
         >
       </span>
       <ChevronRight />
     </button>
     <small v-if="active"
-      >Toutes les heures · {{ local ? timezone : 'UTC' }}. Choisir une case pour changer de créneau.
-      <button class="plain" @click="emit('clear')">Retirer le filtre horaire</button></small
+      >Every hour · {{ local ? timezone : 'UTC' }}. Select a cell to change the time.
+      <button class="plain" @click="emit('clear')">Remove the time filter</button></small
     >
     <small v-else
-      >Cumuls des relevés · {{ local ? timezone + ' · Dates filtrées en UTC' : 'Heures UTC' }}. Touche une
-      case pour voir le détail.</small
+      >Cumulation of reports · {{ local ? timezone + ' · Dates filtered into UTC' : 'UTC hours' }}. Tap a cell
+      for details.</small
     >
   </section>
 </template>
@@ -199,7 +199,7 @@ onBeforeUnmount(() => observer?.disconnect())
   box-shadow: none;
 }
 .peak:hover {
-  background: #e9e4ff;
+  background: var(--light);
 }
 .controls {
   gap: 8px;
@@ -252,7 +252,7 @@ onBeforeUnmount(() => observer?.disconnect())
   outline-offset: 1px;
 }
 .cell:focus-visible {
-  outline: 3px solid #151327;
+  outline: 3px solid #515368;
 }
 .readout {
   width: 100%;

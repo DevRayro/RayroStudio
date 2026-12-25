@@ -2,9 +2,9 @@ export const mediaTypes = ['image', 'mesh', 'audio', 'backdrop'] as const
 export type MediaType = (typeof mediaTypes)[number]
 export const mediaLabels: Record<MediaType, string> = {
   image: 'Images',
-  mesh: 'Modèles 3D',
-  audio: 'Pistes audio',
-  backdrop: 'Fonds vidéo',
+  mesh: '3D models',
+  audio: 'Audio tracks',
+  backdrop: 'Video Fund',
 }
 export const fileGrace = 7 * 86400000
 export const releaseLimit = 50

@@ -39,8 +39,8 @@ function update(next: Status) {
   if (!present()) return
   if (next.phase === 'off' || next.phase === 'occupied' || !next.ticket) {
     returnToStudio.value = ''
-    if (next.failed) notify('Studio n’a pas pu démarrer. Les masques restent dans la file.', true)
-    else if (stopping.value || row.value?.phase === 'closing') notify('Studio fermé.')
+    if (next.failed) notify('Studio couldn’t start. The masks stay in line.', true)
+    else if (stopping.value || row.value?.phase === 'closing') notify('Studio closed.')
     return
   }
   if (asking.value !== next.ticket || next.phase === 'closing') asking.value = ''
@@ -88,7 +88,7 @@ async function finish() {
       problem.value = true
       await read()
       if (present() && row.value?.ticket === ticket && row.value.phase !== 'closing')
-        notify('Fermeture non confirmée. Vérifie la session avant de réessayer.', true)
+        notify('Closed unconfirmed. Check session before retrying.', true)
     }
   } finally {
     stopping.value = false
@@ -112,29 +112,29 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <aside class="resume" aria-label="Session Studio réduite">
+  <aside class="resume" aria-label="Minimized Studio session">
     <div class="wrap row">
       <template v-if="asking">
-        <span class="grow">Fermer Studio et effacer la session distante ?</span>
-        <button class="plain" @click="asking = ''">Retour</button>
-        <button class="end" @click="finish"><Power />Terminer</button>
+        <span class="grow">Close Studio and erase remote session?</span>
+        <button class="plain" @click="asking = ''">Back</button>
+        <button class="end" @click="finish"><Power />End session</button>
       </template>
-      <template v-else-if="closing"><LoaderCircle class="spin" />Fermeture de Studio…</template>
+      <template v-else-if="closing"><LoaderCircle class="spin" />Closing Studio…</template>
       <template v-else>
         <button class="go grow" @click="resume">
           <Monitor />
           <span>
-            <b>Reprendre Studio</b>
-            <small v-if="problem">Connexion interrompue</small>
-            <small v-else-if="row?.phase === 'open'">Arrêt après 3 min sans connexion</small>
-            <small v-else>{{ row ? 'Démarrage…' : 'Vérification…' }}</small>
+            <b>Resume Studio</b>
+            <small v-if="problem">Connection interrupted</small>
+            <small v-else-if="row?.phase === 'open'">Stopping after 3 min without connection</small>
+            <small v-else>{{ row ? 'Start…' : 'Check…' }}</small>
           </span>
         </button>
-        <button v-if="problem" class="icon" title="Relire la session" @click="read"><RefreshCw /></button>
-        <span v-else-if="row?.phase === 'open'" class="time" title="Durée maximale restante"
+        <button v-if="problem" class="icon" title="Refresh session" @click="read"><RefreshCw /></button>
+        <span v-else-if="row?.phase === 'open'" class="time" title="Maximum remaining duration"
           >{{ left }} max.</span
         >
-        <button v-if="row?.ticket" class="icon" title="Fermer Studio distant" @click="asking = row.ticket">
+        <button v-if="row?.ticket" class="icon" title="Close Remote Studio" @click="asking = row.ticket">
           <Power />
         </button>
       </template>
@@ -146,9 +146,9 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   background: #292448;
-  color: white;
+  color: #ffffff;
   z-index: 18;
-  box-shadow: 0 2px 6px #19142e15;
+  box-shadow: 0 2px 6px #00000033;
   font-size: 13px;
 }
 .resume .wrap {
@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
   border: 0;
   box-shadow: none;
   background: none;
-  color: white;
+  color: #ffffff;
   padding: 6px;
   min-height: 40px;
 }
@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
   display: block;
 }
 .resume small {
-  color: #d8d5f8;
+  color: var(--purple);
   font-size: 12px;
   font-weight: 450;
 }

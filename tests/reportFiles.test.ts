@@ -20,16 +20,16 @@ describe('sale import review', () => {
   it('validates every line in every file first, including inner names and owner columns', async () => {
     const other = 'Sales_Group26_2024-06.csv'
     await expect(inspectReports([raw(), archive({ [other]: csv })], group)).rejects.toThrow(
-      /2 sur 2.*autre groupe/,
+      /2 of 2.*another group/,
     )
     await expect(inspectReports([raw(), archive({ [name]: csv }, other + '.zip')], group)).rejects.toThrow(
-      /autre groupe/,
+      /another group/,
     )
     await expect(inspectReports([raw(), raw('x,y\n1,foo', 'bad.csv')], group)).rejects.toThrow(
-      /2 sur 2.*Ligne 2/,
+      /2 of 2.*Row 2/,
     )
     await expect(inspectReports([raw('Seller Group Id,' + table + '99,' + row)], group)).rejects.toThrow(
-      /autre groupe/,
+      /another group/,
     )
     await expect(inspectReports([raw(csv.replace('2024-06', '2024-07'))], group)).rejects.toThrow(/dates/)
     await expect(inspectReports([raw('not zip', 'bad.zip')], group)).rejects.toThrow(/Archive/)
@@ -84,13 +84,13 @@ describe('sale import review', () => {
     expect(docs[0].identified).toBe(false)
     expect(docs[0].proof).toBeUndefined()
     expect(JSON.stringify(docs)).not.toContain('omit me')
-    await expect(submit({ ...body, groupId: 42 })).rejects.toThrow(/autre groupe/)
-    await expect(submit({ data: [{ ...body.data[0], groupId: '42' }] })).rejects.toThrow(/autre groupe/)
+    await expect(submit({ ...body, groupId: 42 })).rejects.toThrow(/another group/)
+    await expect(submit({ data: [{ ...body.data[0], groupId: '42' }] })).rejects.toThrow(/another group/)
     await expect(submit({ ...body, unexpected: '.ROBLOSECURITY' })).rejects.toThrow(/secret/)
-    await expect(submit({ data: [] })).rejects.toThrow(/aucune vente/)
+    await expect(submit({ data: [] })).rejects.toThrow(/no sales/)
     await expect(submit([null])).rejects.toThrow(/Transaction 1/)
     await expect(inspectReports([raw('{"private": invalid', 'x.json')], group)).rejects.toThrow(
-      /JSON des transactions est illisible/,
+      /transaction JSON is unreadable/,
     )
     expect(() => parseData('x.zip', strToU8(''), group)).toThrow()
   })

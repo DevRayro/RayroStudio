@@ -1,13 +1,13 @@
 import type { Job, Step } from '../shared/model'
 
 export const queueLabels = {
-  draft: 'Brouillons',
-  scheduled: 'Programmés',
-  busy: 'En cours',
-  ready: 'À soumettre',
-  error: 'À vérifier',
-  archived: 'Archivés',
-  cancelled: 'Annulés',
+  draft: 'Drafts',
+  scheduled: 'Scheduled',
+  busy: 'In progress',
+  ready: 'Needs submission',
+  error: 'Needs review',
+  archived: 'Archived',
+  cancelled: 'Cancelled',
 }
 export type QueueGroup = keyof typeof queueLabels
 export type QueueFilter = {
@@ -29,7 +29,13 @@ export function queueGroup(step: Step): QueueGroup {
   return Object.hasOwn(queueLabels, step) ? (step as QueueGroup) : 'busy'
 }
 export function archived(j: Job) {
-  return j.step === 'archived' || j.step === 'cancelled'
+  return (
+    (j.step === 'archived' &&
+      !['waiting', 'review', 'unknown', 'sending', 'refused', 'stopped', 'pending'].includes(
+        j.sale?.state || '',
+      )) ||
+    j.step === 'cancelled'
+  )
 }
 export function canPlan(j: Job): j is Job & { step: 'draft' | 'scheduled' } {
   return !!j.batch && (j.step === 'draft' || j.step === 'scheduled') && !!(j.texture || j.image) && !j.started
@@ -113,16 +119,16 @@ const escapeText = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/([
 const utc = (n: number) => new Date(n).toISOString().replace(/[-:]|\.\d{3}/g, '')
 export function queueCalendar(jobs: Job[], groupName: string, now = Date.now()) {
   const appointments = jobs.filter((j) => j.step === 'scheduled' && j.due > now).sort((a, b) => a.due - b.due)
-  if (!appointments.length) throw Error('Aucune préparation à venir dans cette sélection.')
+  if (!appointments.length) throw Error('No future preparation in this selection.')
   const events = appointments.flatMap((j) => [
     'BEGIN:VEVENT',
     'UID:' + escapeText(j.id) + '@studio.rayro.moe',
     'DTSTAMP:' + utc(now),
     'DTSTART:' + utc(j.due),
-    'SUMMARY:' + escapeText('Préparation UGC · ' + j.name),
+    'SUMMARY:' + escapeText('Preparation UGC · ' + j.name),
     'DESCRIPTION:' +
       escapeText(
-        groupName + ' · Préparation du masque dans Roblox. La soumission dans Studio reste à confirmer.',
+        groupName + ' · Preparation of the mask in Roblox. Submission in Studio remains to be confirmed.',
       ),
     'TRANSP:TRANSPARENT',
     'CLASS:PRIVATE',
@@ -132,7 +138,7 @@ export function queueCalendar(jobs: Job[], groupName: string, now = Date.now()) 
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Rayro Studio//Atelier UGC//FR',
+    'PRODID:-//Rayro Studio//Workshop UGC//EN',
     'CALSCALE:GREGORIAN',
     ...events,
     'END:VCALENDAR',

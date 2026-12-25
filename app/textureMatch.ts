@@ -33,7 +33,7 @@ export function knownImages(profile: string, timeout = 3300) {
 async function pixels(src: string) {
   const img = await loadImage(src)
   const { naturalWidth: w, naturalHeight: h } = img
-  if (!w || !h || w > 1024 || h > 1024) throw Error('Dimensions non prises en charge')
+  if (!w || !h || w > 1024 || h > 1024) throw Error('Dimensions not supported')
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h

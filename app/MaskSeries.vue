@@ -62,9 +62,9 @@ const quick = computed(() =>
     .slice(0, Math.min(5, Math.max(0, max.value - chosen.value.length))),
 )
 const active = computed(() => {
-  if (base.value.card === 'outro') return 'Avant l’écran de fin'
-  if (base.value.card === 'intro') return 'Après l’introduction'
-  return options.value.replace ? 'À la place de la tenue actuelle' : 'Après la tenue actuelle'
+  if (base.value.card === 'outro') return 'Before the end screen'
+  if (base.value.card === 'intro') return 'After introduction'
+  return options.value.replace ? 'Instead of the current outfit' : 'After the current outfit'
 })
 function updateSource(s: 'collection' | 'workshop') {
   source.value = s
@@ -103,16 +103,16 @@ function insert() {
 </script>
 
 <template>
-  <Modal title="Série de masques" wide @close="emit('close')">
+  <Modal title="Masks series" wide @close="emit('close')">
     <div class="builder">
       <div class="row between summary">
         <h3 ref="stepTitle" tabindex="-1">
-          {{ setup ? '2 · Régler les plans' : '1 · Choisir les masques' }}
+          {{ setup ? '2 · Set up shots' : '1 · Choose masks' }}
         </h3>
         <span class="tag" aria-live="polite">{{ sequence.length }} / {{ Math.max(0, max) }}</span>
       </div>
       <template v-if="!setup">
-        <small>Un plan par masque sur le même R6. Sélectionne-les dans l’ordre de passage.</small>
+        <small>Choose masks in playback order. Each mask gets a shot with the same R6 outfit.</small>
         <div class="row filters">
           <div class="tabs">
             <button
@@ -127,7 +127,7 @@ function insert() {
               :class="{ active: source === 'workshop' }"
               @click="updateSource('workshop')"
             >
-              Atelier · {{ choices.length - countLocal }}
+              Workshop · {{ choices.length - countLocal }}
             </button>
           </div>
           <label class="pickerSearch grow">
@@ -135,21 +135,19 @@ function insert() {
             <input
               v-model="query"
               type="search"
-              aria-label="Rechercher un masque"
-              placeholder="Nom ou ID"
+              aria-label="Find a Mask"
+              placeholder="Name or ID"
               @input="list && (list.scrollTop = 0)"
             />
           </label>
         </div>
         <div class="row between quickpick">
           <button class="plain" :disabled="!quick.length" @click="chosen.push(...quick.map(key))">
-            {{
-              quick.length === 1 ? 'Ajouter le premier' : 'Ajouter les ' + (quick.length || 5) + ' premiers'
-            }}
+            {{ quick.length === 1 ? 'Add first' : 'Add the ' + (quick.length || 5) + ' premiers' }}
           </button>
-          <button class="plain" :disabled="!chosen.length" @click="chosen = []">Tout retirer</button>
+          <button class="plain" :disabled="!chosen.length" @click="chosen = []">Remove all</button>
         </div>
-        <div v-if="filtered.length" ref="list" class="pickers" aria-label="Masques disponibles">
+        <div v-if="filtered.length" ref="list" class="pickers" aria-label="Masks available">
           <button
             v-for="shot in filtered"
             :key="key(shot)"
@@ -168,23 +166,22 @@ function insert() {
         <p v-else class="empty">
           {{
             loading
-              ? 'Chargement des masques…'
+              ? 'Loading masks…'
               : query
-                ? 'Aucun masque trouvé.'
+                ? 'No mask found.'
                 : source === 'workshop'
-                  ? 'Les créations avec une texture disponible apparaissent ici.'
-                  : 'La collection est vide.'
+                  ? 'Creations with available texture appear here.'
+                  : 'The collection is empty.'
           }}
         </p>
         <small v-if="max <= 0" class="warn"
-          >Le montage contient déjà 60 plans. Retire une tenue pour commencer.</small
+          >The project already contains 60 shots. Take off a outfit to start.</small
         >
       </template>
       <div v-else class="controls">
         <div class="stack tight">
           <div class="row between">
-            <b>Ordre de passage</b
-            ><button class="plain" @click="configure(false)">Modifier la sélection</button>
+            <b>Order of passage</b><button class="plain" @click="configure(false)">Edit Selection</button>
           </div>
           <div class="chosenList" ref="list">
             <div class="row" v-for="(shot, i) in sequence" :key="key(shot)">
@@ -192,7 +189,7 @@ function insert() {
               <b class="truncate grow"
                 >{{ shot.item.name
                 }}<small v-if="options.prices">{{
-                  shot.item.price == null ? 'Prix masqué' : shot.item.price + ' R$'
+                  shot.item.price == null ? 'Hidden price' : shot.item.price + ' R$'
                 }}</small></b
               >
               <button
@@ -200,7 +197,7 @@ function insert() {
                 class="icon"
                 :disabled="!i"
                 @click="move(i, -1)"
-                :aria-label="'Avancer ' + shot.item.name"
+                :aria-label="'Move forward ' + shot.item.name"
               >
                 <ArrowUp />
               </button>
@@ -209,7 +206,7 @@ function insert() {
                 class="icon"
                 :disabled="i === sequence.length - 1"
                 @click="move(i, 1)"
-                :aria-label="'Reculer ' + shot.item.name"
+                :aria-label="'Move back ' + shot.item.name"
               >
                 <ArrowDown />
               </button>
@@ -217,78 +214,78 @@ function insert() {
                 type="button"
                 class="icon danger"
                 @click="toggle(key(shot))"
-                :aria-label="'Retirer ' + shot.item.name"
+                :aria-label="'Remove ' + shot.item.name"
               >
                 <X />
               </button>
             </div>
-            <small v-if="!sequence.length">Sélectionne au moins un masque.</small>
+            <small v-if="!sequence.length">Select at least one mask.</small>
           </div>
         </div>
         <div class="stack">
           <label class="length"
-            >Durée par masque
-            <strong>{{ options.duration.toLocaleString('fr-FR') }} s</strong>
+            >Duration per mask
+            <strong>{{ options.duration.toLocaleString('en-GB') }} s</strong>
             <input
               type="range"
               min="0.5"
               max="12"
               step=".1"
-              aria-label="Durée par masque"
+              aria-label="Duration per mask"
               v-model.number="options.duration"
             />
           </label>
           <div class="fields">
             <label
-              >Cadrage<select v-model="options.focus">
-                <option value="face">Visage</option>
-                <option value="bust">Buste</option>
-                <option value="body">Entier</option>
+              >Framing<select v-model="options.focus">
+                <option value="face">Face</option>
+                <option value="bust">Upper body</option>
+                <option value="body">Full</option>
               </select></label
             >
             <label
               >Transition<select v-model="options.transition">
-                <option value="cut">Coupe</option>
-                <option value="fade">Fondu noir</option>
+                <option value="cut">Instant</option>
+                <option value="fade">Fade to black</option>
                 <option value="flash">Flash</option>
-                <option value="push">Balayage</option>
+                <option value="push">Wipe</option>
               </select></label
             >
           </div>
           <div class="switches">
-            <label class="row"><input type="checkbox" v-model="options.names" />Nom du masque</label>
+            <label class="row"><input type="checkbox" v-model="options.names" />Mask name</label>
             <label class="row"
-              ><input type="checkbox" v-model="options.prices" :disabled="!known" />Prix ({{ known }}/{{
+              ><input type="checkbox" v-model="options.prices" :disabled="!known" />Price ({{ known }}/{{
                 sequence.length
               }})</label
             >
             <label class="row"><input type="checkbox" v-model="options.intro" />Introduction</label>
-            <label class="row"><input type="checkbox" v-model="options.outro" />Écran de fin</label>
+            <label class="row"><input type="checkbox" v-model="options.outro" />End screen</label>
           </div>
           <label class="row" v-if="!base.card"
-            ><input v-model="options.replace" type="checkbox" />Remplacer la tenue actuelle</label
+            ><input v-model="options.replace" type="checkbox" />Replace current outfit</label
           >
-          <small>{{ active }} · Tu pourras modifier chaque plan ou annuler toute la série.</small>
+          <small>{{ active }} · You can edit each plan or cancel the entire series.</small>
         </div>
       </div>
       <p class="warn" role="alert" v-if="error || overflow">
-        {{ error || 'Le montage dépasserait 60 plans. Retire un masque ou un écran de titre.' }}
+        {{ error || 'The project would exceed 60 shots. Remove a mask or title screen.' }}
       </p>
       <footer class="row between">
         <template v-if="!setup">
-          <small v-if="!sequence.length">Aucun masque choisi</small>
+          <small v-if="!sequence.length">No mask selected</small>
           <div v-else class="row tray">
             <img v-for="s in sequence.slice(-4)" :key="key(s)" class="thumb" :src="s.item.image" alt="" />
             <b v-if="sequence.length > 4">+{{ sequence.length - 4 }}</b>
           </div>
           <button class="primary" :disabled="!sequence.length" @click="configure(true)">
-            Suivant <ArrowRight />
+            Next <ArrowRight />
           </button>
         </template>
         <template v-else>
-          <button class="ghost" @click="configure(false)"><ArrowLeft />Retour</button>
+          <button class="ghost" @click="configure(false)"><ArrowLeft />Back</button>
           <button class="primary" :disabled="overflow || !sequence.length" @click="insert">
-            <Clapperboard />Créer · {{ seconds(duration) }}
+            <Clapperboard />Create · {{ seconds(duration) }}
           </button>
         </template>
       </footer>
@@ -362,8 +359,8 @@ function insert() {
 }
 .pickers button:hover,
 .pickers [aria-pressed='true'] {
-  border-color: #b1a3ff;
-  background: #f1eeff;
+  border-color: #54487c;
+  background: var(--raised);
 }
 .pickers [aria-pressed='true'] {
   box-shadow: 0 0 0 1px var(--purple);
@@ -383,14 +380,14 @@ function insert() {
   position: absolute;
   top: 5px;
   right: 5px;
-  background: var(--purple);
-  color: white;
+  background: var(--accent);
+  color: #ffffff;
   width: 24px;
   height: 24px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px white;
+  box-shadow: 0 0 0 2px var(--border);
 }
 .controls {
   display: grid;
@@ -449,7 +446,7 @@ function insert() {
 }
 .tray .thumb {
   border-radius: 100%;
-  border: 2px solid #fff;
+  border: 2px solid var(--border);
   width: 40px;
   height: 40px;
 }
@@ -464,7 +461,7 @@ footer {
   padding: 12px 0 14px;
   position: sticky;
   bottom: 0;
-  background: #fff;
+  background: var(--surface);
   margin-bottom: -14px;
   border-top: 1px solid var(--border);
 }

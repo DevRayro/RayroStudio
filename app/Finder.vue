@@ -46,16 +46,16 @@ const suggestions = [
 ]
 const tags: Record<number, string> = {
   2: 'T-shirt',
-  8: 'Chapeau',
-  11: 'Chemise',
-  12: 'Pantalon',
+  8: 'Hat',
+  11: 'Shirt',
+  12: 'Pants',
   18: 'Visage',
-  19: 'Équipement',
-  41: 'Cheveux',
+  19: 'Equipment',
+  41: 'Hair',
   42: 'Visage',
-  43: 'Cou',
-  44: 'Épaule',
-  45: 'Avant',
+  43: 'Neck',
+  44: 'Shoulder',
+  45: 'Front',
   46: 'Dos',
   47: 'Taille',
 }
@@ -87,7 +87,7 @@ function toggle(item: Product) {
     return
   }
   if (checking.value.size >= 12) {
-    warning.value = 'Vérification en cours. Attends un instant.'
+    warning.value = 'Check in, wait a minute.'
     return
   }
   checking.value.add(item.id)
@@ -111,7 +111,7 @@ function toggle(item: Product) {
         warning.value =
           item.name.slice(0, 44) +
           ' · ' +
-          (/refusé|privé/.test(why) ? 'Fichier réservé par Roblox. Essaie les Essentiels R6.' : why)
+          (/refusé|privé/.test(why) ? 'File reserved by Roblox. Try Essentials R6.' : why)
       }
     })
     .finally(() => checking.value.delete(item.id))
@@ -120,7 +120,7 @@ async function load(more = false, essentials = false) {
   if (busy.value || (more && !cursor.value)) return
   const term = keyword.value.trim()
   if (!essentials && term.length < 2) {
-    warning.value = 'Recherche avec au moins deux caractères.'
+    warning.value = 'Search with at least two characters.'
     input.value?.focus()
     return
   }
@@ -154,7 +154,7 @@ async function load(more = false, essentials = false) {
     if (!more) view.value.scrollTop = 0
     else if (extra.length)
       view.value.querySelectorAll('article')[list.length]?.scrollIntoView({ block: 'nearest' })
-    if (more && !extra.length) warning.value = 'Aucun nouvel objet compatible sur cette page.'
+    if (more && !extra.length) warning.value = 'No new compatible object on this page.'
   } catch (e) {
     if (revision === attempt) warning.value = (e as Error).message
   } finally {
@@ -174,7 +174,7 @@ function example(type: string, value: string) {
 }
 </script>
 <template>
-  <Modal title="Rechercher sur Roblox" wide @close="emit('close')">
+  <Modal title="Search Roblox" wide @close="emit('close')">
     <div class="stack tight discovery">
       <form class="stack tight" @submit.prevent="load()">
         <div class="row">
@@ -184,19 +184,19 @@ function example(type: string, value: string) {
             autocapitalize="off"
             autocomplete="off"
             maxlength="80"
-            aria-label="Recherche Marketplace"
-            placeholder="Nom d’un vêtement ou accessoire…"
+            aria-label="Marketplace search"
+            placeholder="Name of a garment or accessory…"
             v-model="keyword"
           />
-          <button type="submit" class="primary" :disabled="busy" aria-label="Chercher sur Roblox">
-            <LoaderCircle v-if="busy" class="spin" /><Search v-else /><span>Rechercher</span>
+          <button type="submit" class="primary" :disabled="busy" aria-label="Search on Roblox">
+            <LoaderCircle v-if="busy" class="spin" /><Search v-else /><span>Search</span>
           </button>
         </div>
         <div class="filters">
-          <select v-model="category" aria-label="Catégorie Roblox">
+          <select v-model="category" aria-label="Roblox Category">
             <option v-for="c in finderTypes" :key="c.id" :value="c.id">{{ c.label }}</option>
           </select>
-          <select v-model="sort" aria-label="Tri Roblox">
+          <select v-model="sort" aria-label="Sort Roblox">
             <option v-for="s in finderOrder" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
         </div>
@@ -205,9 +205,9 @@ function example(type: string, value: string) {
         <LoaderCircle v-if="busy" class="spin" />
         <template v-else>
           <Shirt />
-          <h3>Habiller le R6</h3>
-          <p>Choisis des objets dans plusieurs recherches, puis ajoute-les ensemble.</p>
-          <button class="primary" @click="starter"><Shirt />Essentiels R6</button>
+          <h3>Dress the R6</h3>
+          <p>Choose objects in several searches, then add them together.</p>
+          <button class="primary" @click="starter"><Shirt />Essentials R6</button>
           <div class="row wraprow">
             <button v-for="[type, q] in suggestions" :key="type" @click="example(type, q)">{{ q }}</button>
           </div>
@@ -218,12 +218,12 @@ function example(type: string, value: string) {
           <small role="status"
             >{{
               basics
-                ? 'Essentiels R6 · Roblox'
-                : results.length + ' résultat' + (results.length !== 1 ? 's' : '')
+                ? 'Essentials R6 · Roblox'
+                : results.length + ' result' + (results.length !== 1 ? 's' : '')
             }}
-            · {{ checking.size ? 'Vérification…' : 'Aucun achat' }}</small
+            · {{ checking.size ? 'Check…' : 'No purchase' }}</small
           >
-          <button v-if="!basics" class="quiet" :disabled="busy" @click="starter">Essentiels R6</button>
+          <button v-if="!basics" class="quiet" :disabled="busy" @click="starter">Essentials R6</button>
         </div>
         <div class="gallery" ref="view">
           <article class="result" v-for="item in results" :key="item.id">
@@ -248,7 +248,7 @@ function example(type: string, value: string) {
                 /></i>
               </span>
               <b :title="item.name">{{ item.name }}</b>
-              <small v-if="problems[item.id]" class="truncate">Indisponible · Réessayer</small>
+              <small v-if="problems[item.id]" class="truncate">Not available · Try again</small>
               <small v-else class="truncate" :title="item.creator">{{ item.creator }}</small>
             </button>
             <div class="row between">
@@ -260,22 +260,20 @@ function example(type: string, value: string) {
                 target="_blank"
                 rel="noopener noreferrer"
                 :href="'https://www.roblox.com/catalog/' + item.id"
-                :aria-label="'Fiche Roblox de ' + item.name"
+                :aria-label="'Roblox of ' + item.name"
                 ><ArrowUpRight
               /></a>
             </div>
           </article>
-          <p v-if="!results.length" class="emptyPage">
-            Aucun objet compatible. Essaie un autre nom ou la page suivante.
-          </p>
+          <p v-if="!results.length" class="emptyPage">No compatible object. Try another name or next page.</p>
           <button v-if="cursor && page < 8" class="more" :disabled="busy" @click="load(true)">
-            <LoaderCircle v-if="busy" class="spin" />Afficher la suite<ChevronRight />
+            <LoaderCircle v-if="busy" class="spin" />Show Next<ChevronRight />
           </button>
         </div>
       </template>
       <p v-if="warning" class="warn" role="alert">{{ warning }}</p>
       <div class="picks" v-if="picks.length">
-        <button v-for="p in picks" :key="p.id" @click="toggle(p)" :aria-label="'Retirer ' + p.name">
+        <button v-for="p in picks" :key="p.id" @click="toggle(p)" :aria-label="'Remove ' + p.name">
           <img :src="p.image" v-if="p.image" alt="" /><span class="truncate">{{ p.name }}</span
           ><X />
         </button>
@@ -286,10 +284,10 @@ function example(type: string, value: string) {
           <small v-if="known"
             >Catalogue · {{ fmt(total) }} R$ {{ known !== picks.length ? 'connus' : '' }}</small
           >
-          <small v-else>Aucun achat</small>
+          <small v-else>No purchase</small>
         </div>
         <button class="primary" :disabled="!picks.length || checking.size > 0" @click="emit('pick', picks)">
-          <LoaderCircle v-if="checking.size" class="spin" /><Plus v-else />Sur le R6
+          <LoaderCircle v-if="checking.size" class="spin" /><Plus v-else />On the R6
         </button>
       </footer>
     </div>
@@ -367,7 +365,7 @@ form input {
 }
 .pick.limited small,
 .pick.limited i {
-  color: #a93547;
+  color: var(--danger);
 }
 .pick[aria-busy='true'] .image {
   border-color: var(--purple);
@@ -423,12 +421,12 @@ form input {
   height: 26px;
   display: grid;
   place-items: center;
-  background: white;
-  box-shadow: 0 1px 5px #2423481a;
+  background: var(--surface);
+  box-shadow: 0 1px 5px #00000033;
 }
 .pick[aria-pressed='true'] i {
-  background: var(--purple);
-  color: white;
+  background: var(--accent);
+  color: #ffffff;
 }
 .pick i svg {
   width: 16px;

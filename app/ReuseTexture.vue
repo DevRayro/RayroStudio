@@ -15,7 +15,7 @@ const selected = computed(
     <div class="row heading-match">
       <img class="thumb" :src="fileUrl(selected.file)" alt="" />
       <div class="meta">
-        <b><Check v-if="use" />{{ use ? 'Image réutilisée' : 'Texture déjà connue' }}</b>
+        <b><Check v-if="use" />{{ use ? 'Reused image' : 'Texture already known' }}</b>
         <span>{{ selected.name }}</span>
         <small v-if="matches.length === 1 || use">Image Roblox · {{ selected.image }}</small>
       </div>
@@ -23,7 +23,7 @@ const selected = computed(
     <select
       v-if="matches.length > 1 && !use"
       v-model="choice"
-      aria-label="Image à réutiliser"
+      aria-label="Image to be reused"
       :disabled="disabled"
     >
       <option v-for="(item, i) in matches" :key="item.image" :value="i ? item.image : ''">
@@ -31,17 +31,13 @@ const selected = computed(
       </option>
     </select>
     <div class="action">
-      <small v-if="use"
-        >Le masque utilisera cet ID de texture. Aucun nouveau PNG ne sera envoyé à Roblox.</small
-      >
-      <small v-else
-        >Mêmes pixels. Tu peux conserver l’ID existant pour éviter un nouvel envoi de l’image.</small
-      >
+      <small v-if="use">The mask will use this texture ID. No new PNG will be sent to Roblox.</small>
+      <small v-else>Same pixels. You can keep the existing ID to avoid a new sending of the image.</small>
       <button v-if="use" type="button" class="plain" :disabled="disabled" @click="use = ''">
-        <Undo2 />Garder le nouveau PNG
+        <Undo2 />Keep the new PNG
       </button>
       <button v-else type="button" :disabled="disabled" @click="use = selected.image">
-        <CopyCheck />Réutiliser l’image
+        <CopyCheck />Reuse image
       </button>
     </div>
   </div>
@@ -52,15 +48,15 @@ const selected = computed(
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px;
-  border: 1px solid #dcd6fc;
+  border: 1px solid #54487c;
   border-radius: 14px;
-  background: #f6f4ff;
-  color: #312570;
+  background: var(--raised);
+  color: var(--purple);
 }
 .reuse.accepted {
-  background: #edf9f1;
-  border-color: #c1e8cd;
-  color: #175e40;
+  background: var(--raised);
+  border-color: #2e5b4e;
+  color: var(--green);
 }
 .heading-match {
   gap: 10px;
@@ -90,7 +86,7 @@ const selected = computed(
   height: 44px;
   width: 44px;
   object-fit: contain;
-  background: white;
+  background: var(--surface);
 }
 .reuse small {
   font-size: 12px;

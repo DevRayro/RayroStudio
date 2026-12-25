@@ -74,6 +74,7 @@ class SurfaceTest(unittest.TestCase):
         for i in range(1, 7):
             label = f"Rayro · Masque {i} / 6".encode()
             self.assertEqual(caption(label, 6), i)
+            self.assertEqual(caption(f"Rayro · Mask {i} / 6".encode(), 6), i)
             for wrong in [label.decode(), label + b"\n", b"prefix" + label, b"other"]:
                 self.assertEqual(caption(wrong, 6), 0)
             for count in [0, 1, 5, 7]:

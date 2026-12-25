@@ -5,7 +5,7 @@ export function isZone(v: unknown): v is string {
   if (typeof v !== 'string' || v.length > 70 || !/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z_+0-9-]+){1,2})$/.test(v))
     return false
   try {
-    new Intl.DateTimeFormat('fr-FR', { timeZone: v })
+    new Intl.DateTimeFormat('en-GB', { timeZone: v })
     return true
   } catch {
     return false
@@ -81,10 +81,10 @@ export function offsetText(at: number, zone: string) {
 }
 const labels = new Map<string, Intl.DateTimeFormat>()
 export function zoneStamp(at: number, zone: string, withOffset = false) {
-  if (!Number.isFinite(at)) return 'Heure invalide'
+  if (!Number.isFinite(at)) return 'Invalid time'
   let label = labels.get(zone)
   if (!label) {
-    label = new Intl.DateTimeFormat('fr-FR', {
+    label = new Intl.DateTimeFormat('en-GB', {
       timeZone: zone,
       day: 'numeric',
       month: 'short',

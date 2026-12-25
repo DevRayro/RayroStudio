@@ -58,46 +58,44 @@ async function forget(copy: Copy<T>) {
   }
   deleting.value = true
   if (!(await props.remove(copy)))
-    warning.value = 'La copie a changé ou reste inaccessible. Vérifie la liste.'
+    warning.value = 'The copy has changed or remains inaccessible. Check the list.'
   confirming.value = ''
   deleting.value = false
 }
 </script>
 <template>
   <section class="local stack tight" v-if="notes.length || corrupt">
-    <strong class="row"><MonitorSmartphone />{{ title || 'Sur cet appareil' }}</strong>
+    <strong class="row"><MonitorSmartphone />{{ title || 'On this device' }}</strong>
     <p v-if="notes.length && !concise">
-      Enregistrement non confirmé. Ces copies chiffrées restent récupérables pendant sept jours dans cette
-      session. Un autre onglet peut encore les modifier.
+      Unconfirmed record. These encrypted copies remain recoverable for seven days in this session. Another
+      tab can still edit them.
     </p>
     <article v-for="copy in notes" :key="copy.rev" class="stack tight">
       <div class="row">
         <img v-if="icons[copy.rev]" class="thumb" :src="icons[copy.rev]" alt="" loading="lazy" />
         <div class="grow">
-          <b class="truncate">{{ copy.doc.name || 'Sans titre' }}</b>
+          <b class="truncate">{{ copy.doc.name || 'Untitled' }}</b>
           <small>{{ stamp(copy.at) }} · {{ hint(copy.doc) }}</small>
         </div>
       </div>
       <div class="row wraprow">
         <button :disabled="busy || deleting" @click="$emit('restore', copy)">
-          {{ action?.(copy.doc) || 'Ouvrir en copie' }}
+          {{ action?.(copy.doc) || 'Open as a copy' }}
         </button>
         <button
           :disabled="busy || deleting"
           class="danger ghost"
-          :aria-label="'Effacer la copie locale ' + copy.doc.name"
+          :aria-label="'Clear Local Copy ' + copy.doc.name"
           @click="forget(copy)"
         >
-          <Trash2 />{{ confirming === copy.rev ? 'Confirmer' : '' }}
+          <Trash2 />{{ confirming === copy.rev ? 'Confirm' : '' }}
         </button>
-        <button v-if="confirming === copy.rev" class="plain" @click="confirming = ''">Annuler</button>
+        <button v-if="confirming === copy.rev" class="plain" @click="confirming = ''">Cancel</button>
       </div>
-      <small v-if="confirming === copy.rev">Seule la copie sur cet appareil sera effacée.</small>
+      <small v-if="confirming === copy.rev">Only the copy on this device will be erased.</small>
     </article>
     <p v-if="warning" class="warn">{{ warning }}</p>
-    <p v-if="corrupt" class="warn">
-      Une copie sur cet appareil est illisible. Les autres restent accessibles.
-    </p>
+    <p v-if="corrupt" class="warn">A copy on this device is illegible. The others remain accessible.</p>
   </section>
 </template>
 <style scoped>

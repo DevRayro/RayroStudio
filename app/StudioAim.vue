@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="precision"
-    aria-label="Choisir le point à cliquer"
+    aria-label="Select the point to click"
     ref="surface"
     @pointerdown.prevent="start"
     @pointermove.prevent="move"
@@ -131,9 +131,9 @@ onBeforeUnmount(() => {
   box-shadow:
     0 0 0 1.5px #221848,
     inset 0 0 0 1.5px #221848,
-    0 4px 12px #10093339;
+    0 4px 12px #00000033;
   border-radius: 50%;
-  border: 2px solid #fff;
+  border: 2px solid var(--border);
   pointer-events: none;
 }
 .dot:after,
@@ -148,7 +148,7 @@ onBeforeUnmount(() => {
   height: 5px;
   border-radius: 50%;
   box-shadow:
-    0 0 0 2px white,
+    0 0 0 2px var(--border),
     0 0 0 3px #211544;
 }
 .loupe {
@@ -156,9 +156,9 @@ onBeforeUnmount(() => {
   background-repeat: no-repeat;
   background-color: #20212a;
   box-shadow:
-    0 0 0 2px white,
+    0 0 0 2px var(--border),
     0 0 0 4px #6143f2,
-    0 8px 20px #0007;
+    0 8px 20px #00000033;
   border-radius: 16px;
   cursor: crosshair;
 }
@@ -172,7 +172,7 @@ onBeforeUnmount(() => {
   width: 3px;
   height: 3px;
   box-shadow:
-    0 0 0 1.5px white,
+    0 0 0 1.5px var(--border),
     0 0 0 2.5px #211544;
 }
 </style>

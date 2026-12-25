@@ -62,7 +62,7 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
     const rows = attachmentKinds(sql, group, part)
     check(
       rows.length === part.length && rows.every((row) => needs.get(row.id)?.has(row.kind)),
-      'Un fichier de ce montage est indisponible. Réimporte la photo, la tenue ou la piste concernée.',
+      'A file of this assembly is unavailable. Reregards the photo, hold or track concerned.',
       404,
     )
   }
@@ -70,7 +70,7 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
 
 export function validateFilm(value: unknown): asserts value is Film {
   const f = value as Film
-  const reason = 'Ce montage contient une tenue ou un fichier non valide.'
+  const reason = 'This mount contains an invalid holding or file.'
   check(
     ['9:16', '1:1', '16:9'].includes(f?.format) &&
       Array.isArray(f.clips) &&

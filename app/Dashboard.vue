@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { originLabel } from '../shared/model'
 import { ref, computed, watch, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
 import {
   ArrowUpRight,
@@ -94,40 +95,42 @@ const costItem = ref<string>()
 const launchItem = ref<string>()
 const MS = 86400000
 const tabs = [
-  ['overview', 'Vue d’ensemble'],
-  ['items', 'Objets'],
+  ['overview', 'Overview'],
+  ['items', 'Items'],
   ['journal', 'Transactions'],
-  ['sources', 'Provenance'],
-  ['loyalty', 'Fidélité'],
+  ['sources', 'Source'],
+  ['loyalty', 'Retention'],
 ]
 const sources = ['Jeu', 'Site Roblox', 'Marketplace', 'Autre'] as const
 const icons = { Jeu: Gamepad2, 'Site Roblox': Globe2, Marketplace: Store, Autre: HelpCircle }
 const colors = ['#6849ec', '#28b7a0', '#ec9b4e', '#afb4c7']
 const metrics = [
-  { id: 'net', name: 'Revenus nets', icon: Coins, color: '#6746ed', unit: ' R$' },
-  { id: 'count', name: 'Ventes', icon: ShoppingBag, color: '#0fa285', unit: '' },
-  { id: 'buyers', name: 'Acheteurs uniques', icon: Users, color: '#3975e1', unit: '' },
-  { id: 'average', name: 'Net par vente', icon: Wallet, color: '#e78a36', unit: ' R$' },
+  { id: 'net', name: 'Net income', icon: Coins, color: '#6746ed', unit: ' R$' },
+  { id: 'count', name: 'Sales', icon: ShoppingBag, color: '#0fa285', unit: '' },
+  { id: 'buyers', name: 'Unique buyers', icon: Users, color: '#3975e1', unit: '' },
+  { id: 'average', name: 'Net per sale', icon: Wallet, color: '#e78a36', unit: ' R$' },
 ] as const
-const labels = { held: 'En attente', released: 'Versés', cancelled: 'Annulés', other: 'Non renseigné' }
+const labels = { held: 'Pending', released: 'Released', cancelled: 'Cancelled', other: 'Not provided' }
 const products = computed(() => new Map(catalog.value.map((x) => [x.id, x])))
 const image = (id: string) => products.value.get(id)?.image || thumbs.value[id]
 const gameNotice = (place: string) => {
   const reason = games.value[place]?.unavailable
   return reason === 'title'
-    ? 'Roblox ne communique pas le titre de cette expérience.'
+    ? 'Roblox did not return this experience’s name.'
     : reason === 'place'
-      ? 'Roblox ne retrouve pas ce lieu. Son ID provient du relevé de vente.'
+      ? 'Roblox can’t find this place.'
       : ''
 }
 const title = (s: Sale) =>
   s.source !== 'Jeu'
     ? s.source === 'Autre'
-      ? 'Non précisée'
-      : s.source
-    : games.value[s.location]?.name || s.game || (s.location ? 'Lieu ' + s.location : 'Jeu non précisé')
+      ? 'Not specified'
+      : originLabel(s.source)
+    : games.value[s.location]?.name ||
+      s.game ||
+      (s.location ? 'Location ' + s.location : 'Game not specified')
 const date = (v: number, year = false, local = false) =>
-  new Date(v).toLocaleDateString('fr-FR', {
+  new Date(v).toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'short',
     year: year ? 'numeric' : undefined,
@@ -305,7 +308,7 @@ const gameOptions = computed(() => {
       place,
       name: repeated.has(label) ? label + ' · ' + place : label,
     }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
 })
 const pie = computed(() => {
   let pos = 0
@@ -372,15 +375,15 @@ function exportCsv() {
 function exportSelection(list: Sale[], first: number, until: number, slot = filterSlot.value) {
   const data = [
     [
-      'Date UTC',
-      'Objet',
-      'ID objet',
-      'Canal',
-      'Origine',
-      'ID lieu',
-      'ID univers',
-      'État',
-      'Prix R$',
+      'UTC date',
+      'Item',
+      'Item ID',
+      'Channel',
+      'Origin',
+      'Place ID',
+      'Universe ID',
+      'Status',
+      'R$ price',
       'Net R$',
       ...(slot?.local ? ['Date ' + zoneName()] : []),
     ],
@@ -388,7 +391,7 @@ function exportSelection(list: Sale[], first: number, until: number, slot = filt
       new Date(s.at).toISOString(),
       s.name,
       s.item,
-      s.source,
+      originLabel(s.source),
       title(s),
       s.location,
       games.value[s.location]?.universe || '',
@@ -432,7 +435,7 @@ async function enrich() {
       ].map((f) => f()),
     )
   } catch {
-    notify('Certaines vignettes ou expériences Roblox sont indisponibles.', true)
+    notify('Some Roblox vignettes or experiments are unavailable.', true)
   }
 }
 let knownVersion: number | undefined,
@@ -453,7 +456,7 @@ async function load() {
       void enrich()
     }
   } catch (e) {
-    if (version === request) readError.value = (e as Error).message || 'Lecture des ventes interrompue.'
+    if (version === request) readError.value = (e as Error).message || 'Could not load sales.'
   } finally {
     if (version === request) {
       loading.value = false
@@ -508,11 +511,11 @@ async function sync(deep = false) {
       const data = await api('sync', { cursor }, pid)
       total += data.added
       cursor = data.cursor
-      progress.value = fmt(total) + ' nouvelles ventes'
+      progress.value = fmt(total) + ' new sales'
       if (!deep && !data.added) break
     } while (cursor && busy.value)
     imports.value = false
-    notify(fmt(total) + ' nouvelles ventes')
+    notify(fmt(total) + ' new sales')
   } catch (e) {
     err.value = (e as Error).message
     imports.value = true
@@ -544,28 +547,28 @@ onBeforeUnmount(() => {
   <div class="dash">
     <div class="heading">
       <div>
-        <h1>Analyse des ventes</h1>
+        <h1>Sales analytics</h1>
         <p class="row">
           <i class="live" :class="{ stale: older }" /><span>{{
             sales.length
-              ? 'Dernière vente connue le ' + date(last, true) + ' à ' + clock(last) + ' UTC'
-              : 'Données du groupe ' + group.groupName
+              ? 'Last known sale on ' + date(last, true) + ' at ' + clock(last) + ' UTC'
+              : 'Group data ' + group.groupName
           }}</span>
-          <button v-if="sales.length" class="plain" @click="opening = true" title="Périodes disponibles">
+          <button v-if="sales.length" class="plain" @click="opening = true" title="Available periods">
             <Info />
           </button>
         </p>
       </div>
       <div class="row wraprow">
-        <button @click="exportCsv" :disabled="!rows.length"><Download />Exporter</button>
+        <button @click="exportCsv" :disabled="!rows.length"><Download />Export</button>
         <button v-if="tab === 'items' && sales.length" @click="launchItem = filterItem">
-          <ChartNoAxesCombined />Démarrage
+          <ChartNoAxesCombined />Starting
         </button>
-        <button v-if="tab === 'items'" @click="costItem = ''"><Wallet />Rentabilité</button>
-        <button v-if="group.keys.sales" @click="imports = true"><Upload /> Importer</button>
+        <button v-if="tab === 'items'" @click="costItem = ''"><Wallet />Profitability</button>
+        <button v-if="group.keys.sales" @click="imports = true"><Upload /> Import</button>
         <button class="primary" @click="sync()" :disabled="busy">
           <RefreshCw v-if="group.keys.sales || busy" :class="{ spin: busy }" /><Upload v-else />{{
-            busy ? progress : group.keys.sales ? 'Actualiser' : 'Importer des ventes'
+            busy ? progress : group.keys.sales ? 'Refresh' : 'Import sales'
           }}
         </button>
       </div>
@@ -580,60 +583,60 @@ onBeforeUnmount(() => {
           :aria-current="tab === t[0] ? 'page' : undefined"
           @click="tab = t[0]"
         >
-          <span v-if="t[0] === 'overview'">Vue<span class="fullOverview"> d’ensemble</span></span
+          <span v-if="t[0] === 'overview'">Overview</span
           ><span v-else-if="t[0] === 'sources'" class="originLabel"
-            ><span>Provenance</span><span>Origine</span></span
+            ><span>Source</span><span>Origin</span></span
           ><template v-else>{{ t[1] }}</template>
         </button>
       </div>
       <div class="row">
         <button @click="openFilters = !openFilters" :class="{ selected: openFilters || activeFilters }">
-          <Filter />Filtres <span v-if="activeFilters">{{ activeFilters }}</span>
+          <Filter />Filters <span v-if="activeFilters">{{ activeFilters }}</span>
         </button>
         <div class="period">
-          <CalendarDays /><select aria-label="Période" v-model="range">
-            <option value="recent">30 j au dernier relevé</option>
-            <option value="1">Aujourd’hui</option>
-            <option value="7">7 derniers jours</option>
-            <option value="30">30 derniers jours</option>
-            <option value="90">90 derniers jours</option>
-            <option value="all">Tout l’historique</option>
-            <option value="custom">Dates personnalisées</option>
+          <CalendarDays /><select aria-label="Period" v-model="range">
+            <option value="recent">30 days to latest sale</option>
+            <option value="1">Today</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="all">All history</option>
+            <option value="custom">Custom Dates</option>
           </select>
         </div>
       </div>
     </div>
     <div class="row wraprow filters" v-if="range === 'custom'">
-      <label class="row">Du <input type="date" v-model="from" :max="to" /></label>
-      <label class="row">au <input type="date" v-model="to" :min="from" :max="today()" /></label>
-      <small>Dates incluses · UTC</small>
+      <label class="row">From <input type="date" v-model="from" :max="to" /></label>
+      <label class="row">to <input type="date" v-model="to" :min="from" :max="today()" /></label>
+      <small>Dates included · UTC</small>
     </div>
     <div v-if="openFilters || activeFilters" class="filters row wraprow">
       <button
         v-if="filterSlot"
         class="selected slotFilter"
         @click="filterSlot = undefined"
-        title="Retirer le filtre horaire"
+        title="Remove the time filter"
       >
         <Clock />{{ slotLabel(filterSlot) }}<X />
       </button>
       <div class="search grow">
-        <Search /><input placeholder="Objet, jeu, ID…" v-model="query" aria-label="Rechercher une vente" />
+        <Search /><input placeholder="Item, experience, ID…" v-model="query" aria-label="Find a Sale" />
       </div>
-      <select v-model="filterItem" aria-label="Objet">
-        <option value="">Tous les objets</option>
+      <select v-model="filterItem" aria-label="Item">
+        <option value="">All objects</option>
         <option v-for="s in itemList" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <select v-model="source" aria-label="Source" @change="filterGame = ''">
-        <option value="">Tous les canaux</option>
-        <option v-for="s in sources" :key="s">{{ s }}</option>
+        <option value="">All channels</option>
+        <option v-for="s in sources" :key="s" :value="s">{{ originLabel(s) }}</option>
       </select>
-      <select v-model="filterGame" v-if="source === 'Jeu'" aria-label="Jeu">
-        <option value="">Tous les jeux</option>
+      <select v-model="filterGame" v-if="source === 'Jeu'" aria-label="Experience">
+        <option value="">All games</option>
         <option v-for="g in gameOptions" :key="g.place" :value="g.place">{{ g.name }}</option>
       </select>
-      <select v-model="status" aria-label="État">
-        <option value="">Tous les états</option>
+      <select v-model="status" aria-label="Status">
+        <option value="">All states</option>
         <option v-for="(label, id) in labels" :key="id" :value="id">{{ label }}</option>
       </select>
       <button
@@ -645,27 +648,25 @@ onBeforeUnmount(() => {
           }
         "
       >
-        <X />Effacer
+        <X />Clear
       </button>
     </div>
     <div v-if="readError" class="card row wraprow between" role="alert">
       <div>
-        <b>{{ sales.length ? 'Dernières ventes chargées conservées' : 'Lecture des ventes interrompue' }}</b>
+        <b>{{ sales.length ? 'Last loaded sales kept' : 'Could not load sales' }}</b>
         <p>{{ readError }}</p>
       </div>
-      <button @click="load" :disabled="reading">
-        <RefreshCw :class="{ spin: reading }" />Relire les ventes
-      </button>
+      <button @click="load" :disabled="reading"><RefreshCw :class="{ spin: reading }" />Reload sales</button>
     </div>
-    <div v-if="loading" class="card empty"><LoaderCircle class="spin" /> Lecture des ventes…</div>
+    <div v-if="loading" class="card empty"><LoaderCircle class="spin" /> Reading sales…</div>
     <div v-else-if="!rows.length && (!readError || sales.length)" class="empty card">
       <ChartSpline />
-      <h2>{{ sales.length ? 'Aucune vente sur cette sélection' : 'Ajoute ton premier relevé' }}</h2>
+      <h2>{{ sales.length ? 'No sales for these filters' : 'Import your first sales report' }}</h2>
       <p>
         {{
           sales.length
-            ? 'Les filtres portent uniquement sur les données reçues.'
-            : 'Dépose un fichier Roblox pour voir les revenus et la provenance des achats.'
+            ? 'Filters only relate to the data received.'
+            : 'Place a Roblox file to see the revenue and source of the purchases.'
         }}
       </p>
       <button
@@ -677,8 +678,8 @@ onBeforeUnmount(() => {
           }
         "
       >
-        Afficher tout l’historique</button
-      ><button v-else class="primary" @click="imports = true">Importer</button>
+        Show all history</button
+      ><button v-else class="primary" @click="imports = true">Import</button>
     </div>
     <div v-else-if="rows.length" class="stack">
       <Loyalty
@@ -723,16 +724,16 @@ onBeforeUnmount(() => {
                 diff(info[k.id], before[k.id])
               }}</b
             >
-            période préc.
+            vs previous period
           </div>
           <small v-else>{{
             k.id === 'net'
-              ? fmt(info.held) + ' R$ en attente'
+              ? fmt(info.held) + ' R$ on hold'
               : k.id === 'count'
-                ? fmt(info.days) + ' jours de ventes'
+                ? fmt(info.days) + ' sales days'
                 : k.id === 'buyers'
-                  ? fmt(info.repeat) + ' acheteurs récurrents'
-                  : percent(info.known) + ' de prix connus'
+                  ? fmt(info.repeat) + ' recurring buyers'
+                  : percent(info.known) + ' known prices'
           }}</small>
         </button>
       </div>
@@ -752,12 +753,12 @@ onBeforeUnmount(() => {
               >
                 {{
                   k.id === 'net'
-                    ? 'Revenus'
+                    ? 'Revenue'
                     : k.id === 'count'
-                      ? 'Ventes'
+                      ? 'Sales'
                       : k.id === 'average'
-                        ? 'Moyenne'
-                        : 'Acheteurs'
+                        ? 'Average'
+                        : 'Buyers'
                 }}
               </button>
             </div>
@@ -783,15 +784,15 @@ onBeforeUnmount(() => {
         />
         <section class="card pad sourcecard">
           <div class="row between">
-            <h2>Provenance</h2>
+            <h2>Source</h2>
             <button v-if="tab === 'overview'" class="plain" @click="tab = 'sources'">
-              Détails <ArrowRight />
+              Details <ArrowRight />
             </button>
           </div>
           <div class="breakdown">
             <div class="donut" :style="{ background: info.count ? pie : undefined }">
               <div>
-                <b class="num">{{ fmt(info.count) }}</b><small>ventes</small>
+                <b class="num">{{ fmt(info.count) }}</b><small>sales</small>
               </div>
             </div>
             <div class="legend">
@@ -799,37 +800,35 @@ onBeforeUnmount(() => {
                 v-for="c in channels"
                 :key="c.id"
                 @click="filterBy(c.id)"
-                :title="fmt(c.count) + ' ventes · ' + fmt(c.net) + ' R$'"
+                :title="fmt(c.count) + ' sales · ' + fmt(c.net) + ' R$'"
               >
-                <i :style="{ background: c.color }" /><span>{{
-                  c.id === 'Autre' ? 'Non précisée' : c.id === 'Jeu' ? 'En jeu' : c.id
-                }}</span
+                <i :style="{ background: c.color }" /><span>{{ originLabel(c.id) }}</span
                 ><b>{{ percent(c.count) }}</b>
               </button>
             </div>
           </div>
           <div class="row between line">
-            <span class="muted">Net versé</span><strong>{{ fmt(info.released) }} R$</strong>
+            <span class="muted">Released earnings</span><strong>{{ fmt(info.released) }} R$</strong>
           </div>
           <div class="row between">
-            <span class="muted">En attente au relevé</span><strong>{{ fmt(info.held) }} R$</strong>
+            <span class="muted">Pending at last update</span><strong>{{ fmt(info.held) }} R$</strong>
           </div>
         </section>
       </div>
       <div :class="{ split: tab === 'overview' }" v-if="tab !== 'journal' && tab !== 'loyalty'">
         <section class="card rank" v-if="tab === 'overview' || tab === 'items'">
           <div class="row between ranktop">
-            <h2>{{ tab === 'items' ? 'Performance par objet' : 'Meilleures ventes' }}</h2>
+            <h2>{{ tab === 'items' ? 'Performance by object' : 'Top sellers' }}</h2>
             <button class="plain" v-if="tab === 'overview'" @click="tab = 'items'">
-              Tout voir <ArrowRight />
+              See all <ArrowRight />
             </button>
-            <select v-else v-model="order" aria-label="Trier par">
+            <select v-else v-model="order" aria-label="Sort By">
               <option v-for="m in metrics" :key="m.id" :value="m.id">{{ m.name }}</option>
             </select>
           </div>
           <div class="ranking header-row">
-            <span>Objet</span><span>Ventes</span><span>Acheteurs</span><span>Net moyen</span
-            ><span>Revenus</span><span />
+            <span>Item</span><span>Sales</span><span>Buyers</span><span>Average net</span><span>Revenue</span
+            ><span />
           </div>
           <button
             v-for="a in ranked.slice(0, tab === 'overview' ? 5 : undefined)"
@@ -842,7 +841,7 @@ onBeforeUnmount(() => {
                 class="thumb"
                 v-else
               /><b class="truncate"
-                >{{ a.name }}<small>{{ percent(a.count) }} des ventes</small></b
+                >{{ a.name }}<small>{{ percent(a.count) }} Sales</small></b
               ></span
             >
             <span>{{ fmt(a.count) }}</span><span>{{ fmt(a.buyers) }}</span
@@ -851,12 +850,12 @@ onBeforeUnmount(() => {
         </section>
         <section v-if="tab === 'overview' || tab === 'sources'" class="card rank">
           <div class="row between ranktop">
-            <h2>Jeux d’origine</h2>
+            <h2>Top experiences</h2>
             <button v-if="tab === 'overview'" class="plain" @click="tab = 'sources'">
-              Tout voir <ArrowRight /></button
-            ><small v-else>{{ places.length }} lieux</small>
+              See all <ArrowRight /></button
+            ><small v-else>{{ places.length }} locations</small>
           </div>
-          <div class="empty" v-if="!places.length">Aucune vente en jeu.</div>
+          <div class="empty" v-if="!places.length">No sale at stake.</div>
           <button
             v-for="g in places.slice(0, tab === 'overview' ? 5 : undefined)"
             :key="g.id"
@@ -882,14 +881,14 @@ onBeforeUnmount(() => {
       </div>
       <section v-if="tab === 'journal' || tab === 'overview'" class="card rank">
         <div class="row between ranktop">
-          <h2>{{ tab === 'overview' ? 'Dernières transactions' : 'Transactions' }}</h2>
+          <h2>{{ tab === 'overview' ? 'Latest transactions' : 'Transactions' }}</h2>
           <button class="plain" v-if="tab === 'overview'" @click="tab = 'journal'">
-            Tout voir <ArrowRight /></button
-          ><small v-else>{{ fmt(rows.length) }} lignes</small>
+            See all <ArrowRight /></button
+          ><small v-else>{{ fmt(rows.length) }} rows</small>
         </div>
         <div class="transaction header-row">
-          <span>Objet</span><span>{{ filterSlot?.local ? 'Date locale' : 'Date UTC' }}</span
-          ><span>Lieu de l’achat</span><span>État</span><span>Prix</span><span>Net</span>
+          <span>Item</span><span>{{ filterSlot?.local ? 'Local date' : 'UTC date' }}</span
+          ><span>Place of purchase</span><span>Status</span><span>Price</span><span>Net</span>
         </div>
         <div class="transaction" v-for="s in tab === 'overview' ? rows.slice(0, 5) : pageRows" :key="s.id">
           <button class="row plain" @click="selectItem(s.item)">
@@ -912,12 +911,13 @@ onBeforeUnmount(() => {
             <span class="truncate">{{ title(s) }}</span>
             <span class="hoverinfo"
               ><b>{{ title(s) }}</b
-              ><span v-if="s.location && title(s) !== 'Lieu ' + s.location">Lieu {{ s.location }}</span
-              ><span v-if="games[s.location]?.universe">Univers {{ games[s.location].universe }}</span
+              ><span v-if="s.location && title(s) !== 'Location ' + s.location"
+                >Location {{ s.location }}</span
+              ><span v-if="games[s.location]?.universe">Universe {{ games[s.location].universe }}</span
               ><span v-if="gameNotice(s.location)">{{ gameNotice(s.location) }}</span
               ><span v-if="filterSlot?.local"
                 >{{ date(s.at, true, true) }} · {{ clock(s.at, true) }} {{ zoneName() }}</span
-              ><span>{{ s.source }} · {{ date(s.at, true) }} · {{ clock(s.at) }} UTC</span></span
+              ><span>{{ originLabel(s.source) }} · {{ date(s.at, true) }} · {{ clock(s.at) }} UTC</span></span
             >
           </button>
           <span
@@ -933,32 +933,32 @@ onBeforeUnmount(() => {
         <div class="row between paginate" v-if="tab === 'journal'">
           <span>{{ page * limit + 1 }} – {{ page * limit + pageRows.length }} / {{ fmt(rows.length) }}</span>
           <div class="row">
-            <button title="Page précédente" :disabled="!page" @click="page--"><ChevronLeft /></button
-            ><button title="Page suivante" :disabled="(page + 1) * limit >= rows.length" @click="page++">
+            <button title="Previous page" :disabled="!page" @click="page--"><ChevronLeft /></button
+            ><button title="Next page" :disabled="(page + 1) * limit >= rows.length" @click="page++">
               <ChevronRight />
             </button>
           </div>
         </div>
       </section>
       <small class="row wraprow"
-        >Statistiques calculées sur les relevés reçus. Les jours sans données apparaissent à zéro.
-        <button class="plain" @click="opening = true">Vérifier la couverture <ArrowRight /></button
+        >Statistics calculated on the statements received. Days without data appear at zero.
+        <button class="plain" @click="opening = true">Check coverage <ArrowRight /></button
       ></small>
     </div>
-    <Modal title="Données disponibles" v-if="opening" @close="opening = false">
+    <Modal title="Data available" v-if="opening" @close="opening = false">
       <div class="stack">
         <p class="muted">
-          Première et dernière vente de chaque mois importé, en UTC. Les mois absents et les relevés partiels
-          peuvent fausser les comparaisons.
+          First and last sale of each month imported, in UTC. Missing months and partial reports may distort
+          comparisons.
         </p>
         <div v-for="d in coverage" :key="d.month" class="row between">
           <b>{{ date(d.from) }} – {{ date(d.to, true) }}</b
-          ><span>{{ fmt(d.count) }} ventes</span>
+          ><span>{{ fmt(d.count) }} sales</span>
         </div>
         <ReviewSales :pid="pid" :rows="sales" @reload="load" />
         <p class="note">
-          « Site Roblox » reprend la valeur Website. Le Marketplace est compté séparément quand Roblox le
-          précise. Les montants en attente correspondent à l’état du dernier relevé reçu.
+          ”Roblox Site” takes the Website value. The Marketplace is counted separately when Roblox specifies
+          it. The amounts on hold correspond to the status of the last statement received.
         </p>
         <button
           class="primary"
@@ -969,7 +969,7 @@ onBeforeUnmount(() => {
             }
           "
         >
-          Mettre à jour les ventes
+          Update sales
         </button>
       </div>
     </Modal>
@@ -986,7 +986,7 @@ onBeforeUnmount(() => {
     />
     <Modal
       v-if="interval && segment"
-      :title="interval.slot ? 'Détail du créneau' : 'Détail de la période'"
+      :title="interval.slot ? 'Time slot details' : 'Details of the period'"
       @close="interval = undefined"
     >
       <div class="stack intervalBody">
@@ -994,8 +994,8 @@ onBeforeUnmount(() => {
           <div v-if="interval.slot" class="slotHeader">
             <h3>{{ slotLabel(interval.slot) }}</h3>
             <small
-              >Du {{ date(interval.start, true) }} au {{ date(interval.end - 1, true) }} UTC · Tous les jours
-              correspondants</small
+              >From {{ date(interval.start, true) }} to {{ date(interval.end - 1, true) }} UTC · All relevant
+              days</small
             >
           </div>
           <div v-else>
@@ -1006,8 +1006,8 @@ onBeforeUnmount(() => {
               >
             </h3>
             <small
-              >De {{ clock(interval.start) }} à {{ clock(interval.end - 1) }} UTC
-              <template v-if="interval.partial">· Période partielle</template></small
+              >From {{ clock(interval.start) }} at {{ clock(interval.end - 1) }} UTC
+              <template v-if="interval.partial">· Partial period</template></small
             >
           </div>
           <button
@@ -1022,28 +1022,26 @@ onBeforeUnmount(() => {
             <small>{{ k.name }}</small>
             <b>{{ fmt(segment[k.id], k.id === 'average' ? 1 : 0) }}{{ k.unit }}</b>
             <small v-if="segment.previous"
-              >Préc. {{ fmt(segment.previous[k.id], k.id === 'average' ? 1 : 0) }}{{ k.unit }}</small
+              >Prev. {{ fmt(segment.previous[k.id], k.id === 'average' ? 1 : 0) }}{{ k.unit }}</small
             >
           </div>
         </div>
         <small v-if="segment.previous"
-          >Comparaison du {{ date(interval.start - shift) }} au {{ date(interval.end - shift - 1) }}, sur les
-          mêmes horaires UTC.</small
+          >Comparison of the {{ date(interval.start - shift) }} to {{ date(interval.end - shift - 1) }}, on
+          the same UTC times.</small
         >
-        <p v-if="!segment.count" class="note">
-          Aucune vente validée sur cet intervalle avec les filtres actuels.
-        </p>
+        <p v-if="!segment.count" class="note">No sales validated over this interval with current filters.</p>
         <template v-else>
           <div class="stack tight">
-            <h3>Provenance</h3>
+            <h3>Source</h3>
             <div class="row" v-for="s in segment.sources" :key="s.id">
               <component :is="icons[s.id]" :style="{ color: s.color }" />
-              <span class="grow">{{ s.id }}</span><small>{{ fmt(s.count) }} ventes</small
+              <span class="grow">{{ s.id }}</span><small>{{ fmt(s.count) }} sales</small
               ><b>{{ fmt(s.net) }} R$</b>
             </div>
           </div>
           <div class="stack tight">
-            <h3>Objets par revenu net</h3>
+            <h3>Items by net income</h3>
             <button
               type="button"
               class="row plain periodLine"
@@ -1058,7 +1056,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div v-if="segment.places.length" class="stack tight">
-            <h3>Jeux principaux</h3>
+            <h3>Main games</h3>
             <button
               type="button"
               class="row plain periodLine"
@@ -1076,16 +1074,16 @@ onBeforeUnmount(() => {
         <button class="primary" @click="narrowPeriod()">
           {{
             interval.slot
-              ? 'Voir les transactions du créneau'
+              ? 'See niche transactions'
               : interval.end - interval.start < MS
-                ? 'Analyser la journée'
-                : 'Analyser ces dates'
+                ? 'Analyze the day'
+                : 'Analyze these dates'
           }}
           <ArrowRight />
         </button>
       </div>
     </Modal>
-    <Modal v-if="origin" title="Détail de l’achat" @close="origin = undefined">
+    <Modal v-if="origin" title="Details of purchase" @close="origin = undefined">
       <div class="stack">
         <div class="row">
           <img :src="image(origin.item)" v-if="image(origin.item)" class="thumb" /><b>{{ origin.name }}</b>
@@ -1097,7 +1095,10 @@ onBeforeUnmount(() => {
             <small v-if="filterSlot?.local"
               >{{ date(origin.at, true, true) }} · {{ clock(origin.at, true) }} {{ zoneName() }}<br
             /></small>
-            <small>{{ origin.source }} · {{ date(origin.at, true) }} · {{ clock(origin.at) }} UTC</small>
+            <small
+              >{{ originLabel(origin.source) }} · {{ date(origin.at, true) }} ·
+              {{ clock(origin.at) }} UTC</small
+            >
           </div>
         </div>
         <a
@@ -1105,19 +1106,19 @@ onBeforeUnmount(() => {
           :href="'https://www.roblox.com/games/' + origin.location"
           target="_blank"
           rel="noopener"
-          >Lieu {{ origin.location }} <ArrowUpRight
+          >Location {{ origin.location }} <ArrowUpRight
         /></a>
-        <p v-if="games[origin.location]?.universe">Univers {{ games[origin.location].universe }}</p>
+        <p v-if="games[origin.location]?.universe">Universe {{ games[origin.location].universe }}</p>
         <p v-if="gameNotice(origin.location)" class="note">{{ gameNotice(origin.location) }}</p>
         <div class="row between">
           <span>{{ labels[origin.status] }}</span><b
-            >{{ origin.net }} R$ {{ origin.price !== null ? 'sur ' + origin.price + ' R$' : '' }}</b
+            >{{ origin.net }} R$ {{ origin.price !== null ? 'of ' + origin.price + ' R$' : '' }}</b
           >
         </div>
-        <button @click="selectItem(origin.item)">Analyser l’objet <ArrowRight /></button>
+        <button @click="selectItem(origin.item)">Analyze object <ArrowRight /></button>
       </div>
     </Modal>
-    <Modal v-if="selected" title="Analyse de l’objet" wide @close="selected = ''">
+    <Modal v-if="selected" title="Object analysis" wide @close="selected = ''">
       <div class="stack">
         <div class="row between wraprow">
           <div class="row">
@@ -1128,8 +1129,8 @@ onBeforeUnmount(() => {
                 >{{ selected }} <ArrowUpRight
               /></a>
               <small v-if="product"
-                >{{ product.price ?? '—' }} R$ au catalogue · <Star />
-                {{ fmt(product.favorites || 0) }} favoris</small
+                >{{ product.price ?? '—' }} R$ in catalogue · <Star />
+                {{ fmt(product.favorites || 0) }} favourites</small
               >
             </div>
           </div>
@@ -1142,23 +1143,23 @@ onBeforeUnmount(() => {
               }
             "
           >
-            <Clapperboard />Créer une vidéo
+            <Clapperboard />Create a video
           </button>
         </div>
         <div class="row wraprow creatorLinks">
-          <button @click="launchItem = selected"><ChartNoAxesCombined />Démarrage</button>
-          <button @click="costItem = selected"><Wallet />Rentabilité</button>
+          <button @click="launchItem = selected"><ChartNoAxesCombined />Starting</button>
+          <button @click="costItem = selected"><Wallet />Profitability</button>
           <a
             target="_blank"
             rel="noopener noreferrer"
             :href="avatarInsights(selected, range === '7' ? 7 : 90)"
           >
-            Plateformes et pays · {{ range === '7' ? 7 : 90 }} j <ArrowUpRight />
+            Platforms and countries · {{ range === '7' ? 7 : 90 }} d <ArrowUpRight />
           </a>
           <a target="_blank" rel="noopener noreferrer" :href="manageAvatar(selected)"
-            >Gérer la vente <ArrowUpRight
+            >Manage sales <ArrowUpRight
           /></a>
-          <small>Creator Hub de Roblox</small>
+          <small>Creator Hub of Roblox</small>
         </div>
         <div v-if="filterSlot">
           <span class="tag">{{ slotLabel(filterSlot) }}</span>
@@ -1181,11 +1182,11 @@ onBeforeUnmount(() => {
           </div>
           <small
             >{{ date(start, true) }} – {{ date(end - 1, true) }} ·
-            {{ percent(selectedInfo.net, info.net) }} des revenus · {{ selectedInfo.repeat }} acheteurs
-            récurrents</small
+            {{ percent(selectedInfo.net, info.net) }} income · {{ selectedInfo.repeat }} recurring
+            buyers</small
           >
           <p v-if="prevValid" class="note">
-            Période précédente · {{ fmt(previousItem.net) }} R$ sur {{ previousItem.count }} ventes. Écart de
+            Previous period · {{ fmt(previousItem.net) }} R$ from {{ previousItem.count }} sales
             {{ fmt(selectedInfo.net - previousItem.net) }} R$.
           </p>
           <Curve
@@ -1199,17 +1200,17 @@ onBeforeUnmount(() => {
           />
           <div class="fields">
             <div class="stack tight">
-              <h3>Provenance</h3>
+              <h3>Source</h3>
               <div class="row between" v-for="a in breakdown(selectedRows)" :key="a.id">
                 <span>{{ a.id }}</span><b>{{ a.count }} · {{ fmt(a.net) }} R$</b>
               </div>
               <small
-                >Brut connu {{ fmt(selectedInfo.gross) }} R$ pour {{ selectedInfo.known }} ventes. En attente
+                >Gross known {{ fmt(selectedInfo.gross) }} R$ for {{ selectedInfo.known }} sales. Pending
                 {{ fmt(selectedInfo.held) }} R$.</small
               >
             </div>
             <div class="stack tight">
-              <h3>Jeux principaux</h3>
+              <h3>Main games</h3>
               <div class="row" v-for="g in groupGames(selectedRows).slice(0, 5)" :key="g.id">
                 <img v-if="games[g.id]?.image" class="thumb" :src="games[g.id].image" /><span
                   class="grow truncate"
@@ -1220,7 +1221,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </ItemDetails>
-        <button @click="itemJournal">Voir les transactions de cet objet <ArrowRight /></button>
+        <button @click="itemJournal">See transactions for this object <ArrowRight /></button>
       </div>
     </Modal>
     <Launch
@@ -1334,7 +1335,7 @@ onBeforeUnmount(() => {
   border-radius: 100%;
 }
 .live.stale {
-  background: #e8a64c;
+  background: #392d1c;
 }
 .heading .plain svg {
   width: 15px;
@@ -1367,7 +1368,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: auto 0 0;
   height: 2px;
-  background: var(--purple);
+  background: var(--accent);
   border-radius: 8px;
 }
 .period,
@@ -1416,13 +1417,13 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
 }
 .kpi > span {
-  color: #5d6172;
+  color: var(--muted);
   font-weight: 600;
 }
 .kpi:hover,
 .kpi.chosen {
-  background: #fff;
-  border-color: color-mix(in srgb, var(--accent), white 60%);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent), var(--border) 60%);
 }
 .kpi .symbol {
   border-radius: 10px;
@@ -1431,7 +1432,7 @@ onBeforeUnmount(() => {
   width: 34px;
   height: 34px;
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent), white 91%);
+  background: color-mix(in srgb, var(--accent), var(--surface) 91%);
 }
 .num {
   font-size: clamp(23px, 2.1vw, 32px);
@@ -1486,7 +1487,7 @@ onBeforeUnmount(() => {
   gap: 9px;
   min-height: 32px;
   padding: 6px 0;
-  color: #505365;
+  color: var(--ink);
 }
 .legend b {
   color: var(--ink);
@@ -1509,7 +1510,7 @@ onBeforeUnmount(() => {
   border-radius: 100%;
   width: 75%;
   aspect-ratio: 1;
-  background: white;
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1548,7 +1549,7 @@ onBeforeUnmount(() => {
   gap: 13px;
   padding: 11px 22px;
   border: none;
-  border-top: 1px solid #eeeff4;
+  border-top: 1px solid var(--border);
   box-shadow: none;
   border-radius: 0;
   width: 100%;
@@ -1579,7 +1580,7 @@ onBeforeUnmount(() => {
 }
 .ranking svg {
   width: 15px;
-  color: #86899a;
+  color: var(--muted);
 }
 .ranking small {
   font-size: 11px;
@@ -1602,7 +1603,7 @@ onBeforeUnmount(() => {
   color: var(--purple);
 }
 .transaction .origin {
-  color: #555a6f;
+  color: var(--ink);
   position: relative;
 }
 .origin .thumb {
@@ -1614,13 +1615,13 @@ onBeforeUnmount(() => {
   display: none;
   pointer-events: none;
   background: #232437;
-  color: white;
+  color: #ffffff;
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
   padding: 12px 15px;
   border-radius: 12px;
-  box-shadow: 0 4px 12px #1113;
+  box-shadow: 0 4px 12px #00000033;
   z-index: 2;
   width: max-content;
   max-width: 270px;
@@ -1636,7 +1637,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   min-height: 35px;
   font-weight: 580;
-  background: #fafbfc;
+  background: var(--surface);
   padding-block: 9px;
   white-space: nowrap;
 }
@@ -1676,7 +1677,7 @@ onBeforeUnmount(() => {
   position: relative;
   height: 5px;
   border-radius: 6px;
-  background: #f0f1f6;
+  background: var(--raised);
 }
 .bartrack i {
   display: block;
@@ -1703,7 +1704,7 @@ onBeforeUnmount(() => {
   width: 74px;
   height: 74px;
   border-radius: 16px;
-  background: #f1f2f7;
+  background: var(--raised);
 }
 .detail-grid {
   display: grid;
@@ -1711,7 +1712,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .detail-grid div {
-  background: #f6f7fa;
+  background: var(--raised);
   border-radius: 12px;
   padding: 14px;
 }
@@ -1923,7 +1924,7 @@ onBeforeUnmount(() => {
     color: var(--muted);
   }
   .transaction > :nth-child(5):before {
-    content: 'Prix ';
+    content: 'Price ';
   }
   .transaction > b {
     grid-area: net;

@@ -109,7 +109,7 @@ describe('comparaisons à âge égal', () => {
     expect(csv).toContain("'=1+1")
     expect(csv).toContain("'=2+2")
     expect(csv).not.toContain('secret-id')
-    expect(csv).toContain('Aucune vente observée')
+    expect(csv).toContain('No sales observed')
     expect(csv.split('\n')).toHaveLength(5)
   })
   it('matches every horizon at millisecond precision without a calendar or timezone shift', () => {

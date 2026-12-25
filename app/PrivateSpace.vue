@@ -25,9 +25,9 @@ const selected = ref<string[]>([]),
   take = ref(25)
 const bytes = (value: number) =>
   value >= 1e9
-    ? fmt(value / 1e9, 2) + ' Go'
+    ? fmt(value / 1e9, 2) + ' GB'
     : value >= 1e6
-      ? fmt(value / 1e6, 2) + ' Mo'
+      ? fmt(value / 1e6, 2) + ' MB'
       : value >= 1000
         ? fmt(value / 1000, 1) + ' ko'
         : fmt(value) + ' o'
@@ -49,7 +49,7 @@ async function refresh(removing = false) {
       props.group,
     )
     info.value = reply
-    if (removing) message.value = amount + ' de médias retirés.'
+    if (removing) message.value = amount + ' of the media withdrawn.'
     selected.value = []
     review.value = false
     take.value = 25
@@ -87,52 +87,46 @@ function toggle(id: string) {
 </script>
 <template>
   <button class="storage-link row" @click="launch">
-    <HardDrive /><b class="grow">Stockage privé</b><ChevronRight />
+    <HardDrive /><b class="grow">Private storage</b><ChevronRight />
   </button>
-  <Modal v-if="opened" :title="review ? 'Vérifier la sélection' : 'Stockage privé'" @close="cancel">
+  <Modal v-if="opened" :title="review ? 'Check selection' : 'Private storage'" @close="cancel">
     <div class="stack space">
       <div class="row between">
         <b>{{ label }}</b><button class="plain" v-if="!review" @click="refresh()" :disabled="loading">
-          <RefreshCw :class="{ spin: loading }" />Actualiser
+          <RefreshCw :class="{ spin: loading }" />Refresh
         </button>
       </div>
       <div v-if="error" role="alert" class="warn">{{ error }}</div>
       <div v-if="message" role="status" class="row good"><Check />{{ message }}</div>
-      <small v-if="!info && loading" class="row"
-        ><LoaderCircle class="spin" />Vérification des fichiers…</small
-      >
+      <small v-if="!info && loading" class="row"><LoaderCircle class="spin" />Checking files…</small>
       <template v-if="info">
         <template v-if="!review">
           <div class="capacity stack">
             <div class="row between">
-              <b>Espace Rayro</b><strong>{{ bytes(info.database) }} <small>/ 1 Go</small></strong>
+              <b>Rayro Space</b><strong>{{ bytes(info.database) }} <small>/ 1 Go</small></strong>
             </div>
-            <progress
-              max="1000000000"
-              :value="info.database"
-              aria-label="Volume estimé de la base"
-            ></progress>
+            <progress max="1000000000" :value="info.database" aria-label="Estimated base volume"></progress>
             <div class="row between">
-              <span>Médias · tous les groupes</span><b>{{ bytes(info.media) }}</b>
+              <span>Media · all groups</span><b>{{ bytes(info.media) }}</b>
             </div>
             <div class="row between">
-              <span>dont modèles et bibliothèque</span><b>{{ bytes(info.library) }}</b>
+              <span>of which models and library</span><b>{{ bytes(info.library) }}</b>
             </div>
             <div class="row between">
-              <span>Exports temporaires</span><b>{{ bytes(info.renders) }}</b>
+              <span>Temporary exports</span><b>{{ bytes(info.renders) }}</b>
             </div>
             <small
-              >Estimation de la base complète, ventes et historique compris, avec le plafond de l’offre
+              >Estimated full base, including sales and historical, with supply ceiling
               <a
                 href="https://developers.cloudflare.com/durable-objects/platform/limits/"
                 target="_blank"
                 rel="noopener noreferrer"
                 >Cloudflare Free</a
-              >. Les pages libérées peuvent être réutilisées avant que ce chiffre ne baisse.</small
+              >. This number includes freed pages until they are reused.</small
             >
           </div>
           <div class="row between">
-            <h3>Ajouts suivis du groupe</h3>
+            <h3>Additions followed by the group</h3>
             <b>{{ bytes(totals) }}</b>
           </div>
           <div class="breakdown">
@@ -142,34 +136,32 @@ function toggle(id: string) {
             </div>
           </div>
           <p class="savings" v-if="info.group.reuses">
-            {{ fmt(info.group.reuses) }} réutilisations de fichiers · {{ bytes(info.group.saved) }} de copies
-            évitées.
+            {{ fmt(info.group.reuses) }} file reuses · {{ bytes(info.group.saved) }} copies avoided.
           </p>
           <small
-            >Suivi des fichiers ajoutés depuis l’activation du stockage par groupe. La bibliothèque et les
-            anciens fichiers sans groupe restent protégés.</small
+            >Tracking of files added since activation of group storage. The library and old files without
+            group remain protected.</small
           >
           <div class="row between">
-            <h3>Médias inutilisés</h3>
+            <h3>Unused media</h3>
             <b>{{ bytes(eligible) }}</b>
           </div>
           <small
-            >Seuls les fichiers sans lien avec une préparation, un montage, son historique ou un export
-            peuvent être retirés. Une protection de sept jours s’applique après chaque ajout ou
-            réutilisation.</small
+            >Only files unrelated to preparation, editing, history or export can be removed. A seven-day
+            protection applies after each addition or reuse.</small
           >
           <small v-if="info.group.pending"
-            >Encore protégés · {{ bytes(info.group.pending) }}. Prochain réexamen possible le
+            >Still protected · {{ bytes(info.group.pending) }}. Next check on
             {{ stamp(info.group.waitingUntil) }}.</small
           >
-          <p class="note" v-if="!candidates.length">Aucun média à retirer.</p>
+          <p class="note" v-if="!candidates.length">No media to remove.</p>
         </template>
         <template v-else>
           <p class="warn">
-            Ces fichiers seront retirés du stockage Rayro. Vérifie que tu n’en as plus besoin dans une saisie
-            non enregistrée sur un autre appareil. Cette action est définitive.
+            These files will be removed from Rayro storage. Check that you no longer need them in an
+            unrecorded entry on another device. This action is final.
           </p>
-          <small>Aucun effet sur les objets publiés ni sur la place Roblox.</small>
+          <small>No effect on objects published or on Roblox Square.</small>
         </template>
         <div v-if="candidates.length" class="pickers">
           <div v-for="f of review ? toRelease : candidates.slice(0, take)" :key="f.id" class="line">
@@ -199,15 +191,15 @@ function toggle(id: string) {
               :download="
                 'Rayro-' + f.id.slice(0, 6) + (f.kind === 'audio' ? '' : f.kind === 'mesh' ? '.bin' : '.png')
               "
-              :aria-label="'Télécharger ' + f.id.slice(0, 6)"
+              :aria-label="'Download ' + f.id.slice(0, 6)"
               ><Download
             /></a>
           </div>
-          <button v-if="!review && candidates.length > take" @click="take += 25">Afficher la suite</button>
+          <button v-if="!review && candidates.length > take" @click="take += 25">Show Next</button>
         </div>
         <div v-if="toRelease.length" class="stack summary">
           <div class="row between">
-            <b>{{ selected.length }} / {{ releaseLimit }} sélectionnés</b><strong>{{ bytes(size) }}</strong>
+            <b>{{ selected.length }} / {{ releaseLimit }} selected</b><strong>{{ bytes(size) }}</strong>
           </div>
           <div class="row wraprow">
             <button
@@ -220,13 +212,13 @@ function toggle(id: string) {
                 }
               "
             >
-              {{ review ? 'Retour' : 'Désélectionner' }}
+              {{ review ? 'Back' : 'Deselect' }}
             </button>
             <button v-if="review" :disabled="loading" class="danger grow" @click="refresh(true)">
-              <Trash2 />Confirmer le retrait
+              <Trash2 />Confirm withdrawal
             </button>
             <button v-else :disabled="loading" class="primary grow" @click="review = true">
-              Vérifier la sélection
+              Check selection
             </button>
           </div>
         </div>
@@ -241,9 +233,9 @@ function toggle(id: string) {
   margin: 12px 0 18px;
   padding: 12px;
   text-align: left;
-  background: #f9f8ff;
-  color: #4b34c0;
-  border-color: #e8e4ff;
+  background: var(--surface);
+  color: var(--purple);
+  border-color: #54487c;
 }
 .space {
   min-width: 0;
@@ -268,7 +260,7 @@ function toggle(id: string) {
 .good {
   padding: 14px;
   border-radius: 14px;
-  background: #f7f6fc;
+  background: var(--raised);
   gap: 10px;
 }
 .capacity strong {
@@ -306,8 +298,8 @@ function toggle(id: string) {
 }
 .good,
 .savings {
-  color: #176447;
-  background: #e8f9f2;
+  color: var(--green);
+  background: var(--raised);
 }
 .pickers {
   display: grid;
@@ -343,7 +335,7 @@ function toggle(id: string) {
 .tick {
   width: 20px;
   height: 20px;
-  border: 1px solid #d5d3ea;
+  border: 1px solid var(--border);
   border-radius: 6px;
 }
 .tick svg {
@@ -351,11 +343,11 @@ function toggle(id: string) {
 }
 .marked {
   border-color: var(--purple);
-  background: #f7f5ff;
+  background: var(--raised);
 }
 .marked .tick {
-  background: var(--purple);
-  color: white;
+  background: var(--accent);
+  color: #ffffff;
 }
 .line a {
   padding: 6px;
@@ -363,7 +355,7 @@ function toggle(id: string) {
 .summary {
   position: sticky;
   bottom: 0;
-  background: #f2efff;
+  background: var(--raised);
 }
 .summary button {
   font-size: 12px;

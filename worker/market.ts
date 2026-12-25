@@ -1,3 +1,4 @@
+import { matchingName } from './queue'
 import type { Listing, Order, Estimate } from '../shared/market'
 import { isId, type Product } from '../shared/model'
 import { remote, check, numeric, limited, images, Fault } from './roblox'
@@ -6,7 +7,7 @@ const base = 'https://itemconfiguration.roblox.com/v1/'
 const headers = (key: string) => ({ 'x-api-key': key })
 const read = (route: string, key: string) => remote(base + route, { headers: headers(key) }, 'Marketplace')
 const amount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
-const states = ['À vérifier', 'En modération', 'Refusé', 'Approuvé', 'Action requise']
+const states = ['Needs review', 'In moderation', 'Rejected', 'Approved', 'Action required']
 
 // Parse only FaceAccessories for the authenticated group. There is no fallback
 // from missing ownership or moderation fields to a public catalog result.
@@ -16,7 +17,7 @@ export function parseListing(raw: any, group: string): Listing {
   const type = raw?.marketplaceItemDetails?.assetDetails?.assetType
   check(
     groupId === group && type === 42 && isId(String(raw.id)),
-    'Il faut un accessoire de visage de ce groupe.',
+    'You need a face accessory from this group.',
   )
   const moderation = raw.moderationStatus
   const approved = moderation === 3 && !raw.isUpdating
@@ -42,20 +43,20 @@ export function parseListing(raw: any, group: string): Listing {
     created: String(raw.createdTime || ''),
     approved,
     status: raw.isUpdating
-      ? 'Mise à jour en cours'
+      ? 'Updating'
       : delisted
-        ? 'Retiré'
+        ? 'Removed'
         : !approved
           ? states[moderation] || states[0]
           : onSale
-            ? 'En vente'
+            ? 'On sale'
             : scheduled
-              ? 'Programmé'
+              ? 'Scheduled'
               : published
-                ? 'Hors vente'
+                ? 'Off sale'
                 : canRelease
-                  ? 'Prêt à publier'
-                  : 'À vérifier',
+                  ? 'Ready to publish'
+                  : 'Needs review',
     published,
     scheduled,
     onSale,
@@ -64,7 +65,7 @@ export function parseListing(raw: any, group: string): Listing {
 }
 export async function listCreator(group: string, key: string) {
   const res = await read('items/by-creator?assetType=42&groupId=' + numeric(group) + '&limit=30', key)
-  check(Array.isArray(res.items), 'Liste de créations illisible.')
+  check(Array.isArray(res.items), 'Could not read the list of items.')
   const out: Listing[] = []
   for (const item of res.items) {
     try {
@@ -82,7 +83,7 @@ export async function listCreator(group: string, key: string) {
 export async function readListing(group: string, id: string, key: string) {
   const raw = await read('items?itemType=0&itemId=' + numeric(id), key)
   const item = parseListing(raw.item, group)
-  check(item.id === id, 'La fiche retournée par Roblox est différente.')
+  check(item.id === id, 'The listing returned by Roblox is different.')
   return item
 }
 export function asProduct(item: Listing): Product {
@@ -101,11 +102,7 @@ export async function estimate(group: string, id: string, key: string): Promise<
   const listing = await readListing(group, id, key)
   check(
     listing.canRelease,
-    'Publication indisponible pour « ' +
-      listing.name +
-      ' » · ' +
-      listing.status +
-      '. Vérifie le Creator Hub.',
+    'Publication not available for « ' + listing.name + ' » · ' + listing.status + '. Check Creator Hub.',
   )
   const [fees, prices, thumbs] = await Promise.all([
     read(
@@ -121,7 +118,7 @@ export async function estimate(group: string, id: string, key: string): Promise<
     floor = prices.priceFloorInRobux
   check(
     amount(fee) && amount(floor) && floor > 0 && fees.publishingFeeType === 2,
-    'Roblox n’a pas confirmé le prix plancher et le total des frais.',
+    'Roblox did not confirm the price floor and total fee.',
   )
   listing.image = thumbs[listing.id] || ''
   return { listing, fee, floor }
@@ -133,7 +130,7 @@ export function validateStart(start: unknown) {
       Number.isSafeInteger(start) &&
       start > Date.now() + 60000 &&
       start < Date.now() + 30 * 86400000,
-    'Choisis une date entre une minute et 30 jours.',
+    'Choose a date between a minute and 30 days.',
   )
   return start
 }
@@ -143,17 +140,17 @@ export async function quote(group: string, input: any, key: string): Promise<Ord
     start = validateStart(input.start)
   check(
     typeof input.regional === 'boolean' && amount(price) && price > 0,
-    'Précise le prix et la tarification régionale.',
+    'Specify the price and regional pricing.',
   )
   const [{ listing, fee, floor }, account] = await Promise.all([
     estimate(group, numeric(input.id), key),
-    remote('https://users.roblox.com/v1/users/' + payer, {}, 'Compte de publication'),
+    remote('https://users.roblox.com/v1/users/' + payer, {}, 'Publication account'),
   ])
   check(
     String(account.id) === payer && !!account.name && account.isBanned === false,
-    'Compte Roblox non vérifié.',
+    'Could not verify the Roblox account.',
   )
-  check(floor <= price, 'Le prix est sous le plancher Roblox de ' + floor + ' Robux.')
+  check(floor <= price, 'The price is under the Roblox floor of ' + floor + ' Robux.')
   return {
     id: listing.id,
     group,
@@ -170,15 +167,19 @@ export async function quote(group: string, input: any, key: string): Promise<Ord
     ticket: crypto.randomUUID(),
   }
 }
-export async function fresh(order: Order, key: string) {
-  check(order.expires > Date.now(), 'Récapitulatif expiré. Vérifie à nouveau les frais.', 409)
+export async function fresh(order: Order, key: string, verified?: Listing) {
+  check(order.expires > Date.now(), 'Quote expired. Check the fees again.', 409)
   validateStart(order.start)
-  const { fee, floor } = await estimate(order.group, order.id, key)
-  check(
-    fee === order.fee && floor === order.floor,
-    'Le tarif de Roblox a changé. Vérifie à nouveau les frais.',
-    409,
-  )
+  const { listing, fee, floor } = await estimate(order.group, order.id, key)
+  if (verified)
+    check(
+      verified.id === listing.id &&
+        verified.created === listing.created &&
+        matchingName(verified.name, listing.name),
+      'The verified listing changed. Review it in Creator Hub.',
+      409,
+    )
+  check(fee === order.fee && floor === order.floor, 'Roblox pricing changed. Check the fees again.', 409)
 }
 export async function submitOrder(order: Order, key: string) {
   // Identical requests share an idempotency token. Never retry a paid POST automatically.
@@ -210,7 +211,7 @@ export async function submitOrder(order: Order, key: string) {
       signal: AbortSignal.timeout(20000),
     })
   } catch {
-    throw new Fault('Réponse de Roblox inconnue. Vérifie le Creator Hub avant toute autre action.', 502)
+    throw new Fault('Roblox did not confirm the request. Check the Creator Hub before any other action.', 502)
   }
   if ([400, 401, 402, 403, 404, 412].includes(response.status)) return 'refused' as const
   if (!response.ok) return 'unknown' as const

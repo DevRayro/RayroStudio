@@ -18,7 +18,7 @@ onBeforeUnmount(() => dlg.value?.close())
     <article>
       <header class="row between">
         <h2>{{ title }}</h2>
-        <button class="icon" title="Fermer" @click="emit('close')"><X /></button>
+        <button class="icon" title="Close" @click="emit('close')"><X /></button>
       </header>
       <slot />
     </article>

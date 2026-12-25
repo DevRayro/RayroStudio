@@ -104,13 +104,13 @@ self.addEventListener('message', (evt) => {
 // Keep notifications generic even on an unlocked phone. No server-provided
 // text, link, person, project name, product identifier or thumbnail is used.
 const notifications = {
-  ready: 'Des masques sont prêts à soumettre dans Studio.',
-  archived: 'Archivage terminé dans la place UGC.',
-  error: 'Une préparation UGC demande ton attention.',
-  video: 'Un MP4 est disponible pendant 24 h dans Mes exports.',
-  videoError: 'Un export MP4 demande ton attention.',
-  desktop: 'Ta session Studio est prête. Reprends-la sur cet appareil.',
-  desktopError: 'Studio n’a pas pu démarrer. Ouvre Studio distant pour réessayer.',
+  ready: 'Masks are ready to submit in Studio.',
+  archived: 'Archiving completed in UGC Square.',
+  error: 'A UGC preparation requires your attention.',
+  video: 'An MP4 is available for 24 hours in My Exports.',
+  videoError: 'An MP4 export requires your attention.',
+  desktop: 'Your Studio session is ready. Take it back to this device.',
+  desktopError: 'Studio couldn’t start. Opens Remote Studio to try again.',
 }
 function safeNotice(data) {
   return typeof data?.kind === 'string' &&
@@ -127,8 +127,8 @@ self.addEventListener('push', (event) => {
   } catch {}
   event.waitUntil(
     self.registration.showNotification('Rayro Studio', {
-      body: notice ? notifications[notice.kind] : 'Ouvre Rayro pour consulter les dernières nouvelles.',
-      lang: 'fr',
+      body: notice ? notifications[notice.kind] : 'Open Rayro to check out the latest news.',
+      lang: 'en',
       icon: '/rayro-192.png?v=800e7ef0',
       tag: 'rayro-' + (notice?.kind || 'studio'),
       data: notice || {},

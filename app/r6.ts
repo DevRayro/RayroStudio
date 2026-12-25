@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { showcaseTurn } from '../shared/stage'
+import { cframe } from './skeleton'
 import { gunzipSync } from 'fflate'
 import { fileUrl } from './state'
 import { fromBinary, getBytes, makeTexture, loadImage } from './mesh'
@@ -30,14 +32,14 @@ async function unpack(): Promise<Pack> {
     bytes.length < 15000 ||
     new DataView(bytes.buffer).getUint32(bytes.length - 4, true) > 600000
   )
-    throw Error('Le pack R6 n’est pas valide.')
+    throw Error('The R6 package is not valid.')
   const raw = gunzipSync(bytes)
   const nl = raw.indexOf(10)
   const manifest: Record<string, number> = JSON.parse(new TextDecoder().decode(raw.slice(0, nl)))
   let offset = nl + 1
   const files: Record<string, ArrayBuffer> = {}
   for (const [name, n] of Object.entries(manifest)) {
-    if (!Number.isInteger(n) || n <= 0 || offset + n > raw.byteLength) throw Error('Pack R6 incomplet.')
+    if (!Number.isInteger(n) || n <= 0 || offset + n > raw.byteLength) throw Error('Incomplete R6 package.')
     files[name] = raw.slice(offset, offset + n).buffer
     offset += n
   }
@@ -158,6 +160,8 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     part(parts[arm], meshName, images[1] ? skin : c.arms || skin)
     part(parts[leg], meshes[leg], images[0] ? skin : pants)
   }
+  // Keep the real head behind the accessory just as in the Studio fitting room.
+  part(parts.head, 'head', skin)
   if (mask && mesh) {
     const pic = new T.Mesh(
       fromBinary(mesh),
@@ -169,24 +173,41 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
       }),
     )
     // Inverse of template.Handle.FaceCenterAttachment in the creator’s UGC place.
-    pic.rotation.y = Math.PI
+    pic.applyMatrix4(
+      cframe([0, 0, 0, -1, 0, -8.742277657347586e-8, 0, 1, 0, 8.742277657347586e-8, 0, -1]).invert(),
+    )
     anchors.get('FaceCenterAttachment')!.add(pic)
-  } else part(parts.head, 'head', skin)
+  }
+  const waist = body.position.y
   function pose(frac: number, t: number, c: Clip, angle = c.angle) {
     const phase = t * Math.PI * 2,
       walk = c.pose === 'walk' ? Math.sin(phase * 1.35) : 0
-    const breath = c.pose === 'static' ? 0 : Math.sin(phase * 0.55)
+    const idle = c.pose === 'idle'
+    const cycle = phase * 0.5
+    const breath = idle ? 0.5 - 0.5 * Math.cos(cycle) : 0
+    // The reference holds a frontal pose, turns, then holds the front again.
+    // Upper-body motion is local to the R6 motors. Feet stay locked to the floor.
+    const turn = idle && Math.abs(c.turns) === 1 ? showcaseTurn(frac) : frac
     root.rotation.y =
-      (angle * Math.PI) / 180 + (c.turns + (c.pose === 'spin' ? 1 : 0)) * frac * 2 * Math.PI + breath * 0.017
-    root.position.y = c.pose === 'float' ? 0.2 + 0.19 * breath : Math.abs(walk) * 0.075
-    body.rotation.y = walk * 0.084
-    joints.head.rotation.set(0.025 * breath, -walk * 0.085, 0.027 * breath)
+      T.MathUtils.degToRad(angle) + (c.turns + (c.pose === 'spin' ? 1 : 0)) * turn * 2 * Math.PI
+    root.position.y = c.pose === 'float' ? 0.2 + 0.19 * Math.sin(phase * 0.55) : Math.abs(walk) * 0.075
+    body.position.y = waist + 0.024 * breath
+    body.rotation.set(-0.011 * breath, walk * 0.084 + (idle ? 0.013 * Math.sin(cycle) : 0), 0)
+    joints.head.rotation.set(
+      0.022 * breath,
+      -walk * 0.085 + (idle ? 0.037 * Math.sin(cycle * 0.5) : 0),
+      idle ? 0.009 * Math.sin(cycle) : 0,
+    )
     for (let i = 0; i < 2; i++) {
       const sign = i === 0 ? -1 : 1
       legs[i].rotation.set(walk * 0.53 * sign, 0, 0)
-      arms[i].rotation.set(-walk * 0.5 * sign + 0.021 * breath, 0, sign * (c.pose === 'float' ? 0.24 : 0))
+      arms[i].rotation.set(
+        -walk * 0.5 * sign + (idle ? 0.024 * Math.sin(cycle) * sign : 0),
+        0,
+        sign * (c.pose === 'float' ? 0.24 : 0),
+      )
     }
     if (c.pose === 'wave') arms[1].rotation.set(-0.3, 0, 2.25 + Math.sin(phase * 1.2) * 0.34)
   }
-  return { root, pose, parents, anchors, waist: body.position.y }
+  return { root, pose, parents, anchors, waist }
 }

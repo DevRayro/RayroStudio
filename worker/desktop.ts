@@ -87,7 +87,7 @@ export type RemoteResult = (
   | { phase: 'waiting' | 'launch'; expires: number }
 ) & { allocatedAt?: number; unassigned?: boolean; receipt?: string }
 type Start = { access: string; minutes: number }
-const unavailable = 'Studio distant est indisponible. Les préparations programmées restent actives.'
+const unavailable = 'Remote Studio is unavailable. Scheduled preparations remain active.'
 const encode = (s: string) => new TextEncoder().encode(s)
 function installReceipt(value: unknown) {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{80,638}={0,2}$/.test(value) ? value : undefined
@@ -189,7 +189,7 @@ export async function forward(
     req.method === 'GET' &&
       req.headers.get('Upgrade')?.toLowerCase() === 'websocket' &&
       req.headers.get('Origin') === requestUrl.origin,
-    'Origine refusée.',
+    'Origin refused.',
     403,
   )
   check(
@@ -198,12 +198,12 @@ export async function forward(
       row.phase === 'open' &&
       row.sealed &&
       row.until > Date.now(),
-    'Session distante fermée ou utilisée sur un autre appareil.',
+    'Remote session closed or used on another device.',
     403,
   )
   const link: Link = JSON.parse(await vault.unseal(row.sealed, sealLabel(row)))
   validLink(link)
-  check(link.expires * 1000 > Date.now(), 'Session distante expirée.', 410)
+  check(link.expires * 1000 > Date.now(), 'Remote session expired.', 410)
   // Forward just the upgrade over authenticated TLS. Do not copy cookies,
   // query strings, origin headers or the provider's handshake headers.
   const result = await fetch(link.url + '/studio', {

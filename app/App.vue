@@ -56,8 +56,8 @@ const Workshop = page(() => import('./Workshop.vue'))
 const sharing = ref(false)
 const pages = [
   { id: 'analytics', name: 'Analytics', icon: ChartNoAxesCombined, view: Dashboard },
-  { id: 'video', name: 'Montage', icon: Clapperboard, view: Editor },
-  { id: 'ugc', name: 'Atelier UGC', icon: Box, view: Workshop },
+  { id: 'video', name: 'Video editor', icon: Clapperboard, view: Editor },
+  { id: 'ugc', name: 'UGC workshop', icon: Box, view: Workshop },
 ]
 const code = ref('')
 function route() {
@@ -67,7 +67,7 @@ function route() {
     if (target) {
       if (profile.value.id !== target.id) activate(target.id)
       pendingAlert.value = alert
-    } else notify('Ce groupe n’est plus disponible dans Rayro.', true)
+    } else notify('This group is no longer available in Rayro.', true)
     history.replaceState(null, '', '/#' + (videoNotice(alert.kind) ? 'video' : 'ugc'))
   }
   const p = pages.find((x) => x.id === location.hash.slice(1)) || pages[0]
@@ -138,7 +138,7 @@ watch(showProfile, (visible) => {
         </nav>
         <div class="row account">
           <CloudCheck class="cloud" />
-          <button class="profile-button" @click="showProfile = true" title="Profils et accès">
+          <button class="profile-button" @click="showProfile = true" title="Profiles and access">
             <img v-if="profile.icon" class="thumb" :src="profile.icon" /><span>{{ profile.name }}</span
             ><ChevronsUpDown />
           </button>
@@ -170,21 +170,21 @@ watch(showProfile, (visible) => {
         <div class="cube"><i /><i /><i /></div>
         <span class="star">✦</span><span class="star2">✦</span>
       </div>
-      <h1>Ton espace privé</h1>
-      <p>Retrouve tes ventes, tes montages et tes accessoires Roblox sur tous tes appareils.</p>
+      <h1>Your private space</h1>
+      <p>Find your sales, edits and accessories on all your devices.</p>
       <label
-        >Code d’accès Rayro<input
+        >Rayro access code<input
           autofocus
           type="password"
-          placeholder="Saisis ton code privé"
+          placeholder="Enter your private code"
           v-model="code"
           autocomplete="current-password"
           required
       /></label>
       <button class="primary" :disabled="loading">
-        {{ loading ? 'Connexion…' : 'Ouvrir le studio' }} <ArrowRight />
+        {{ loading ? 'Signing in…' : 'Open the studio' }} <ArrowRight />
       </button>
-      <small class="row"><LockKeyhole /> Réservé au propriétaire du studio</small>
+      <small class="row"><LockKeyhole /> Reserved for the studio owner</small>
     </form>
   </div>
   <div v-if="message" class="toast" :class="{ bad: error }" role="status">

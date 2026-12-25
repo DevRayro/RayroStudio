@@ -7,7 +7,7 @@ export type Rig = Record<
 >
 export function cframe(values: number[]) {
   if (!Array.isArray(values) || values.length !== 12 || !values.every(Number.isFinite))
-    throw Error('Repère Roblox incorrect.')
+    throw Error('Invalid Roblox CFrame.')
   const [x, y, z, xx, xy, xz, yx, yy, yz, zx, zy, zz] = values
   return new T.Matrix4().set(xx, xy, xz, x, yx, yy, yz, y, zx, zy, zz, z, 0, 0, 0, 1)
 }
@@ -37,7 +37,7 @@ export function skeleton(rig: Rig) {
     const rest = mount.clone().multiply(cframe(rig[name].c1!).invert())
     // Validate the motor pair against the saved Studio pose before permitting animation.
     if (rest.elements.some((n, k) => Math.abs(n - matrices[name].elements[k]) > 0.0001))
-      throw Error('Le rig R6 et ses articulations ne correspondent pas.')
+      throw Error('The rig R6 and its joints do not match.')
     const pivot = new T.Matrix4().setPosition(new T.Vector3().setFromMatrixPosition(mount))
     const joint = child(name.endsWith('leg') ? hips : body, name + ' motor', pivot)
     const offset = pivot.clone().invert().multiply(rest)
@@ -48,6 +48,11 @@ export function skeleton(rig: Rig) {
     for (const [anchor, cf] of Object.entries(rig[name].attachments))
       anchors.set(anchor, child(parts[name], anchor, cframe(cf)))
   }
+  // A legacy Hat weld uses the top of the one-stud R6 Head part.
+  anchors.set(
+    'LegacyHatAttachment',
+    child(parts.head, 'LegacyHatAttachment', new T.Matrix4().makeTranslation(0, 0.5, 0)),
+  )
   const parents = {
     Tête: child(parts.head, 'Head mount', forward),
     Visage: child(parts.head, 'Face mount', forward),

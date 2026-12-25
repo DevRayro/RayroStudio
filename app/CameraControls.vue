@@ -15,8 +15,8 @@ const active = computed<Framing>(() =>
   props.edge === 'end' && props.clip.destination ? props.clip.destination : props.clip,
 )
 const frames = [
-  ['body', 'Entier'],
-  ['bust', 'Buste'],
+  ['body', 'Full'],
+  ['bust', 'Upper body'],
   ['face', 'Visage'],
 ] as const
 const moving = computed(() => props.clip.movement === 'path' && !!props.clip.destination)
@@ -53,57 +53,55 @@ function inspect() {
 <template>
   <div class="stack camera-controls">
     <div class="row between">
-      <h3>Cadrage</h3>
+      <h3>Framing</h3>
       <button class="try" @click="emit('play')">
-        <Pause v-if="preview" /><Play v-else />{{ preview ? 'Pause' : 'Lire ce plan' }}
+        <Pause v-if="preview" /><Play v-else />{{ preview ? 'Pause' : 'Play shot' }}
       </button>
     </div>
     <div class="quick">
-      <button @click="shot('close')" aria-label="De la tenue au visage">Tenue <ArrowRight /> Visage</button>
-      <button @click="shot('reveal')" aria-label="Du visage à la tenue">Visage <ArrowRight /> Tenue</button>
+      <button @click="shot('close')" aria-label="From outfit to face">Outfit <ArrowRight /> Face</button>
+      <button @click="shot('reveal')" aria-label="From face to outfit">Face <ArrowRight /> Outfit</button>
       <button @click="shot('arc')"><MoveHorizontal /> Pivot</button>
     </div>
     <label
-      >Mouvement
+      >Movement
       <select :value="clip.movement" @change="mode">
-        <option value="still">Fixe</option>
-        <option value="in">Zoom avant</option>
-        <option value="out">Zoom arrière</option>
-        <option value="path">Départ et arrivée</option>
+        <option value="still">Still</option>
+        <option value="in">Zoom in</option>
+        <option value="out">Zoom out</option>
+        <option value="path">Set start and end</option>
       </select>
     </label>
     <div v-if="clip.segment" class="cut">
       <span
-        >Extrait du mouvement · {{ Math.round(100 * clip.segment[0]) }} à
+        >Extract from the movement · {{ Math.round(100 * clip.segment[0]) }} at
         {{ Math.round(100 * clip.segment[1]) }} %</span
       >
-      <button @click="edit(() => delete clip.segment)"><RotateCcw />Utiliser le mouvement entier</button>
+      <button @click="edit(() => delete clip.segment)"><RotateCcw />Use whole movement</button>
     </div>
     <template v-if="moving && clip.destination">
-      <div class="tabs edge" role="group" aria-label="Position de la caméra">
+      <div class="tabs edge" role="group" aria-label="Position of camera">
         <button
           :class="{ active: edge !== 'end' }"
           :aria-pressed="edge !== 'end'"
           @click="emit('show', 'start')"
         >
-          Départ
+          Start
         </button>
         <button
           :class="{ active: edge === 'end' }"
           :aria-pressed="edge === 'end'"
           @click="emit('show', 'end')"
         >
-          Arrivée
+          End
         </button>
       </div>
       <small v-if="clip.segment"
-        >Les réglages concernent le trajet d’origine. L’aperçu montre la partie conservée.</small
+        >The settings relate to the original path. The preview shows the preserved part.</small
       >
-      <small v-else
-        >Choisis un cadrage à chaque extrémité. Tu peux aussi faire pivoter le R6 dans l’aperçu.</small
-      >
+      <small v-else>Choose a frame at each end. You can also rotate the R6 in the preview.</small>
     </template>
-    <div class="tabs edge" role="group" aria-label="Cadrage">
+    <div class="tabs edge" role="group" aria-label="Framing">
       <button
         v-for="f in frames"
         :key="f[0]"
@@ -129,7 +127,7 @@ function inspect() {
         @input="inspect"
     /></label>
     <label
-      >{{ edge === 'end' && moving ? 'Angle d’arrivée' : 'Angle de départ' }} · {{ active.angle }}°<input
+      >{{ edge === 'end' && moving ? 'End angle' : 'Start angle' }} · {{ active.angle }}°<input
         type="range"
         min="-180"
         max="180"
@@ -137,7 +135,7 @@ function inspect() {
         @input="inspect"
     /></label>
     <label
-      >Inclinaison · {{ active.tilt }}°<input
+      >Tilt · {{ active.tilt }}°<input
         type="range"
         min="-30"
         max="30"
@@ -145,17 +143,17 @@ function inspect() {
         @input="inspect"
     /></label>
     <label v-if="moving && clip.destination"
-      >Vitesse<select v-model="clip.destination.ease">
-        <option value="smooth">Départ et arrêt en douceur</option>
-        <option value="linear">Constante</option>
+      >Speed<select v-model="clip.destination.ease">
+        <option value="smooth">Soft start and stop</option>
+        <option value="linear">Constant</option>
       </select></label
     >
     <label
-      >Tours par tenue · {{ clip.turns
+      >Turns per shot · {{ clip.turns
       }}<input type="range" min="-2" max="2" step=".25" v-model.number="clip.turns"
     /></label>
     <slot />
-    <button @click="emit('copy')">Appliquer à toutes les tenues</button>
+    <button @click="emit('copy')">Apply to all outfits</button>
   </div>
 </template>
 <style scoped>
@@ -181,9 +179,9 @@ function inspect() {
   justify-content: center;
 }
 .quick button {
-  background: #f3f1ff;
-  border-color: #e4e0ff;
-  color: #4b34c0;
+  background: var(--raised);
+  border-color: #54487c;
+  color: var(--purple);
 }
 .quick button:last-child {
   grid-column: span 2;
@@ -215,14 +213,14 @@ function inspect() {
   line-height: 1.5;
 }
 .cut {
-  background: #f5f4fc;
+  background: var(--raised);
   border-radius: 12px;
   padding: 10px;
   display: grid;
   gap: 6px;
 }
 .cut button {
-  background: white;
+  background: var(--surface);
 }
 @media (max-width: 860px) {
   .quick button,

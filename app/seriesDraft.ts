@@ -38,7 +38,7 @@ export function seriesNote(
     texture,
   }))
   return {
-    doc: { ...plan, automatic: plan.automatic.slice(), rows, name: rows[0].name || 'Série sans titre' },
+    doc: { ...plan, automatic: plan.automatic.slice(), rows, name: rows[0].name || 'Untitled series' },
     photos: current.map((r) => r.blob),
   }
 }
@@ -47,11 +47,11 @@ export function batchReceipt(pending: MaskBatch, jobs: Job[]) {
   if (!members.length) return
   members.sort((a, b) => a.batch!.index - b.batch!.index)
   if (members.length !== pending.items.length || members.some((j, i) => j.id !== pending.items[i].id))
-    throw Error('Une autre série porte cet identifiant. Vérifie la file avant de continuer.')
+    throw Error('Another series carries this identifier. Check the queue before continuing.')
   return members
 }
 export function describeSeries(s: SeriesDraft) {
   const count = s.rows.length
-  const label = s.pending ? 'Envoi à vérifier' : s.review ? 'Vérification' : 'Saisie en cours'
-  return label + ' · ' + count + (count > 1 ? ' masques' : ' masque')
+  const label = s.pending ? 'Review upload' : s.review ? 'Verification' : 'Draft'
+  return label + ' · ' + count + (count > 1 ? ' masks' : ' mask')
 }

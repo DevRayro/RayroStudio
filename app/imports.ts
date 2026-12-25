@@ -26,12 +26,11 @@ export function sources(input: string): Source[] {
           ? robloxId(s, 'outfits')
           : ''
     const id = user || outfit || robloxId(s, 'catalog|library|asset|store/asset|marketplace/asset')
-    if (!isId(id))
-      throw Error('Indique des ID, des liens du catalogue ou un profil Roblox. Sépare-les par des espaces.')
+    if (!isId(id)) throw Error('Paste an item ID or link. Separate multiple items with spaces.')
     const type = user ? 'avatar' : outfit ? 'outfit' : 'item'
     if (!results.some((x) => x.type === type && x.id === id)) results.push({ type, id })
   }
-  if (!results.length || results.length > 40) throw Error('Ajoute entre 1 et 40 liens ou ID à la fois.')
+  if (!results.length || results.length > 40) throw Error('Adds between 1 and 40 links or ID at once.')
   return results
 }
 export const torsoById = new Map<string, 'girl' | 'woman' | 'robloxGirl'>([

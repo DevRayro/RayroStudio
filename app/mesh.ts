@@ -2,7 +2,7 @@ import * as T from 'three'
 import { fileUrl } from './state'
 export async function getBytes(url: string) {
   const res = await fetch(url)
-  if (!res.ok) throw Error('Fichier 3D inaccessible. Vérifie ta connexion.')
+  if (!res.ok) throw Error('Inaccessible 3D file. Check your connection.')
   return res.arrayBuffer()
 }
 export function disposeTree(root: T.Object3D) {
@@ -48,7 +48,7 @@ export async function loadImage(src: string) {
       const frame = requestAnimationFrame(done)
     })
   } catch {
-    throw Error('Impossible de charger cette image. Vérifie son format ou son accès.')
+    throw Error('Could not load this image. Check its format or access.')
   }
   return img
 }
@@ -94,7 +94,7 @@ export function lights(scene: T.Object3D) {
   scene.add(key, fill, rim)
 }
 export async function parseModel(f: File) {
-  if (f.size > 8000000) throw Error('Modèle de 8 Mo maximum.')
+  if (f.size > 8000000) throw Error('Maximum 8 MB model.')
   let obj: T.Object3D
   const glb = f.name.toLowerCase().endsWith('.glb')
   if (glb) {
@@ -103,14 +103,14 @@ export async function parseModel(f: File) {
     const manager = new T.LoadingManager()
     manager.setURLModifier((url) => {
       if (!url.startsWith('blob:') && !url.startsWith('data:'))
-        throw Error('Les références externes sont interdites.')
+        throw Error('External references are prohibited.')
       return url
     })
     obj = (await new GLTFLoader(manager).parseAsync(data, '')).scene
   } else if (f.name.toLowerCase().endsWith('.obj')) {
     const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
     obj = new OBJLoader().parse(await f.text())
-  } else throw Error('Choisis un fichier OBJ ou GLB.')
+  } else throw Error('Choose an OBJ or GLB file.')
   obj.updateMatrixWorld(true)
   const box = new T.Box3().setFromObject(obj)
   const size = box.getSize(new T.Vector3())
@@ -120,13 +120,13 @@ export async function parseModel(f: File) {
   try {
     obj.traverse((o) => {
       if (!(o instanceof T.Mesh)) return
-      if (o instanceof T.SkinnedMesh) throw Error('Utilise un seul maillage rigide.')
+      if (o instanceof T.SkinnedMesh) throw Error('Use only one rigid mesh.')
       const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
       g.applyMatrix4(o.matrixWorld)
       if (!g.attributes.normal) g.computeVertexNormals()
       const { position, uv, normal } = g.attributes
-      if (!uv || !position) throw Error('Le maillage doit contenir des coordonnées UV.')
-      if (data.length / 8 + position.count > 12000) throw Error('Le maillage dépasse 4 000 triangles.')
+      if (!uv || !position) throw Error('The mesh shall contain UV coordinates.')
+      if (data.length / 8 + position.count > 12000) throw Error('The mesh exceeds 4,000 triangles.')
       for (let i = 0; i < position.count; i++) {
         data.push(
           (position.getX(i) - center.x) * scale,
@@ -141,7 +141,7 @@ export async function parseModel(f: File) {
       }
       g.dispose()
     })
-    if (!data.length || data.length % 24 || !data.every(Number.isFinite)) throw Error('Géométrie non valide.')
+    if (!data.length || data.length % 24 || !data.every(Number.isFinite)) throw Error('Invalid geometry.')
     return new Float32Array(data).buffer
   } finally {
     disposeTree(obj)
@@ -154,13 +154,13 @@ export async function backdropPng(f: File) {
   return raster(f, true)
 }
 async function raster(f: File, backdrop: boolean) {
-  if (f.size > 16000000) throw Error('Image de 16 Mo maximum.')
-  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) throw Error('Choisis une image PNG, JPG ou WebP.')
+  if (f.size > 16000000) throw Error('Maximum 16MB image.')
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) throw Error('Choose a PNG, JPG or WebP image.')
   const src = URL.createObjectURL(f)
   const canvas = document.createElement('canvas')
   try {
     const img = await loadImage(src)
-    if (img.width * img.height > 22000000) throw Error('Choisis une image plus petite.')
+    if (img.width * img.height > 22000000) throw Error('Choose a smaller image.')
     let s = backdrop
       ? Math.min(
           1,
@@ -176,12 +176,12 @@ async function raster(f: File, backdrop: boolean) {
       ctx.imageSmoothingQuality = 'high'
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
       const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(Error('Échec de conversion PNG.'))), 'image/png'),
+        canvas.toBlob((b) => (b ? resolve(b) : reject(Error('PNG conversion failed.'))), 'image/png'),
       )
       if (!backdrop || blob.size <= 6000000) return blob
       s *= Math.sqrt(5250000 / blob.size)
     }
-    throw Error('Image de fond trop lourde. Choisis une image plus petite.')
+    throw Error('Image of background too heavy. Choose a smaller image.')
   } finally {
     canvas.width = 0
     URL.revokeObjectURL(src)

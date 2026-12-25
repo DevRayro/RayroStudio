@@ -23,6 +23,10 @@ const keep = new Set([
   'PantsTemplateContent',
   'CFrame',
   'AttachmentPoint',
+  'Orientation',
+  'Grip',
+  'InitialSize',
+  'MeshSize',
   'Position',
   'Scale',
   'Offset',
@@ -38,7 +42,7 @@ const keep = new Set([
   'BodyPart',
 ])
 function valid(condition: unknown): asserts condition {
-  if (!condition) throw Error('Modèle Roblox illisible ou trop complexe.')
+  if (!condition) throw Error('Roblox model unreadable or too complex.')
 }
 export function contentId(raw: unknown) {
   if (typeof raw === 'number' && isId(String(raw))) return String(raw)
@@ -312,6 +316,6 @@ export function imageReference(nodes: Node[], kind: number) {
     )[kind] || []
   const item = nodes.find((n) => n.kind === target)
   const id = props.map((key) => contentId(item?.props[key])).find(Boolean)
-  if (!id) throw Error('La texture associée est introuvable.')
+  if (!id) throw Error('The associated texture is not found.')
   return id
 }

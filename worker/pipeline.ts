@@ -10,7 +10,7 @@ import match from './match.luau'
 export function geometry(data: ArrayBuffer) {
   check(
     data.byteLength >= 96 && data.byteLength % 96 === 0 && data.byteLength <= 96 * 4000,
-    'Le modèle doit contenir 1 à 4 000 triangles avec coordonnées UV.',
+    'The model must contain 1 to 4,000 triangles with UV coordinates.',
   )
   const values = new Float32Array(data),
     rows: number[][] = []
@@ -18,7 +18,7 @@ export function geometry(data: ArrayBuffer) {
     const row = Array.from(values.slice(i, i + 8))
     check(
       row.every((n) => Number.isFinite(n) && Math.abs(n) < 100),
-      'Coordonnées 3D invalides.',
+      'Invalid 3D coordinates.',
     )
     rows.push(row.slice(0, 5).map((n) => Number(n.toFixed(7))))
   }
@@ -60,7 +60,7 @@ export function luau(
     numeric(version) +
     ',"VERSION_MISMATCH")\n'
   if (mode === 'verifying') {
-    check(job.verifyAfter, 'Type de sauvegarde inconnu.')
+    check(job.verifyAfter, 'Unknown save type.')
     if (job.verifyAfter === 'assemble')
       return (
         head +
@@ -76,7 +76,7 @@ export function luau(
   if (mode === 'checking')
     return head + (diagnostic ? inspect + '\n' : 'local inspectAccessory=nil\n') + assemble + '\n' + probe
   if (mode === 'mesh') {
-    check(model, 'Maillage introuvable.')
+    check(model, 'Mesh not found.')
     const coords = JSON.stringify(geometry(model))
     return (
       head +
@@ -97,7 +97,7 @@ export function luau(
   )
 }
 export async function upload(job: Job, key: string, file: ArrayBuffer) {
-  check(job.profile === job.group, 'Le profil ne correspond pas au créateur.')
+  check(job.profile === job.group, 'The profile does not match the creator.')
   const png = await texturePng(file)
   const f = new FormData()
   // A Roblox Image gives the texture ID directly. A Decal would wrap a different ID.
@@ -114,28 +114,24 @@ export async function upload(job: Job, key: string, file: ArrayBuffer) {
   const result = await remote(
     cloud + 'assets/v1/assets',
     { method: 'POST', headers: { 'x-api-key': key }, body: f },
-    'Envoi de la texture',
+    'Sending texture',
   )
   const op = result.path || 'operations/' + result.operationId
   check(
     /^operations\/[\w-]+$/.test(op) && !op.endsWith('undefined'),
-    'Vérifie la texture dans le Creator Hub avant de réessayer.',
+    'Check the texture in the Creator Hub before trying again.',
   )
   return op as string
 }
 export async function textureStatus(job: Job, key: string) {
   check(job.op && /^operations\/[\w-]+$/.test(job.op))
-  const op = await remote(
-    cloud + 'assets/v1/' + job.op,
-    { headers: { 'x-api-key': key } },
-    'Lecture de la texture',
-  )
-  check(!op.error, 'Roblox a refusé la texture. Vérifie le format et les droits du groupe.')
+  const op = await remote(cloud + 'assets/v1/' + job.op, { headers: { 'x-api-key': key } }, 'Texture reading')
+  check(!op.error, 'Roblox refused the texture. Check the format and rights of the group.')
   if (!op.done) return
   const result = op.response
   check(
     result?.assetType === 'Image' && isId(String(result.assetId)),
-    'L’opération Roblox ne renvoie pas une image utilisable.',
+    'Operation Roblox does not return a usable image.',
   )
   return String(result.assetId)
 }
@@ -158,39 +154,38 @@ export async function startTask(
       headers: { 'x-api-key': key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ script, timeout: '180s' }),
     },
-    'Exécution dans UGC',
+    'Execution in UGC',
   )
   check(
     typeof data.path === 'string' &&
       data.path.startsWith('universes/' + job.universe + '/places/' + job.place + '/') &&
       /^[\w\/-]+$/.test(data.path),
-    'Identifiant de tâche inattendu.',
+    'Unexpected task identifier.',
   )
   return { version, task: data.path as string, stage }
 }
 const failures: Record<string, string> = {
-  DUPLICATE: 'Plusieurs copies portent le même identifiant. Inspecte la place.',
-  COPY_CONFLICT: 'Les propriétés de la copie ont changé. Vérifie la place avant de continuer.',
-  ALREADY_ARCHIVED: 'Cette copie est déjà dans old.',
-  NO_SPACE: 'Aucun emplacement libre dans la rangée de préparation.',
-  VERSION_MISMATCH: 'La version de la place a changé. Recharge la dernière version.',
-  COPY_MISSING: 'La copie est absente ou sa texture a changé.',
-  TEMPLATE_CHANGED: 'Le maillage de template a changé.',
-  MESH_UPLOAD_FAILED: 'Roblox a refusé le nouveau maillage. Vérifie les droits sur les assets.',
-  CAMERA_MISSING: 'Les paramètres de miniature manquent dans template.',
-  OLD_MISSING: 'Le dossier Workspace.old est introuvable.',
-  TEMPLATE_MISSING: 'Workspace.template est introuvable.',
-  HANDLE_MISSING: 'Handle ou FaceCenterAttachment manque dans le modèle.',
-  MESH_MISSING: 'Handle.Mesh est introuvable.',
-  SavePlaceAsync:
-    'Sauvegarde refusée. Vérifie les permissions de la place et ferme toute session Team Create active.',
+  DUPLICATE: 'Several copies have the same ID, inspect the place.',
+  COPY_CONFLICT: 'The properties of the copy have changed. Check the place before continuing.',
+  ALREADY_ARCHIVED: 'This copy is already in old.',
+  NO_SPACE: 'No free location in the preparation row.',
+  VERSION_MISMATCH: 'The place version changed. Reload the latest version.',
+  COPY_MISSING: 'The copy is missing or its texture has changed.',
+  TEMPLATE_CHANGED: 'Template mesh has changed.',
+  MESH_UPLOAD_FAILED: 'Roblox refused the new mesh, checked for assets rights.',
+  CAMERA_MISSING: 'The miniature settings are missing in template.',
+  OLD_MISSING: 'The Workspace.old folder cannot be found.',
+  TEMPLATE_MISSING: 'Workspace.template cannot be found.',
+  HANDLE_MISSING: 'The template is missing Handle or FaceCenterAttachment.',
+  MESH_MISSING: 'Handle.Mesh was not found.',
+  SavePlaceAsync: 'Save rejected. Check the space permissions and closes any active Team Create session.',
 }
 export async function taskStatus(job: Pick<Job, 'task'>, key: string) {
   check(job.task && /^[\w\/-]+$/.test(job.task))
   const t = await remote(
     cloud + 'cloud/v2/' + job.task,
     { headers: { 'x-api-key': key } },
-    'Suivi de la place',
+    'Follow-up of the place',
   )
   if (['QUEUED', 'PROCESSING'].includes(t.state)) return
   const out = t.output?.results?.[0]
@@ -199,7 +194,7 @@ export async function taskStatus(job: Pick<Job, 'task'>, key: string) {
     throw new Fault(
       reason
         ? failures[reason]
-        : 'La tâche Roblox a échoué. Vérifie les accès Luau, le modèle et la sauvegarde.',
+        : 'The Roblox task failed. Check Luau permissions, the template and place save settings.',
     )
   }
   return out

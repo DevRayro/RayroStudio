@@ -131,6 +131,6 @@ def caption(text, count):
     if not (isinstance(text, bytes) and 1 <= count <= 6):
         return 0
     for i in range(1, count + 1):
-        if text == f"Rayro · Masque {i} / {count}".encode():
+        if text in (f"Rayro · Mask {i} / {count}".encode(), f"Rayro · Masque {i} / {count}".encode()):
             return i
     return 0

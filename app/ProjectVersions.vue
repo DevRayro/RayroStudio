@@ -30,7 +30,7 @@ const version = ref<DocumentItem>()
 const loading = ref(false)
 const problem = ref('')
 const stamp = (time: number) =>
-  new Date(time).toLocaleString('fr-FR', {
+  new Date(time).toLocaleString('en-GB', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -75,31 +75,26 @@ onMounted(() => read())
   <section ref="container" class="stack versions">
     <div class="row between">
       <button class="plain" @click="back" :disabled="busy">
-        <ArrowLeft />{{ version ? 'Historique' : 'Mes projets' }}
+        <ArrowLeft />{{ version ? 'History' : 'My projects' }}
       </button>
-      <span class="tag gray" v-if="latest">Actuelle · v{{ latest.version }}</span>
+      <span class="tag gray" v-if="latest">Current · v{{ latest.version }}</span>
     </div>
     <div class="row title">
       <History />
       <h3>{{ version?.name || latest?.name || project.name }}</h3>
     </div>
-    <small v-if="loading" class="row"><LoaderCircle class="spin" />Lecture de l’historique…</small>
+    <small v-if="loading" class="row"><LoaderCircle class="spin" />Reading history…</small>
     <div v-else-if="problem" class="stack">
       <p role="alert" class="warn">{{ problem }}</p>
-      <button @click="read()">Actualiser l’historique</button>
+      <button @click="read()">Updating history</button>
     </div>
     <template v-else-if="version">
       <small>Version {{ version.version }} · {{ stamp(version.modified) }} · {{ version.data.format }}</small>
-      <button class="primary" :disabled="busy" @click="emit('copy', version)"><Copy />Ouvrir en copie</button>
-      <small
-        >La copie garde les plans et la musique. Enregistre-la ou modifie-la pour la retrouver dans tes
-        projets.</small
-      >
-      <h3>Récupérer un plan</h3>
-      <small v-if="full">Le montage ouvert contient déjà 60 plans.</small>
-      <small v-else
-        >Insérer après le plan sélectionné dans « {{ target }} ». Tu pourras annuler cette insertion.</small
-      >
+      <button class="primary" :disabled="busy" @click="emit('copy', version)"><Copy />Open as a copy</button>
+      <small>This copy includes the shots and audio. Save it to keep it in your projects.</small>
+      <h3>Restore a shot</h3>
+      <small v-if="full">This project already has 60 shots.</small>
+      <small v-else>Insert after the selected plan in ” {{ target }} You can cancel this insertion.</small>
       <button
         v-for="(c, i) of version.data.clips as Clip[]"
         :key="c.id"
@@ -109,15 +104,14 @@ onMounted(() => read())
       >
         <img v-if="image(c)" :src="image(c)" class="thumb" alt="" loading="lazy" /><Clapperboard v-else />
         <span class="grow truncate"
-          ><b>{{ c.title || 'Plan ' + (i + 1) }}</b>
+          ><b>{{ c.title || 'Shot ' + (i + 1) }}</b>
           <small>{{ seconds(c.duration) }}{{ c.text ? ' · ' + c.text : '' }}</small></span
         ><Plus />
       </button>
     </template>
     <template v-else>
       <p class="note">
-        Retrouve un plan supprimé ou ouvre une ancienne version en copie. Le montage d’origine reste
-        disponible.
+        Finds a deleted plan or opens an old version in copy. Original editing remains available.
       </p>
       <div class="choices" v-if="list.length">
         <button v-for="v of list" :key="v.version" class="row slot" @click="read(v.version)">
@@ -125,24 +119,21 @@ onMounted(() => read())
           <span class="grow">
             <b>{{ stamp(v.modified) }}</b>
             <small
-              >{{ v.count }} {{ v.count === 1 ? 'plan' : 'plans' }} · {{ seconds(v.duration) }} ·
-              {{ v.format }} <AudioLines v-if="v.audio" aria-label="Avec musique"
+              >{{ v.count }} {{ v.count === 1 ? 'shot' : 'shots' }} · {{ seconds(v.duration) }} ·
+              {{ v.format }} <AudioLines v-if="v.audio" aria-label="With music"
             /></small>
             <small class="lost" v-if="v.missing"
-              >{{ v.missing }} {{ v.missing === 1 ? 'plan absent' : 'plans absents' }} de la version
-              actuelle</small
+              >{{ v.missing }} {{ v.missing === 1 ? 'missing shot' : 'missing shots' }} from the current
+              version</small
             >
           </span>
           <ChevronRight />
         </button>
       </div>
-      <small v-else
-        >Aucune version antérieure enregistrée. Elle apparaîtra après la prochaine modification
-        sauvegardée.</small
-      >
+      <small v-else>No previous saved version. It will appear after the next saved change.</small>
       <small
-        >Jusqu’à 12 versions par projet. Rayro privilégie les changements récents et les versions avant
-        suppression d’un plan. Supprimer le projet efface cet historique.</small
+        >Up to 12 versions per project. Rayro favours recent changes and versions before deleting a plan.
+        Delete the project erases this history.</small
       >
     </template>
   </section>
@@ -189,7 +180,7 @@ onMounted(() => read())
   font-weight: 650;
 }
 .number {
-  color: #5130c8;
+  color: var(--purple);
   font-weight: 800;
   min-width: 34px;
   text-align: center;

@@ -3,12 +3,13 @@
     if game.PlaceId ~= 0 or game:GetService("RunService"):IsRunning() then return end
     local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, true, true, 392, 510, 334, 500)
     widget = plugin:CreateDockWidgetPluginGuiAsync("RayroMaskQueue", info)
-    widget.Title = "Rayro · Atelier UGC"
+    widget.Title = "Rayro · UGC workshop"
     local white = Color3.fromRGB(255,255,255)
-    local ink = Color3.fromRGB(27,28,44)
-    local muted = Color3.fromRGB(92,94,122)
-    local accent = Color3.fromRGB(94,67,228)
-    local pale = Color3.fromRGB(238,236,255)
+    local background = Color3.fromRGB(25,25,34)
+    local ink = Color3.fromRGB(248,247,252)
+    local muted = Color3.fromRGB(180,178,202)
+    local accent = Color3.fromRGB(109,80,224)
+    local pale = Color3.fromRGB(48,45,69)
     local function new(class, parent, props)
         local item = Instance.new(class)
         for k, v in props do item[k] = v end
@@ -18,7 +19,7 @@
     local function rounded(target, radius)
         new("UICorner",target,{CornerRadius=UDim.new(0,radius)})
     end
-    local root = new("Frame",widget,{BackgroundColor3=white, BorderSizePixel=0, Size=UDim2.fromScale(1,1)})
+    local root = new("Frame",widget,{BackgroundColor3=background, BorderSizePixel=0, Size=UDim2.fromScale(1,1)})
     local function text(id,body,top,height,points,color,bold)
         return new("TextLabel",root,{
             Name=id, BackgroundTransparency=1, Position=UDim2.fromOffset(14,top),
@@ -27,7 +28,7 @@
             RichText=false, TextWrapped=true, TextTruncate=Enum.TextTruncate.AtEnd
         })
     end
-    text("Group","japannn   /   Face Accessory",14,24,17,accent,true)
+    text("Group","japannn   /   Face Accessory",14,24,17,ink,true)
     local choices = new("Frame",root,{
         BackgroundTransparency=1, Position=UDim2.fromOffset(16,49),Size=UDim2.new(1,-32,0,45)
     })
@@ -36,7 +37,7 @@
     for index in rows do
         local btn = new("TextButton",choices,{
             Name="Pick"..index, BackgroundColor3=pale, TextColor3=ink, Font=Enum.Font.GothamBold,
-            Text=#rows == 1 and "Sélectionner le masque" or tostring(index), TextSize=18,
+            Text=#rows == 1 and "Select mask" or tostring(index), TextSize=18,
             Position=UDim2.new((index-1)/#rows, 3, 0, 0), Size=UDim2.new(1/#rows,-6,1,0),
             AutoButtonColor=true, BorderSizePixel=0
         })
@@ -46,7 +47,7 @@
     end
     local viewport = new("ViewportFrame",root,{
         Name="Preview",Position=UDim2.new(.5,-90,0,109),Size=UDim2.fromOffset(180,180),
-        BackgroundColor3=Color3.fromRGB(244,245,251), BorderSizePixel=0,
+        BackgroundColor3=Color3.fromRGB(36,35,47), BorderSizePixel=0,
         Ambient=Color3.fromRGB(198,199,211),LightColor=Color3.fromRGB(246,242,242),
         LightDirection=Vector3.new(-.36,-.87,-.65)
     })
@@ -69,7 +70,7 @@
             else choose(1) end
         end)
     else
-        text("Sample","Modèle de référence",379,50,17,accent,true)
+        text("Sample","Template preview",379,50,17,ink,true)
     end
     local function preview(mask)
         if rendered then rendered:Destroy() rendered=nil end
@@ -90,19 +91,35 @@
             btn.BackgroundColor3=number==index and accent or pale
             btn.TextColor3=number==index and white or ink
         end
-        widget.Title=number and ("Rayro · Masque "..number.." / "..#rows) or "Rayro · Atelier UGC"
-        name.Text=mask and mask.Name or "Choisis ton masque"
-        detail.Text=number and ("N° "..number.."   ·   Texture "..rows[number].image) or "Utilise les boutons ci-dessus."
-        note.Text=message or (prepared and "Vérifie le groupe, le masque et les frais dans la fenêtre Roblox avant de confirmer." or "Essai uniquement. Aucun bouton d’envoi.")
+        widget.Title=number and ("Rayro · Mask "..number.." / "..#rows) or "Rayro · UGC workshop"
+        name.Text=mask and mask.Name or "Choose a mask"
+        detail.Text=number and ("#"..number.."   ·   Texture "..rows[number].image) or "Select a mask above."
+        note.Text=message or (prepared and "Check the group, preview and fees in the Roblox dialog before you submit." or "Preview only. Upload disabled.")
         if action then
-            action.Text=number and ("Ouvrir l’envoi du masque "..number) or "Sélectionner le premier masque"
+            action.Text=number and ("Open upload for mask "..number) or "Select first mask"
         end
         if dirty then pcall(preview,mask) end
     end
-    selected.SelectionChanged:Connect(function() refresh() end)
-    local show = toolbar:CreateButton("RayroPanel", "Afficher la sélection", "", "Panneau")
+    -- Only a single, verified file opened in a user-started private session.
+    -- Open the official dialog once. Never submit it or accept a fee here.
+    local opened = false
+    local function openSingle()
+        if opened or not prepared or #rows ~= 1 or lastNumber ~= 0 or choosing then return end
+        local number, mask = which()
+        if number ~= 1 then return end
+        opened = true
+        task.delay(0.45, function()
+            if lastNumber ~= 0 or not widget or not widget.Enabled or game.PlaceId ~= 0
+                or game:GetService("RunService"):IsRunning() then return end
+            local current, picked = which()
+            if current == number and picked == mask then submit(number,mask) end
+        end)
+    end
+    selected.SelectionChanged:Connect(function() refresh() openSingle() end)
+    local show = toolbar:CreateButton("RayroPanel", "Show selection", "", "Panel")
     show.Click:Connect(function()
         widget.Enabled=true
         refresh()
     end)
     refresh()
+    openSingle()

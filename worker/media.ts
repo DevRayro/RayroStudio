@@ -33,12 +33,12 @@ export class Media {
     const row = sql
       .exec<{ kind: string; data: ArrayBuffer }>('SELECT kind,data FROM blobs WHERE id=?', id)
       .toArray()[0]
-    check(row, 'Fichier absent de cet espace.', 404)
+    check(row, 'File missing from this space.', 404)
     if (!row.data.byteLength) {
       const parts = sql
         .exec<{ data: ArrayBuffer }>('SELECT data FROM blob_parts WHERE id=? ORDER BY n', id)
         .toArray()
-      check(parts.length, 'Fichier incomplet.', 500)
+      check(parts.length, 'Incomplete file.', 500)
       const all = new Uint8Array(parts.reduce((n, p) => n + p.data.byteLength, 0))
       for (const [index, p] of parts.entries()) all.set(new Uint8Array(p.data), index * chunk)
       row.data = all.buffer

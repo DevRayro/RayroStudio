@@ -150,7 +150,7 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
         if (i.mount.texture) asset(i.mount.texture)
       }
       if (i.mode === 'object' && !models[i.id]) {
-        check(Object.keys(models).length < 10, 'Limite le montage à dix vues 3D du catalogue.')
+        check(Object.keys(models).length < 10, 'Limit assembly to ten 3D views of the catalogue.')
         const doc = await thumbnail3d(numeric(i.id), await catalog())
         models[i.id] = doc
         sources.add('/api/3d?id=' + i.id)
@@ -158,10 +158,7 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
       }
     }
   }
-  check(
-    sources.size <= 120,
-    'Le montage utilise plus de 120 fichiers. Raccourcis-le ou exporte sur cet appareil.',
-  )
+  check(sources.size <= 120, 'The project uses more than 120 files. Shorten it or export it to this device.')
   // The profile is only used as a browser cache key by the renderer.
   return { ticket: { group: '1', film, quality: plan.quality, fps: plan.fps }, inputs: [...sources], models }
 }
@@ -173,7 +170,7 @@ export async function videoInput(
   catalog?: () => Promise<string>,
 ) {
   const name = spec.inputs[index]
-  check(name, 'Média absent du montage.', 404)
+  check(name, 'Media absent from assembly.', 404)
   if (name.startsWith('/api/file/')) {
     const id = name.slice(10)
     check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
@@ -191,6 +188,6 @@ export async function videoInput(
   if (name.startsWith('/api/part?key=')) return binary(await blob3d(name.slice('/api/part?key='.length)))
   const image = await fetch(guardCDN(name), { redirect: 'manual', signal: AbortSignal.timeout(14000) })
   const type = image.headers.get('Content-Type')?.split(';')[0] || ''
-  check(image.ok && /^image\/(png|jpe?g|webp|avif|gif)$/i.test(type), 'Aperçu Roblox indisponible.')
+  check(image.ok && /^image\/(png|jpe?g|webp|avif|gif)$/i.test(type), 'Overview Roblox not available.')
   return binary(await collect(image, 6_000_000), type)
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { originLabel } from '../shared/model'
 import { computed, ref, shallowRef, watch, nextTick } from 'vue'
 import {
   ArrowLeft,
@@ -51,14 +52,14 @@ const search = ref(''),
   compare = ref(''),
   detail = ref(!!props.initial)
 const root = ref<HTMLElement>()
-const labels = { count: 'Ventes', net: 'Net R$', buyers: 'Acheteurs' }
+const labels = { count: 'Sales', net: 'Net R$', buyers: 'Buyers' }
 const measures = ['count', 'net', 'buyers'] as const
-const names = { first: 'Première vente', created: 'Création Roblox' }
+const names = { first: 'First sale', created: 'Creation Roblox' }
 const modes = ['first', 'created'] as const
 const clock = (at?: number) =>
   at === undefined || !Number.isFinite(at)
     ? '—'
-    : new Date(at).toLocaleString('fr-FR', {
+    : new Date(at).toLocaleString('en-GB', {
         timeZone: 'UTC',
         day: 'numeric',
         month: 'short',
@@ -104,7 +105,7 @@ const reference = computed(() => peers.value.find((r) => r.id === compare.value)
 const peerValues = computed(
   () => reference.value?.trend.map((p) => p[metric.value]) ?? medianCurve(order.value.ranked, metric.value),
 )
-const peerName = computed(() => reference.value?.name || 'Médiane du classement')
+const peerName = computed(() => reference.value?.name || 'Median ranking')
 const peerValue = computed(() => peerValues.value.at(-1))
 const focusValues = computed(() => focus.value?.trend.map((p) => p[metric.value]) || [])
 const gap = computed(() => {
@@ -113,13 +114,13 @@ const gap = computed(() => {
   if (!s || b === undefined || !focus.value.rank) return undefined
   return s[metric.value] - b
 })
-const norm = (s: string) => s.toLocaleLowerCase('fr').normalize('NFD').replace(/\p{M}/gu, '')
+const norm = (s: string) => s.toLocaleLowerCase('en').normalize('NFD').replace(/\p{M}/gu, '')
 const compact = computed(() => {
   const q = norm(search.value.trim())
   return q ? list.value.filter((r) => norm(r.name + ' ' + r.id).includes(q)) : list.value
 })
 const gameName = (g: StartRow['games'][number]) =>
-  props.games[g.place]?.name || g.title || (g.place ? 'Lieu ' + g.place : 'Jeu non précisé')
+  props.games[g.place]?.name || g.title || (g.place ? 'Location ' + g.place : 'Game not specified')
 const value = (n?: number) => (n === undefined ? '—' : fmt(n, 1) + (metric.value === 'net' ? ' R$' : ''))
 function toTop() {
   void nextTick(() => {
@@ -141,7 +142,7 @@ function exportStarts() {
   const csv = launchCsv(table.value, metric.value, strict.value, gameName)
   download(
     new Blob([csv], { type: 'text/csv;charset=utf-8' }),
-    'Demarrage-' + props.pid + '-' + horizon.value + 'j-' + anchor.value + '.csv',
+    'Launch-' + props.pid + '-' + horizon.value + 'j-' + anchor.value + '.csv',
   )
 }
 watch(peers, (list) => {
@@ -149,16 +150,14 @@ watch(peers, (list) => {
 })
 </script>
 <template>
-  <Modal wide title="Démarrage des objets" @close="$emit('close')">
+  <Modal wide title="Starting objects" @close="$emit('close')">
     <div ref="root" class="launch stack">
       <div class="row between compact">
-        <small class="grow"
-          >{{ name }} · Historique entier<br />Jusqu’au {{ clock(table.through) }} UTC</small
-        >
+        <small class="grow">{{ name }} · Whole history<br />Until {{ clock(table.through) }} UTC</small>
         <button class="csv" :disabled="busy || !list.length" @click="exportStarts"><Download />CSV</button>
       </div>
       <div class="launch-controls">
-        <div role="group" aria-label="Point de départ" class="tabs">
+        <div role="group" aria-label="Starting point" class="tabs">
           <button
             v-for="k in modes"
             :key="k"
@@ -169,7 +168,7 @@ watch(peers, (list) => {
             {{ names[k] }}
           </button>
         </div>
-        <div role="group" aria-label="Durée observée" class="tabs">
+        <div role="group" aria-label="Observed duration" class="tabs">
           <button
             v-for="n in windows"
             :key="n"
@@ -180,39 +179,39 @@ watch(peers, (list) => {
             {{ n === 1 ? '24 h' : n + ' j' }}
           </button>
         </div>
-        <select aria-label="Mesure du classement" v-model="metric">
+        <select aria-label="Classification measure" v-model="metric">
           <option v-for="k in measures" :key="k" :value="k">{{ labels[k] }}</option>
         </select>
       </div>
       <div class="row between wraprow note-row">
-        <small v-if="busy" class="row"><LoaderCircle class="spin" />Vérification des mois…</small>
+        <small v-if="busy" class="row"><LoaderCircle class="spin" />Checking for months…</small>
         <small v-else-if="checkError"
-          >Vérification des mois indisponible.
-          <button class="plain" @click="confirmMonths">Réessayer</button></small
+          >Verification of months unavailable.
+          <button class="plain" @click="confirmMonths">Retry</button></small
         >
         <small v-else-if="order.ranked.length"
-          ><b>{{ fmt(order.ranked.length) }} {{ order.ranked.length === 1 ? 'classé' : 'classés' }}</b> sur
-          {{ fmt(list.length)
+          ><b>{{ fmt(order.ranked.length) }} {{ order.ranked.length === 1 ? 'classified' : 'classified' }}</b>
+          on {{ fmt(list.length)
           }}<span v-if="order.provisional">
             · {{ fmt(order.provisional) }} {{ order.provisional === 1 ? 'provisoire' : 'provisoires' }}</span
           ></small
         >
-        <small v-else>Aucun objet comparable sur cette durée.</small>
+        <small v-else>No comparable object over this period.</small>
         <label class="row"
-          ><input type="checkbox" v-model="strict" :disabled="busy" />Mois vérifiés seuls</label
+          ><input type="checkbox" v-model="strict" :disabled="busy" />Months checked alone</label
         >
       </div>
       <div class="launch-body" :class="{ details: detail }" v-if="focus">
         <div class="stack tight ranking-list">
           <label class="row search-items"
             ><Search /><input
-              placeholder="Nom ou ID d’objet"
-              aria-label="Chercher dans les démarrages"
+              placeholder="Object name or ID"
+              aria-label="Search in startups"
               v-model="search"
               type="search"
           /></label>
           <div class="row between median" v-if="order.typical !== undefined">
-            <small>Médiane · {{ labels[metric] }}</small
+            <small>Median · {{ labels[metric] }}</small
             ><b>{{ value(order.typical) }}</b>
           </div>
           <div class="results">
@@ -235,57 +234,56 @@ watch(peers, (list) => {
               <b class="score">{{ value(r.stats?.[metric]) }}</b>
               <ChevronRight class="chev" />
             </button>
-            <p v-if="!compact.length" class="muted">Aucun objet trouvé.</p>
+            <p v-if="!compact.length" class="muted">No items found.</p>
           </div>
         </div>
         <section class="start-detail stack tight">
-          <button class="plain back" @click="back"><ArrowLeft />Classement</button>
+          <button class="plain back" @click="back"><ArrowLeft />Classification</button>
           <div class="row focus-head">
             <img v-if="image(focus.id)" class="thumb" :src="image(focus.id)" alt="" /><ShoppingBag v-else />
             <div class="grow">
               <select
                 :value="focus.id"
-                aria-label="Objet à analyser"
+                aria-label="To be analysed"
                 @change="show(($event.target as HTMLSelectElement).value)"
               >
                 <option v-for="r in list" :key="r.id" :value="r.id">{{ objectName(r) }}</option>
               </select>
               <small
-                ><b v-if="focus.rank">N° {{ focus.rank }} / {{ order.ranked.length }} · </b
+                ><b v-if="focus.rank">No. {{ focus.rank }} / {{ order.ranked.length }} · </b
                 >{{ coverageLabels[focus.state] }}</small
               >
             </div>
           </div>
           <div class="row period" v-if="focus.from !== undefined">
             <small
-              >{{ anchor === 'first' ? 'Première vente observée' : 'Création Roblox'
+              >{{ anchor === 'first' ? 'First sale observed' : 'Creation Roblox'
               }}<b>{{ clock(focus.from) }} UTC</b></small
             >
             <small v-if="focus.until !== undefined"
-              >Fin des {{ horizon === 1 ? '24 h' : horizon + ' jours'
+              >End of {{ horizon === 1 ? '24 h' : horizon + ' days'
               }}<b>{{ clock(focus.until) }} UTC</b></small
             >
           </div>
           <div v-if="!focus.stats" class="note">
             <template v-if="focus.state === 'gap'"
-              >Le début de la période manque ou une journée n’est couverte par aucun relevé ni aucune
-              transaction du groupe.</template
+              >The beginning of the period is missing or a day is not covered by any group record or
+              transaction.</template
             >
             <template v-else-if="focus.state === 'unsold'"
-              >Aucune première vente connue. Choisis « Création Roblox » pour voir la période qui suit la
-              création.</template
+              >No first known sale. Choose ”Creation Roblox” to see the period after creation.</template
             >
             <template v-else-if="focus.state === 'after'"
-              >La création est postérieure aux dernières données du groupe.</template
+              >The creation is after the last data of the group.</template
             >
             <template v-else
-              >La date de création manque ou contredit les ventes. Choisis « Première vente » pour comparer
-              cet objet.</template
+              >The date of creation is missing or contradicts sales. Choose ”First sale” to compare this
+              object.</template
             >
           </div>
           <template v-else>
             <div v-if="focus.state === 'partial'" class="note">
-              Période en cours. Les totaux s’arrêtent aux données disponibles. Aucun rang pour l’instant.
+              Current period. Totals stop at available data. No rank for the moment.
             </div>
             <div class="numbers">
               <button
@@ -304,8 +302,8 @@ watch(peers, (list) => {
             </div>
             <div class="compare-line row" v-if="order.ranked.length">
               <ChartNoAxesCombined />
-              <select v-model="compare" aria-label="Comparer avec">
-                <option value="">Médiane du classement</option>
+              <select v-model="compare" aria-label="Compare with">
+                <option value="">Median ranking</option>
                 <option v-for="o in peers" :key="o.id" :value="o.id">{{ objectName(o) }}</option>
               </select>
             </div>
@@ -318,32 +316,32 @@ watch(peers, (list) => {
               :step="table.step"
               :label="peerName"
             />
-            <small v-else>La courbe apparaîtra après le premier intervalle complet.</small>
+            <small v-else>The curve will appear after the first complete interval.</small>
             <div v-if="gap !== undefined" class="delta">
               <b>{{ gap > 0 ? '+' : '' }}{{ value(gap) }}</b>
               {{
                 metric === 'count'
                   ? Math.abs(gap) > 1
-                    ? 'ventes '
-                    : 'vente '
+                    ? 'sales '
+                    : 'sale '
                   : metric === 'buyers'
                     ? Math.abs(gap) > 1
-                      ? 'acheteurs '
-                      : 'acheteur '
+                      ? 'buyers '
+                      : 'buyer '
                     : ''
-              }}par rapport à
-              {{ reference ? reference.name : 'la médiane' }}
+              }}compared with
+              {{ reference ? reference.name : 'median' }}
             </div>
             <details class="channels" open v-if="focus.stats.count" :key="focus.id">
               <summary>
                 {{
                   focus.stats.count === 1
-                    ? 'Provenance de la vente'
-                    : 'Provenance des ' + fmt(focus.stats.count) + ' ventes'
+                    ? 'Source of sale'
+                    : 'Sources for ' + fmt(focus.stats.count) + ' sales'
                 }}
               </summary>
               <div class="source" v-for="s in focus.sources" :key="s.key">
-                <span>{{ s.key }}</span><span class="share-track"
+                <span>{{ originLabel(s.key) }}</span><span class="share-track"
                   ><i :style="{ width: (s.count / focus.stats.count) * 100 + '%' }"
                 /></span>
                 <b>{{ fmt(s.count) }}</b><small>{{ fmt(s.net) }} R$</small>
@@ -362,37 +360,35 @@ watch(peers, (list) => {
               </div>
             </details>
             <small
-              >Net observé · {{ fmt(focus.stats.released) }} R$ versés et {{ fmt(focus.stats.held) }} R$ en
-              attente<span v-if="focus.stats.net !== focus.stats.released + focus.stats.held">
-                · {{ fmt(focus.stats.net - focus.stats.released - focus.stats.held) }} R$ sans statut</span
+              >Net observed · {{ fmt(focus.stats.released) }} R$ paid and {{ fmt(focus.stats.held) }} R$ on
+              hold<span v-if="focus.stats.net !== focus.stats.released + focus.stats.held">
+                · {{ fmt(focus.stats.net - focus.stats.released - focus.stats.held) }} R$ without status</span
               ></small
             >
           </template>
         </section>
       </div>
-      <p v-else class="note">Aucun objet dans le catalogue et les relevés.</p>
+      <p v-else class="note">No objects in the catalogue and readings.</p>
       <details class="method">
-        <summary>Comment les objets sont-ils comparés ?</summary>
+        <summary>How are objects compared?</summary>
         <p>
-          La création de l’objet peut précéder sa mise en vente. La première vente est celle des relevés
-          disponibles, hors annulations. La comparaison utilise tout l’historique du groupe, sans les filtres
-          du tableau de bord.
+          The creation of the object can precede its sale. The first sale is that of the available records,
+          without cancellations. The comparison uses all the history of the group, without the filters of the
+          dashboard.
         </p>
         <p>
-          Chaque objet est mesuré pendant le même nombre d’heures à partir de son propre départ. La fin est
-          exclue. Les points indiquent les cumuls à chaque intervalle terminé. La ligne verte montre la
-          médiane des objets classés à cet âge ou l’objet choisi.
+          Items are compared over the same number of hours since launch. Each point shows the running total at
+          the end of one interval. The green line shows the median at that age or the selected item.
         </p>
         <p>
-          Pour les mois vérifiés, les ventes visibles correspondent aux relevés mensuels contrôlés. Les autres
-          résultats restent provisoires, même si le groupe a des ventes chaque jour. Une journée sans données
-          ni relevé vérifié suffit à exclure l’objet du classement. Un zéro indique l’absence de vente
-          observée.
+          For the audited months, visible sales correspond to the controlled monthly statements. The other
+          results remain provisional, even if the group has sales every day. A day without verified data or
+          records is sufficient to exclude the subject matter from the classification. A zero indicates the
+          absence of observed sales.
         </p>
         <p>
-          Les acheteurs distincts nécessitent un identifiant. « Site Roblox » reste séparé de « Marketplace »
-          lorsque le relevé ne précise pas le canal. Le CSV inclut les objets hors classement sans leur donner
-          de rang.
+          Separate buyers require an ID. ”Roblox Site” remains separate from ”Marketplace” when the statement
+          does not specify the channel. The CSV includes objects out of ranking without giving them a rank.
         </p>
       </details>
     </div>
@@ -462,7 +458,7 @@ watch(peers, (list) => {
   font-weight: 600;
 }
 .note-row small {
-  color: #636878;
+  color: var(--muted);
 }
 .note-row b {
   color: var(--ink);
@@ -538,11 +534,11 @@ watch(peers, (list) => {
   margin-top: 3px;
 }
 .entry:hover {
-  background: #f8f8fb;
+  background: var(--surface);
 }
 .entry.chosen {
-  border-color: #d6ceff;
-  background: #f6f4ff;
+  border-color: #54487c;
+  background: var(--raised);
   color: var(--purple);
 }
 .rank-num {
@@ -616,9 +612,9 @@ watch(peers, (list) => {
   box-shadow: none;
 }
 .numbers .current {
-  border-color: #c8bffc;
+  border-color: #54487c;
   color: var(--purple);
-  background: #f7f5ff;
+  background: var(--raised);
 }
 .numbers small {
   font-size: 11px;
@@ -634,13 +630,13 @@ watch(peers, (list) => {
   color: var(--green);
 }
 .compare-line select {
-  color: #096952;
-  border-color: #c8e8dc;
+  color: var(--green);
+  border-color: #2e5b4e;
 }
 .delta {
   padding: 9px 11px;
   background: var(--light);
-  color: #4d37bc;
+  color: var(--purple);
   border-radius: 10px;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -678,7 +674,7 @@ summary {
 }
 .share-track i {
   display: block;
-  background: var(--purple);
+  background: var(--accent);
   height: 6px;
   border-radius: inherit;
 }

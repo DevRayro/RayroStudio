@@ -25,8 +25,8 @@ test('monthly view always starts on a Monday and displays each day exactly once 
   expect(monthGrid('2028-02')).toContain('2028-02-29')
   expect(adjacentMonth('2027-01-31', -1)).toBe('2026-12')
   expect(adjacentMonth('2026-12-31', 1)).toBe('2027-01')
-  expect(calendarDay('2027-01-01')).toBe('vendredi 1 janvier 2027')
-  expect(calendarMonth('2026-12')).toBe('décembre 2026')
+  expect(calendarDay('2027-01-01')).toBe('Friday, 1 January 2027')
+  expect(calendarMonth('2026-12')).toBe('December 2026')
 })
 test('real instants are grouped and ordered independently of the phone time zone', () => {
   const rows = [

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { originLabel } from '../shared/model'
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   Download,
@@ -49,18 +50,18 @@ const detail = computed(() =>
 const stats = computed(() => detail.value.stats)
 const list = computed(() => detail.value[focus.value])
 const columns = [
-  ['follow', 'Achats suivants'],
-  ['origins', 'Premier objet'],
-  ['channels', 'Provenance'],
+  ['follow', 'Subsequent acquisitions'],
+  ['origins', 'First object'],
+  ['channels', 'Source'],
 ] as const
 const name = (m: string) =>
   m
-    ? new Date(m + '-01T00:00:00Z').toLocaleDateString('fr-FR', {
+    ? new Date(m + '-01T00:00:00Z').toLocaleDateString('en-GB', {
         month: 'short',
         year: 'numeric',
         timeZone: 'UTC',
       })
-    : 'Tous les mois'
+    : 'Every month'
 const horizon = (d: number) => (d === 1 ? '24 h' : d + ' j')
 const ratio = (s: Slice) => (s.ratio === undefined ? '—' : fmt(s.ratio, 2) + ' %')
 const label = (s: Slice) =>
@@ -73,8 +74,8 @@ function score(s: Slice) {
 }
 function describe(s: Slice) {
   return !s.mature
-    ? 'Suivi trop court'
-    : fmt(s.again) + ' sur ' + fmt(s.mature) + ' acheteurs · ' + ratio(s) + ' · ' + fmt(s.net) + ' R$'
+    ? 'Too short follow-up'
+    : fmt(s.again) + ' of ' + fmt(s.mature) + ' buyers · ' + ratio(s) + ' · ' + fmt(s.net) + ' R$'
 }
 async function pick(m: string, n: Horizon) {
   month.value = m
@@ -95,7 +96,7 @@ function back() {
 function exportWindows() {
   download(
     new Blob([loyaltyCsv(table.value.periods, props.through)], { type: 'text/csv;charset=utf-8' }),
-    'Fidelite-' + props.group + '.csv',
+    'Loyalty-' + props.group + '.csv',
   )
 }
 function imageFor(x: { item: string }) {
@@ -103,8 +104,9 @@ function imageFor(x: { item: string }) {
 }
 function labelFor(x: { item: string; name: string }) {
   if (focus.value !== 'channels') return x.name
-  if (/^\d+$/.test(x.item)) return props.games[x.item]?.name || (x.name !== 'Jeu' ? x.name : 'Lieu ' + x.item)
-  return x.item === 'Autre' ? 'Non précisée' : x.item
+  if (/^\d+$/.test(x.item))
+    return props.games[x.item]?.name || (x.name !== 'Jeu' ? x.name : 'Location ' + x.item)
+  return originLabel(x.item)
 }
 watch(table, () => {
   month.value = ''
@@ -117,27 +119,25 @@ watch([days, month, focus], () => (limit.value = 6))
     <section class="card pad stack tight">
       <div class="row between wraprow">
         <div>
-          <h2>Combien d’acheteurs reviennent ?</h2>
+          <h2>How many buyers are coming back?</h2>
           <p>
-            Les filtres portent sur le premier achat observé. Les achats suivants couvrent tout le groupe,
-            même après la période choisie.
+            The filters cover the first observed purchase. The following purchases cover the entire group,
+            even after the chosen period.
           </p>
         </div>
-        <button @click="exportWindows" :disabled="!table.periods.length">
-          <Download />Exporter le suivi
-        </button>
+        <button @click="exportWindows" :disabled="!table.periods.length"><Download />Export tracking</button>
       </div>
       <div v-if="!table.buyers.length" class="empty">
-        <Users />Aucun premier achat identifiable dans cette sélection.
+        <Users />No first identifiable purchase in this selection.
       </div>
       <template v-else>
         <div class="row between wraprow metricsTop">
-          <label class="sr-only" for="first-month">Mois du premier achat</label>
-          <select id="first-month" v-model="month" aria-label="Mois du premier achat">
-            <option value="">Tous les mois</option>
+          <label class="sr-only" for="first-month">Month of first purchase</label>
+          <select id="first-month" v-model="month" aria-label="Month of first purchase">
+            <option value="">Every month</option>
             <option v-for="p in table.periods" :key="p.month" :value="p.month">{{ name(p.month) }}</option>
           </select>
-          <div class="periods" role="group" aria-label="Durée du suivi">
+          <div class="periods" role="group" aria-label="Duration of follow-up">
             <button v-for="n in windows" :key="n" :aria-pressed="days === n" @click="days = n">
               {{ horizon(n) }}
             </button>
@@ -145,36 +145,36 @@ watch([days, month, focus], () => (limit.value = 6))
         </div>
         <div class="stats">
           <div>
-            <small>Suivi complet</small><b class="num">{{ fmt(stats.mature) }}</b
-            ><small>sur {{ fmt(stats.buyers) }} acheteurs</small>
+            <small>Full monitoring</small><b class="num">{{ fmt(stats.mature) }}</b
+            ><small>on {{ fmt(stats.buyers) }} buyers</small>
           </div>
           <div class="primaryMetric">
-            <small>Nouvel achat</small><b class="num">{{ ratio(stats) }}</b
-            ><small>{{ fmt(stats.again) }} acheteur{{ stats.again === 1 ? '' : 's' }}</small>
+            <small>New purchase</small><b class="num">{{ ratio(stats) }}</b
+            ><small>{{ fmt(stats.again) }} buyer{{ stats.again === 1 ? '' : 's' }}</small>
           </div>
           <div>
-            <small>Net des rachats</small><b class="num">{{ stats.mature ? fmt(stats.net) + ' R$' : '—' }}</b
-            ><small>{{ fmt(stats.count) }} vente{{ stats.count === 1 ? '' : 's' }}</small>
+            <small>Net repeat purchases</small
+            ><b class="num">{{ stats.mature ? fmt(stats.net) + ' R$' : '—' }}</b
+            ><small>{{ fmt(stats.count) }} sale{{ stats.count === 1 ? '' : 's' }}</small>
           </div>
           <div>
-            <small>Délai médian</small><b class="num">{{ delayLabel(stats.median) }}</b
-            ><small>jusqu’au 2ᵉ achat</small>
+            <small>Median time</small><b class="num">{{ delayLabel(stats.median) }}</b
+            ><small>until 2nd purchase</small>
           </div>
         </div>
         <p role="status" v-if="!stats.mature" class="explain">
-          Aucun acheteur n’a encore {{ horizon(days) }} de suivi. Choisis un délai plus court ou élargis la
-          période.
+          No buyer yet {{ horizon(days) }} Select a shorter or longer period of time.
         </p>
         <p role="status" v-else class="explain">
-          {{ fmt(stats.buyers - stats.mature) }} acheteur{{
-            stats.buyers - stats.mature === 1 ? ' écarté' : 's écartés'
+          {{ fmt(stats.buyers - stats.mature) }} buyer{{
+            stats.buyers - stats.mature === 1 ? ' rejected' : 's removed'
           }}
-          faute de recul jusqu’au
-          {{ new Date(through).toLocaleDateString('fr-FR', { timeZone: 'UTC' }) }}.<template
+          in the absence of any setback to
+          {{ new Date(through).toLocaleDateString('en-GB', { timeZone: 'UTC' }) }}.<template
             v-if="days > 1 && stats.again"
           >
-            Parmi les {{ fmt(stats.again) }} qui ont racheté, {{ fmt(stats.afterDay) }} ont passé au moins une
-            commande 24 h ou plus après la première.</template
+            Among the {{ fmt(stats.again) }} who have redeemed, {{ fmt(stats.afterDay) }} placed at least one
+            order 24 hours or more after the first one.</template
           >
         </p>
       </template>
@@ -182,20 +182,20 @@ watch([days, month, focus], () => (limit.value = 6))
     <div v-if="table.periods.length" class="both">
       <section class="card pad stack">
         <div class="row between wraprow switches">
-          <h2>Par mois d’arrivée</h2>
-          <select v-model="mode" aria-label="Mesure de fidélité">
-            <option value="rate">Taux de rachat</option>
-            <option value="count">Acheteurs revenus</option>
-            <option value="net">Net des rachats (R$)</option>
+          <h2>Per month of arrival</h2>
+          <select v-model="mode" aria-label="Loyalty measure">
+            <option value="rate">Redemption rate</option>
+            <option value="count">Purchasers</option>
+            <option value="net">Net repeat purchases (R$)</option>
           </select>
         </div>
         <div class="matrix" ref="grid">
           <div class="cells labels">
-            <small>1ᵉʳ achat</small><b v-for="n in windows" :key="n">{{ horizon(n) }}</b>
+            <small>1st purchase</small><b v-for="n in windows" :key="n">{{ horizon(n) }}</b>
           </div>
           <div class="cells" v-for="r in table.periods" :key="r.month">
             <span
-              >{{ name(r.month) }}<small>{{ fmt(r.points.get(1)!.buyers) }} achet.</small></span
+              >{{ name(r.month) }}<small>{{ fmt(r.points.get(1)!.buyers) }} buyers</small></span
             >
             <button
               v-for="[n, s] in r.points"
@@ -218,10 +218,10 @@ watch([days, month, focus], () => (limit.value = 6))
           </div>
         </div>
         <small
-          >Sélectionne une case pour afficher son détail. Un tiret indique un suivi incomplet pour tout le
-          mois. Les colonnes sont cumulatives et ne s’additionnent pas.</small
+          >Select a box to display its detail. A dash indicates an incomplete follow-up for the entire month.
+          The columns are cumulative and do not add up.</small
         >
-        <button v-if="month" class="plain" @click="month = ''"><RotateCcw />Revenir à tous les mois</button>
+        <button v-if="month" class="plain" @click="month = ''"><RotateCcw />Return to monthly</button>
       </section>
       <section
         class="card pad stack tight breakdown"
@@ -231,47 +231,47 @@ watch([days, month, focus], () => (limit.value = 6))
       >
         <div class="row between wraprow">
           <h2 id="loyalty-title">{{ name(month) }} · {{ horizon(days) }}</h2>
-          <span class="tag">{{ fmt(stats.again) }} sur {{ fmt(stats.mature) }}</span>
+          <span class="tag">{{ fmt(stats.again) }} on {{ fmt(stats.mature) }}</span>
         </div>
         <p v-if="stats.mature" class="summary" role="status">
-          {{ ratio(stats) }} de rachat · {{ fmt(stats.net) }} R$
-          <template v-if="stats.median !== undefined"> · Médiane {{ delayLabel(stats.median) }}</template>
+          {{ ratio(stats) }} repeat purchase · {{ fmt(stats.net) }} R$
+          <template v-if="stats.median !== undefined"> · Median {{ delayLabel(stats.median) }}</template>
         </p>
-        <p v-else role="status">Suivi trop court pour calculer ce taux.</p>
-        <button class="back plain" @click="back"><RotateCcw />Revenir au tableau</button>
-        <div class="categories" role="group" aria-label="Détail des rachats">
+        <p v-else role="status">Follow-up too short to calculate this rate.</p>
+        <button class="back plain" @click="back"><RotateCcw />Return to table</button>
+        <div class="categories" role="group" aria-label="Details of repeat purchases">
           <button v-for="d in columns" :key="d[0]" :aria-pressed="focus === d[0]" @click="focus = d[0]">
             {{ d[1] }}
           </button>
         </div>
         <p v-if="focus === 'origins'">
-          Premier objet des acheteurs revenus. Les achats initiaux simultanés de plusieurs objets sont exclus
-          de ce classement.
+          The first object of the returned buyers. The simultaneous initial purchases of several objects are
+          excluded from this classification.
         </p>
         <p v-else>
           {{
             focus === 'channels'
-              ? 'Canaux et lieux des achats suivants.'
-              : 'Objets achetés après le premier achat.'
+              ? 'Channels and locations of subsequent purchases.'
+              : 'Items purchased after the first purchase.'
           }}
-          Un acheteur peut apparaître dans plusieurs lignes.
+          A buyer may appear in several lines.
         </p>
-        <small v-if="!list.length" class="empty">Aucun rachat mesurable sur cette durée.</small>
+        <small v-if="!list.length" class="empty">No measurable repeat purchase over this period.</small>
         <div v-for="x in list.slice(0, limit)" :key="x.item" class="row entry">
           <img v-if="imageFor(x)" :src="imageFor(x)" alt="" class="thumb" loading="lazy" />
           <div v-else class="thumb emptyIcon"><Gamepad2 v-if="focus === 'channels'" /><Picture v-else /></div>
           <div class="grow">
             <b :title="labelFor(x)" class="truncate">{{ labelFor(x) }}</b>
             <small
-              >{{ fmt(x.buyers) }} acheteur{{ x.buyers !== 1 ? 's' : ''
+              >{{ fmt(x.buyers) }} buyer{{ x.buyers !== 1 ? 's' : ''
               }}<template v-if="focus !== 'origins'">
-                · {{ fmt(x.count) }} achat{{ x.count !== 1 ? 's' : '' }}</template
+                · {{ fmt(x.count) }} purchase{{ x.count !== 1 ? 's' : '' }}</template
               ></small
             >
           </div>
           <button
             class="plain"
-            :aria-label="'Analyser le premier objet · ' + x.name"
+            :aria-label="'Analyze the first object · ' + x.name"
             v-if="focus === 'origins'"
             @click="emit('item', x.item)"
           >
@@ -279,27 +279,25 @@ watch([days, month, focus], () => (limit.value = 6))
           </button>
           <strong v-else>{{ fmt(x.net) }} R$</strong>
         </div>
-        <button v-if="list.length > limit" @click="limit += 8">Voir plus<ArrowRight /></button>
+        <button v-if="list.length > limit" @click="limit += 8">See more<ArrowRight /></button>
       </section>
     </div>
     <details class="card pad math">
-      <summary><CircleHelp /> Comment lire ces chiffres ?</summary>
+      <summary><CircleHelp /> How do I read these numbers?</summary>
       <p>
-        Le suivi commence au premier achat non annulé d’un acheteur dans l’historique importé. Des mois
-        manquants peuvent masquer des achats antérieurs. Si deux transactions ont exactement la même heure au
-        millième de seconde, elles forment un seul point de départ.
+        Follow-up begins with the first unannounced purchase of a buyer in the imported history. Missing
+        months may mask previous purchases. If two transactions have exactly the same time in the thousandth
+        of a second, they form a single starting point.
       </p>
       <p>
-        Seuls les acheteurs qui ont toute la durée de suivi jusqu’à la dernière transaction importée entrent
-        dans le taux. Pour chaque délai, le nombre d’acheteurs ayant racheté est divisé par le nombre
-        d’acheteurs observables sur cette durée. Le délai médian concerne ceux qui ont racheté.
+        Only buyers who have the entire duration of follow-up until the last imported transaction enter into
+        the rate. For each period, the number of purchasers who bought up is divided by the number of
+        observable purchasers over that period. The median period concerns those who bought up.
       </p>
       <p>
-        Les montants excluent la première commande et les annulations. Ils comprennent les Robux en attente.
-        Toutes les périodes sont en UTC. {{ fmt(table.excluded) }} transaction{{
-          table.excluded === 1 ? ' exclue' : 's exclues'
-        }}
-        dans la sélection faute d’identifiant d’acheteur. Les exports contiennent uniquement des totaux.
+        The amounts exclude the first order and cancellations. They include the Robux on hold. All periods are
+        UTC. {{ fmt(table.excluded) }} transaction{{ table.excluded === 1 ? ' exclue' : 's excluded' }}
+        in the selection for lack of buyer ID. Exports only contain totals.
       </p>
     </details>
   </div>
@@ -346,9 +344,9 @@ watch([days, month, focus], () => (limit.value = 6))
 }
 .periods [aria-pressed='true'],
 .categories [aria-pressed='true'] {
-  background: white;
+  background: var(--surface);
   color: var(--purple);
-  box-shadow: 0 1px 5px #18183611;
+  box-shadow: 0 1px 5px #00000033;
 }
 .stats {
   display: grid;
@@ -374,7 +372,7 @@ watch([days, month, focus], () => (limit.value = 6))
 }
 .explain {
   padding: 9px 12px;
-  border-left: 3px solid #ccc2fd;
+  border-left: 3px solid #54487c;
 }
 .both {
   display: grid;
