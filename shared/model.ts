@@ -167,6 +167,8 @@ export type Job = {
   autoArchive?: boolean
   automatic?: boolean
   nextCheck?: number
+  matchAttempts?: number
+  awaitingReview?: boolean
   readyAt?: number
   unsafeRetry?: boolean
   submittedAt?: number

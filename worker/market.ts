@@ -63,6 +63,19 @@ export function parseListing(raw: any, group: string): Listing {
     canRelease,
   }
 }
+export async function checkMarketplace(group: string, key: string) {
+  // A read probe cannot prove Roblox will accept the later paid request.
+  const result = await read('items/by-creator?assetType=42&groupId=' + numeric(group) + '&limit=10', key)
+  check(Array.isArray(result.items), 'Could not verify access to this group.')
+}
+export async function previewFee(key: string) {
+  const x = await read(
+    'collectibles/publishing-fees/preview?AssetType=42&Quantity=0&PublishingType=2&IsFree=false',
+    key,
+  )
+  check(amount(x?.publishingFeeInRobux) && x.publishingFeeType === 2, 'The publishing fee is unavailable.')
+  return x.publishingFeeInRobux as number
+}
 export async function listCreator(group: string, key: string) {
   const res = await read('items/by-creator?assetType=42&groupId=' + numeric(group) + '&limit=30', key)
   check(Array.isArray(res.items), 'Could not read the list of items.')

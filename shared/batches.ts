@@ -10,6 +10,7 @@ export type BatchRow = {
   due?: number
 }
 export type MaskBatch = {
+  autoSale?: import('./release').UseAutoSale
   id: string
   profile: string
   place: string

@@ -15,9 +15,9 @@ const selected = computed(
     <div class="row heading-match">
       <img class="thumb" :src="fileUrl(selected.file)" alt="" />
       <div class="meta">
-        <b><Check v-if="use" />{{ use ? 'Reused image' : 'Texture already known' }}</b>
+        <b><Check v-if="use" />{{ use ? 'Using existing image' : 'Matching texture found' }}</b>
         <span>{{ selected.name }}</span>
-        <small v-if="matches.length === 1 || use">Image Roblox · {{ selected.image }}</small>
+        <small v-if="matches.length === 1 || use">Roblox image · {{ selected.image }}</small>
       </div>
     </div>
     <select
@@ -32,9 +32,9 @@ const selected = computed(
     </select>
     <div class="action">
       <small v-if="use">The mask will use this texture ID. No new PNG will be sent to Roblox.</small>
-      <small v-else>Same pixels. You can keep the existing ID to avoid a new sending of the image.</small>
+      <small v-else>Reuse this exact image to skip the PNG upload.</small>
       <button v-if="use" type="button" class="plain" :disabled="disabled" @click="use = ''">
-        <Undo2 />Keep the new PNG
+        <Undo2 />Upload a new PNG
       </button>
       <button v-else type="button" :disabled="disabled" @click="use = selected.image">
         <CopyCheck />Reuse image

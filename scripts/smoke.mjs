@@ -1,4 +1,5 @@
 // Read-only browser checks. Save requests are intercepted in an isolated browser context.
+import { checkUGC } from './ugc-smoke.mjs'
 import { chromium, webkit } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -166,10 +167,11 @@ for (const engine of [chromium, webkit]) {
     await page.getByTitle('Play', { exact: true }).waitFor()
     assert.equal(Number(await seek.inputValue()), 1.6)
     assert.equal(await page.locator('.stage .warn').count(), 0)
+    await checkUGC(page, host)
     assert.deepEqual(errors, [])
     console.log(
       engine.name(),
-      '· 3 R6, rotation, intro, code, agrandissement, suppression, annulation et lecture ralentie vérifiés.',
+      '· 3 R6, rotation, intro, code, agrandissement, suppression, annulation et lecture ralentie vérifiés. Préparation et vente UGC simulées.',
     )
   } finally {
     await page.request.post(host + '/api/logout', { headers, data: {}, maxRedirects: 0 }).catch(() => {})

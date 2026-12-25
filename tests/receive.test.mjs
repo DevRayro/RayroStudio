@@ -169,7 +169,17 @@ test('CSV, ZIP and JSON go only to the sales review route and cannot be shared w
 test('only allow the dedicated profile and fixed notification destinations, never user-supplied text or URLs', async () => {
   const waitUntil = vi.fn(),
     close = vi.fn()
-  for (const kind of ['ready', 'archived', 'error', 'desktop', 'desktopError', 'video', 'videoError']) {
+  for (const kind of [
+    'ready',
+    'archived',
+    'onSale',
+    'saleError',
+    'error',
+    'desktop',
+    'desktopError',
+    'video',
+    'videoError',
+  ]) {
     const message = { kind, group: '138785748' }
     events.push({
       data: { json: () => ({ ...message, name: 'Confidentiel', url: 'https://outside.test' }) },

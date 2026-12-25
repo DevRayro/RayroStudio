@@ -6,7 +6,7 @@ import { cframe } from '../app/skeleton'
 import { outfit } from '../app/film'
 import { normalizeHex, studioStops, studios, showcaseTurn } from '../shared/stage'
 import { divideShot, motionTime } from '../shared/motion'
-import { canSend, planSale, checkRelease } from '../worker/release'
+import { authorizedFee, canSend, planSale, checkRelease } from '../worker/release'
 import { saleDeadline } from '../shared/release'
 import type { Job } from '../shared/model'
 import * as market from '../worker/market'
@@ -149,6 +149,31 @@ describe('sale authorization', () => {
     j.sale = await planSale(j.sale, now, 3, false)
     expect(j.sale.state).toBe('review')
     expect(saleDeadline(j)).toBeUndefined()
+  })
+  it('limits per-mask fees and never upgrades a missing date to an immediate sale', async () => {
+    const j = job()
+    const sale = j.sale!
+    expect(authorizedFee(sale, 99)).toBe(false)
+    sale.rule = 'approved on this device'
+    sale.until = now + 120000
+    sale.start = null
+    expect(authorizedFee(sale, 99)).toBe(true)
+    expect(authorizedFee(sale, 100)).toBe(true)
+    expect(authorizedFee(sale, 101)).toBe(false)
+    expect(authorizedFee(sale, -1)).toBe(false)
+    expect(canSend(j, 3, now)).toBe(true)
+    expect(canSend(j, 3, sale.until)).toBe(false)
+    expect(saleDeadline({ ...j, step: 'ready' })).toBe(sale.until)
+    delete sale.until
+    expect(canSend(j, 3, now)).toBe(false)
+    const input = { price: 90, regional: true }
+    await expect(planSale(input, now, 3, false)).rejects.toThrow()
+    await expect(planSale({ ...input, start: null }, now, 3, false)).resolves.toEqual({
+      ...input,
+      start: null,
+      state: 'review',
+    })
+    expect(saleDeadline({ ...j, sale: { ...sale, state: 'accepted', checkAt: 123 } })).toBe(123)
   })
   it('refuses a fee mismatch and ignores pending moderation without calling the paid endpoint', async () => {
     try {

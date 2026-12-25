@@ -24,7 +24,8 @@ import {
   type MaskBatch,
   type StepTime,
 } from '../shared/batches'
-import type { Job, Profile } from '../shared/model'
+import type { AutoSale } from '../shared/release'
+import { MAX_STUDIO_MASKS, type Job, type Profile } from '../shared/model'
 import { api, file } from './state'
 import { png } from './mesh'
 import Viewer from './Viewer.vue'
@@ -48,13 +49,15 @@ type Row = {
 }
 const props = defineProps<{
   profile: Profile
+  rule?: AutoSale | null
+  studio?: boolean
   initial: File[]
   description: string
   autoArchive: boolean
   resume?: SavedSeries
   cache: ReturnType<typeof useLocalCopies<SeriesDraft>>
 }>()
-const emit = defineEmits<{ close: []; done: [jobs: Job[], received?: boolean] }>()
+const emit = defineEmits<{ close: []; done: [jobs: Job[], received?: boolean, openStudio?: boolean] }>()
 const id = props.resume?.doc.id || crypto.randomUUID()
 const rows = ref<Row[]>([])
 const current = ref(0)
@@ -68,8 +71,15 @@ const busy = computed(() => !!progress.value)
 const error = ref('')
 const issues = ref<string[]>([])
 const step = ref<StepTime>('day')
-const mode = ref<'draft' | 'now' | 'later'>('later')
+const mode = ref<'draft' | 'now' | 'later'>('now')
 const autoArchive = ref(props.autoArchive)
+const useRule = ref(!props.resume)
+const launch = ref(!props.resume)
+const eligible = computed(
+  () =>
+    !!props.rule && props.rule.remaining >= rows.value.length && autoArchive.value && mode.value !== 'draft',
+)
+const canOpen = computed(() => props.studio && mode.value === 'now' && rows.value.length <= MAX_STUDIO_MASKS)
 const zone = ref(props.profile.timeZone || deviceZone())
 const initialDate = ref(localInput(Date.now() + 3600000, zone.value))
 const second = ref(false)
@@ -238,7 +248,7 @@ async function add(files: File[]) {
   error.value = ''
   issues.value = []
   if (files.length + rows.value.length > batchLimit) {
-    error.value = 'Selected up to ' + batchLimit + ' images per series.'
+    error.value = 'Select up to ' + batchLimit + ' images per batch.'
     return
   }
   const saved = knownImages(props.profile.id)
@@ -323,6 +333,8 @@ function validDates() {
 async function submit() {
   if (busy.value || !review.value || problem.value) return
   error.value = ''
+  const before = interruptions
+  const direct = !stored.value && canOpen.value && launch.value
   try {
     if (!stored.value) {
       validDates()
@@ -340,6 +352,8 @@ async function submit() {
         universe: props.profile.universe,
         draft: mode.value === 'draft',
         autoArchive: autoArchive.value,
+        autoSale:
+          eligible.value && useRule.value && props.rule ? { id: props.rule.id, start: null } : undefined,
         items: rows.value.map((r, i) => ({
           id: r.id,
           name: r.name.trim(),
@@ -363,7 +377,7 @@ async function submit() {
       throw Error('Verification of incomplete series.')
     recording = false
     props.cache.clear()
-    if (alive) emit('done', result)
+    if (alive) emit('done', result, false, direct && before === interruptions && !document.hidden)
   } catch (e) {
     const status = (e as Error & { status?: number }).status
     // A media id can outlive a file if an unlinked, old upload was cleaned up.
@@ -380,8 +394,17 @@ async function submit() {
     progress.value = ''
   }
 }
-onMounted(() => (props.resume ? void recover(props.resume) : void add(props.initial)))
+let interruptions = 0
+function interrupted() {
+  if (document.hidden) interruptions++
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', interrupted)
+  if (props.resume) void recover(props.resume)
+  else void add(props.initial)
+})
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', interrupted)
   alive = false
   rows.value.forEach((r) => URL.revokeObjectURL(r.url))
 })
@@ -587,17 +610,29 @@ onBeforeUnmount(() => {
             ><input type="checkbox" v-model="autoArchive" :disabled="blocked" />Archive in old after checking
             the listing</label
           >
+          <label v-if="canOpen" class="row">
+            <input type="checkbox" v-model="launch" :disabled="blocked" />Open all in one Studio session when
+            ready (up to 24 min)
+          </label>
+          <label v-if="eligible && rule && !stored" class="row">
+            <input type="checkbox" v-model="useRule" :disabled="blocked" />Auto-sale after approval ·
+            {{ rule.price }} R$ each · fees up to {{ rows.length * rule.maxFee }} R$ total
+          </label>
+          <small v-else-if="stored?.autoSale">The saved request includes auto-sale.</small>
+          <small v-else-if="rule && mode !== 'draft' && !eligible"
+            >Auto-sale unavailable. Check your remaining slots and automatic archiving.</small
+          >
           <div class="note" v-if="mode === 'draft'">
-            The textures stay in Rayro. You can program the whole series or each draft separately.
+            Textures stay in Rayro. Schedule the whole batch or individual drafts later.
           </div>
           <div class="note" v-else>
             <b
-              >{{ rows.length - reused }} new{{ rows.length - reused > 1 ? 'x' : '' }} PNG ·
-              {{ reused }} image{{ reused > 1 ? 's' : '' }} reused{{ reused > 1 ? 's' : '' }}</b
+              >{{ rows.length - reused }} new PNG{{ rows.length - reused === 1 ? '' : 's' }} ·
+              {{ reused }} existing image{{ reused === 1 ? '' : 's' }}</b
             >
             <p>
-              Rayro will prepare copies in UGC, even if your Mac is off. Submission to Marketplace and fees
-              are valid in Studio.
+              Rayro prepares the masks in the cloud. Confirm each upload and its separate fee in Studio.
+              {{ canOpen && launch ? 'Keep this tab visible for Studio to open.' : '' }}
             </p>
           </div>
         </div>
@@ -609,11 +644,9 @@ onBeforeUnmount(() => {
             @click="switchReuse"
             :disabled="blocked"
           >
-            <template v-if="automatic.length">Cancel Group Reuse</template>
+            <template v-if="automatic.length">Upload all as new PNGs</template>
             <template v-else
-              >Reuse {{ proposals.length }} image{{ proposals.length > 1 ? 's' : '' }} Recognized{{
-                proposals.length > 1 ? 's' : ''
-              }}</template
+              >Reuse {{ proposals.length }} matching image{{ proposals.length === 1 ? '' : 's' }}</template
             >
           </button>
           <div class="review">
@@ -622,15 +655,15 @@ onBeforeUnmount(() => {
               <div class="grow truncate">
                 <b>{{ r.name }}</b><small>{{
                   mode === 'draft'
-                    ? 'Without sending Roblox'
+                    ? 'Saved in Rayro only'
                     : mode === 'now'
                       ? 'As soon as possible'
                       : Number.isFinite(due[i])
                         ? zoneStamp(due[i]!, zone, true)
                         : 'Check the date'
                 }}</small>
-                <small v-if="r.reuse">Re-used image · {{ r.reuse }}</small>
-                <small v-else-if="r.matches.length">Already known · new PNG</small>
+                <small v-if="r.reuse">Existing image · {{ r.reuse }}</small>
+                <small v-else-if="r.matches.length">Match found · uploading a new PNG</small>
               </div>
             </div>
           </div>

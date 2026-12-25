@@ -48,7 +48,13 @@ import StudioAim from './StudioAim.vue'
 import { MAX_STUDIO_MASKS, MESH, type Job, type Profile } from '../shared/model'
 
 import { desktop, type Status } from './studioStatus'
-const props = defineProps<{ profile: Profile; item: string; jobs: Job[]; direct?: boolean }>()
+const props = defineProps<{
+  profile: Profile
+  item: string
+  jobs: Job[]
+  direct?: boolean
+  more?: string[]
+}>()
 const stages = {
   files: 'Secure transfer of mask',
   waiting: 'Opening the private session',
@@ -81,7 +87,7 @@ const zoom = ref(1),
 const choice = ref(props.item)
 const item = computed(() => info.value?.item || choice.value)
 const job = computed(() => props.jobs.find((j) => j.id === item.value))
-const additional = ref<string[]>([])
+const additional = ref<string[]>(props.direct ? [...(props.more || [])] : [])
 const number = ref(0)
 const detected = ref(0)
 const batch = computed(() => info.value?.items || [item.value, ...additional.value])
@@ -97,6 +103,7 @@ const eligible = computed(() =>
       j.place === props.profile.place &&
       j.universe === props.profile.universe &&
       j.step === 'ready' &&
+      !j.awaitingReview &&
       !j.marketId &&
       j.verifiedVersion &&
       j.inspection?.bytes &&
@@ -640,8 +647,8 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('online', visibility)
   window.addEventListener('offline', visibility)
-  // Only an explicit tap on a prepared mask's own launch button starts it.
-  // A notification, refresh, re-entry or opening the options never does.
+  // A direct launch comes from this tab's explicit prepare-and-open
+  // or launch action. Notifications and restores only show options.
   const requested = props.direct && props.item !== 'template' ? props.item : ''
   void refresh().then(() => {
     if (
@@ -651,6 +658,8 @@ onMounted(() => {
       dlg.value?.open &&
       !trouble.value &&
       requested === item.value &&
+      additional.value.length === (props.more?.length || 0) &&
+      additional.value.every((id, i) => id === props.more?.[i] && eligible.value.some((j) => j.id === id)) &&
       canStart.value
     )
       void start()

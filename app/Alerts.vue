@@ -192,7 +192,8 @@ onUnmounted(() => {
           >For <strong>{{ group.name }}</strong> on this device, even if you closed Rayro.</small
         >
         <label class="row">
-          <Box /><span class="grow">UGC masks<small>Ready to submit, archived or audit</small></span
+          <Box /><span class="grow"
+            >UGC masks<small>Ready to submit, archived, on sale or needs review</small></span
           ><input type="checkbox" v-model="choices.masks" :disabled="busy" />
         </label>
         <label class="row" v-if="isDesktop">

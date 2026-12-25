@@ -105,12 +105,14 @@ self.addEventListener('message', (evt) => {
 // text, link, person, project name, product identifier or thumbnail is used.
 const notifications = {
   ready: 'Masks are ready to submit in Studio.',
-  archived: 'Archiving completed in UGC Square.',
+  archived: 'A mask was archived in your UGC place.',
+  onSale: 'Roblox confirmed your mask is on sale.',
+  saleError: 'Check the sale status in your UGC queue.',
   error: 'A UGC preparation requires your attention.',
   video: 'An MP4 is available for 24 hours in My Exports.',
   videoError: 'An MP4 export requires your attention.',
-  desktop: 'Your Studio session is ready. Take it back to this device.',
-  desktopError: 'Studio couldn’t start. Opens Remote Studio to try again.',
+  desktop: 'Your Studio session is ready on this device.',
+  desktopError: 'Studio couldn’t start. Open Remote Studio to try again.',
 }
 function safeNotice(data) {
   return typeof data?.kind === 'string' &&

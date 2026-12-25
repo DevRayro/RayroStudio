@@ -1,5 +1,12 @@
-import { saleDeadline, type SalePlan } from '../shared/release'
-import { canSend, planSale, checkRelease as checkSaleRelease } from './release'
+import { saleDeadline, saleCutoff, type AutoSale, type UseAutoSale, type SalePlan } from '../shared/release'
+import {
+  allocateSales,
+  makeAutoSale,
+  authorizedFee,
+  canSend,
+  planSale,
+  checkRelease as checkSaleRelease,
+} from './release'
 import { isZone } from '../shared/time'
 import { costLedger } from './costLedger'
 import { mediaSpace, contentKey, reuseMedia } from './space'
@@ -20,7 +27,17 @@ import {
   type RemoteResult,
 } from './desktop'
 import type { Order, Receipt } from '../shared/market'
-import { asProduct, estimate, fresh, listCreator, quote, readListing, submitOrder } from './market'
+import {
+  checkMarketplace,
+  previewFee,
+  asProduct,
+  estimate,
+  fresh,
+  listCreator,
+  quote,
+  readListing,
+  submitOrder,
+} from './market'
 import { archiveReady, runnable, terminal, candidate, matchingName, waitForId } from './queue'
 import {
   delayForReadback,
@@ -45,6 +62,7 @@ import {
   storedTexture,
   editableJob,
   type Profile,
+  type Product,
   type Sale,
   type Job,
   type Step,
@@ -63,6 +81,7 @@ import {
   numeric,
   Fault,
   groupInfo,
+  remote,
   catalogue,
   product,
   games,
@@ -95,6 +114,14 @@ const reply = (body: unknown, status = 200, headers: Record<string, string> = {}
   Response.json(body, { status, headers })
 const binary = (data: ArrayBuffer, type: string) => new Response(data, { headers: { 'Content-Type': type } })
 const allowed = ['assets', 'market', 'place', 'catalog', 'mesh']
+function cloudKey(value: unknown) {
+  const key = limited(value, 10000, 16)
+  check(
+    !/[\s;]|ROBLOSECURITY|WARNING:-|DO-NOT-SHARE/i.test(key),
+    'Only enter an Open Cloud key. Roblox cookies are refused.',
+  )
+  return key
+}
 const meshAccess = 'Keep the model in draft or add a key for new meshes.'
 const ttl = 30 * 24 * 3600 * 1000
 // Only retain coarse device labels. Neither the user agent nor the login key
@@ -427,6 +454,7 @@ export class Studio extends DurableObject<Env> {
           401,
         )
         if (this.get<{ owner: string }>('pair')?.owner === key) this.put('pair', null)
+        this.endRules(key)
         this.sql.exec('DELETE FROM sessions WHERE k=?', key)
         const remote = this.get<Desk>('desktop')
         if (remote?.session === key) await this.closeDesktop(remote)
@@ -477,6 +505,7 @@ export class Studio extends DurableObject<Env> {
     }
     if (path === 'logout' && post) {
       if (q.has('all') || this.get<{ owner: string }>('pair')?.owner === session) this.put('pair', null)
+      this.endRules(q.has('all') ? undefined : session)
       if (q.has('all')) this.sql.exec('DELETE FROM sessions')
       else this.sql.exec('DELETE FROM sessions WHERE k=?', session)
       const remote = this.get<Desk>('desktop')
@@ -516,11 +545,7 @@ export class Studio extends DurableObject<Env> {
       for (const k of allowed as Credential[]) {
         if (credentials[k] === null) fields[k] = ''
         if (credentials[k]) {
-          const s = limited(credentials[k], 10000, 16)
-          check(
-            !/[\s;]|ROBLOSECURITY|WARNING:-|DO-NOT-SHARE/i.test(s),
-            'Only enter an Open Cloud key. Roblox cookies are refused.',
-          )
+          const s = cloudKey(credentials[k])
           fields[k] = await this.vault.seal(s, group + ':' + k)
         }
       }
@@ -569,6 +594,7 @@ export class Studio extends DurableObject<Env> {
         this.put('probe:' + p.id, null)
         this.sql.exec('DELETE FROM meta WHERE k=?', 'rbxm:' + p.id + ':template')
       }
+      this.endRules(undefined, p.id)
       this.save(p)
       await this.schedule()
       return reply(this.public(p))
@@ -642,6 +668,34 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'auto-sale') {
+      if (!post && q.has('suggestions')) {
+        const owner = await this.cached('payer-suggestion:' + p.group, 600000, async () => {
+          const g = await remote('https://groups.roblox.com/v1/groups/' + numeric(p.group), {}, 'Group owner')
+          const id = String(g?.owner?.userId)
+          if (String(g?.id) === p.group && isId(id) && typeof g?.owner?.username === 'string')
+            return { id, username: limited(g.owner.username, 60, 1) }
+          return null
+        }).catch(() => null)
+        const list = this.get<{ v: Product[] }>('cache:catalog:' + p.group)?.v || []
+        const prices = new Map<number, number>()
+        for (const item of list) {
+          if (
+            item.group !== p.group ||
+            item.kind !== 42 ||
+            !item.price ||
+            item.price < 1 ||
+            !Number.isSafeInteger(item.price)
+          )
+            continue
+          prices.set(item.price, (prices.get(item.price) || 0) + 1)
+        }
+        const price = [...prices.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]
+        return reply({ owner, price: price && price[1] >= 2 ? price[0] : null })
+      }
+      if (!post) return reply({ rule: this.saleRule(p, session) })
+      return reply(await this.configureSale(p, session, await jsonBody(req, 12000)))
+    }
     if (path === 'recovery-key' && !post) {
       check(req.headers.get('x-rayro') === 'studio', 'Access reserved for Rayro.', 403)
       return reply(await scratchKey(session, p.group, q.get('space')))
@@ -1200,7 +1254,8 @@ export class Studio extends DurableObject<Env> {
         },
       )
     }
-    if (path === 'jobs/batch' && post) return reply(await this.createBatch(p.id, await jsonBody(req, 90000)))
+    if (path === 'jobs/batch' && post)
+      return reply(await this.createBatch(p.id, await jsonBody(req, 90000), session))
     if (path === 'jobs/plan' && post) return reply(await this.planBatch(p.id, await jsonBody(req, 12000)))
     if (path === 'jobs/receipt' && !post) {
       const id = q.get('id') || ''
@@ -1220,6 +1275,15 @@ export class Studio extends DurableObject<Env> {
             .sort((a, b) => b.created - a.created),
         )
       const body = await jsonBody(req, 12000)
+      if (body.autoSale !== undefined)
+        check(
+          body.action === 'create' &&
+            body.draft === false &&
+            body.autoArchive === true &&
+            body.sale === undefined &&
+            typeof body.autoSale?.id === 'string',
+          'Auto-sale requires a new preparation. Choose only one sale option.',
+        )
       let sale: SalePlan | undefined
       if (body.sale !== undefined) {
         check(
@@ -1251,7 +1315,7 @@ export class Studio extends DurableObject<Env> {
         )
       }
       delete body.ownerCode
-      return reply(await this.changeJob(p, body, sale))
+      return reply(await this.changeJob(p, body, session, sale))
     }
     throw new Fault('Address not found.', 404)
   }
@@ -1377,7 +1441,11 @@ export class Studio extends DurableObject<Env> {
     if (previous !== job.step) {
       const source = 'mask:' + job.id
       this.alerts.cancel(source)
-      if (job.step === 'ready' || job.step === 'archived' || job.step === 'error')
+      if (
+        job.step === 'ready' ||
+        job.step === 'error' ||
+        (job.step === 'archived' && job.sale?.state !== 'waiting')
+      )
         this.alerts.add(job.group, job.step, source)
     }
   }
@@ -1426,7 +1494,7 @@ export class Studio extends DurableObject<Env> {
       mesh: !b.geometry && b.mesh ? numeric(b.mesh) : undefined,
     }
   }
-  async createBatch(profileId: string, b: MaskBatch) {
+  async createBatch(profileId: string, b: MaskBatch, session: string) {
     check(
       b &&
         typeof b.id === 'string' &&
@@ -1503,6 +1571,7 @@ export class Studio extends DurableObject<Env> {
     })
     // All checks have succeeded. No await before the SQLite transaction.
     this.ctx.storage.transactionSync(() => {
+      if (b.autoSale !== undefined) this.reserve(p, session, b.autoSale, prepared)
       for (const row of prepared) this.saveJob(row)
       this.put(key, signature)
     })
@@ -1557,6 +1626,7 @@ export class Studio extends DurableObject<Env> {
       if (previous) return j
       check(
         (row.current === 'draft' || row.current === 'scheduled') &&
+          !j.sale &&
           j.step === row.current &&
           j.due === row.due &&
           ((!j.editedAt && row.expectedRevision === undefined) ||
@@ -1675,7 +1745,7 @@ export class Studio extends DurableObject<Env> {
     await this.schedule()
     return changed
   }
-  async changeJob(p: Account, b: any, sale?: SalePlan) {
+  async changeJob(p: Account, b: any, session: string, sale?: SalePlan) {
     check(typeof b.id === 'string' && fileId.test(b.id))
     if (b.action === 'edit') return this.editJob(p.id, b)
     const now = Date.now()
@@ -1694,6 +1764,15 @@ export class Studio extends DurableObject<Env> {
       )
       j = this.newJob(p, b, now, jobs)
       if (sale) j.sale = sale
+      if (b.autoSale !== undefined) {
+        const job = j
+        this.ctx.storage.transactionSync(() => {
+          this.reserve(p, session, b.autoSale, [job])
+          this.saveJob(job)
+        })
+        await this.schedule()
+        return job
+      }
     } else {
       check(j && j.profile === p.id, 'Preparation not found.', 404)
       if (['launch', 'reschedule', 'cancel'].includes(b.action))
@@ -1723,7 +1802,7 @@ export class Studio extends DurableObject<Env> {
           'The sale status changed. Refresh the queue.',
           409,
         )
-        this.stopRelease(j, 'Stopped by the owner.')
+        this.stopRelease(j, 'Stopped by the owner.', true)
         await this.schedule()
         return j
       }
@@ -1814,6 +1893,7 @@ export class Studio extends DurableObject<Env> {
       } else if (b.action === 'auto') {
         check(j.step === 'ready' || j.step === 'draft' || j.step === 'scheduled')
         j.autoArchive = !!b.autoArchive
+        j.awaitingReview = undefined
         j.nextCheck = j.autoArchive && j.step === 'ready' ? now : undefined
         j.reason = undefined
       } else if (b.action === 'archive') {
@@ -1956,6 +2036,25 @@ export class Studio extends DurableObject<Env> {
   }
   async closeDesktop(remote: Desk) {
     if (this.get<Desk>('desktop')?.id !== remote.id) return
+    // A close is only a hint to refresh. Never take it as proof of submission.
+    if (remote.phase === 'open') {
+      const ids = remote.items || [remote.item]
+      for (const j of this.jobs()) {
+        if (
+          j.profile !== remote.profile ||
+          !ids.includes(j.id) ||
+          j.step !== 'ready' ||
+          !j.autoArchive ||
+          !j.nextCheck ||
+          j.marketId
+        )
+          continue
+        this.put('cache:listings:' + j.group, null)
+        this.put('cache:catalog:' + j.group, null)
+        j.nextCheck = Date.now()
+        this.saveJob(j)
+      }
+    }
     this.alerts.cancel('desktop:' + remote.id)
     this.dropTransfer(remote.id)
     if (remote.until <= Date.now() && remote.phase === 'closing') {
@@ -2097,6 +2196,7 @@ export class Studio extends DurableObject<Env> {
                 j.universe === p.universe &&
                 j.step === 'ready' &&
                 j.verifiedVersion &&
+                !j.awaitingReview &&
                 !j.marketId &&
                 j.image,
             )
@@ -2119,7 +2219,7 @@ export class Studio extends DurableObject<Env> {
     })
     check(
       new Set(payload.map((row) => row.mesh + ':' + row.image)).size === items.length,
-      'Two masks have the same mesh size and texture. N的en opens only one of the two.',
+      'Two masks share the same mesh and texture. Open only one of them.',
     )
     check(
       this.sql
@@ -2209,15 +2309,161 @@ export class Studio extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, Math.min(...work)))
   }
 
-  private stopRelease(job: Job, note: string) {
+  private saleRule(p: Account, session: string) {
+    const rule = this.get<AutoSale>('auto-sale:' + p.id + ':' + session)
+    if (
+      !p.secrets.market ||
+      !rule ||
+      rule.profileVersion !== (p.settingsVersion ?? 1) ||
+      rule.group !== p.group ||
+      rule.until <= Date.now()
+    )
+      return null
+    return rule
+  }
+  private reserve(p: Account, session: string, use: UseAutoSale, jobs: Job[]) {
+    const rule = this.saleRule(p, session)
+    check(
+      rule && this.sessionExpiry(session) && this.profile(p.id).settingsVersion === p.settingsVersion,
+      'Auto-sale is no longer active on this device. Review your settings.',
+      409,
+    )
+    const updated = allocateSales(rule, use, jobs)
+    this.put('auto-sale:' + p.id + ':' + session, updated)
+  }
+  private sessionExpiry(session: string) {
+    return this.sql
+      .exec<{ expires: number }>('SELECT expires FROM sessions WHERE k=? AND expires>?', session, Date.now())
+      .toArray()[0]?.expires
+  }
+  private revokeRule(key: string, rule: AutoSale) {
+    this.sql.exec('DELETE FROM meta WHERE k=?', key)
+    for (const job of this.jobs()) {
+      if (job.profile === rule.group && job.sale?.rule === rule.id && job.sale.state === 'waiting')
+        this.stopRelease(job, 'Auto-sale was disabled. The preparation is unchanged.', true)
+    }
+  }
+  private endRules(session?: string, profile?: string) {
+    const prefix = 'auto-sale:' + (profile ? profile + ':' : '')
+    const records = this.sql
+      .exec<{ k: string; v: string }>('SELECT k,v FROM meta WHERE k LIKE ?', prefix + '%')
+      .toArray()
+    for (const row of records) {
+      if (!session || row.k.endsWith(':' + session)) this.revokeRule(row.k, JSON.parse(row.v))
+    }
+  }
+  private async configureSale(p: Account, session: string, b: any) {
+    const record = 'auto-sale:' + p.id + ':' + session
+    const before = this.saleRule(p, session)
+    if (b.action === 'disable') {
+      check(before && before.id === b.id, 'Auto-sale has changed. Refresh first.', 409)
+      this.ctx.storage.transactionSync(() => this.revokeRule(record, before))
+      await this.schedule()
+      return { rule: null }
+    }
+    check(b.action === 'enable' || b.action === 'preview', 'Unknown auto-sale action.')
+    check(!before, 'Turn off the previous auto-sale before creating another.', 409)
+    check(
+      p.secrets.place && p.secrets.assets && p.id === p.group,
+      'Connect the UGC place and the PNG key first.',
+    )
+    if (b.action === 'enable') {
+      check(
+        b.confirmGroup === p.group && b.expectedVersion === (p.settingsVersion ?? 1) && b.confirm === true,
+        'Confirm the group and publishing limits.',
+        409,
+      )
+      check(await verifyCode(b.ownerCode, this.env.ACCESS_HASH), 'Enter your Rayro owner code.', 403)
+    }
+    check(!p.secrets.market || !b.marketKey, 'Update your Marketplace key in Profiles first.', 409)
+    const key = p.secrets.market ? await this.secret(p, 'market') : cloudKey(b.marketKey)
+    if (!p.secrets.market) {
+      for (const role of ['assets', 'catalog', 'mesh', 'place'] as const)
+        if (p.secrets[role]) check(key !== (await this.secret(p, role)), 'Use a separate Marketplace key.')
+    }
+    if (b.action === 'preview') return { fee: await previewFee(key) }
+    const version = (p.settingsVersion ?? 1) + (p.secrets.market ? 0 : 1)
+    const expires = this.sessionExpiry(session)
+    check(expires, 'Sign in again before enabling auto-sale.', 403)
+    const [rule, sealed] = await Promise.all([
+      makeAutoSale(b, p.group, version, expires),
+      p.secrets.market || this.vault.seal(key, p.id + ':market'),
+      checkMarketplace(p.group, key),
+    ])
+    const profile = this.profile(p.id)
+    check(
+      this.sessionExpiry(session) &&
+        !this.saleRule(profile, session) &&
+        profile.settingsVersion === p.settingsVersion &&
+        profile.secrets.market === p.secrets.market,
+      'Your session or settings changed. Refresh and try again.',
+      409,
+    )
+    this.ctx.storage.transactionSync(() => {
+      if (!profile.secrets.market) {
+        profile.settingsVersion = version
+        profile.secrets.market = sealed
+        this.save(profile)
+      }
+      this.put(record, rule)
+    })
+    return { rule, profile: this.public(profile) }
+  }
+  private stopRelease(job: Job, note: string, requested = false) {
     if (!job.sale) return
     job.sale.state = 'stopped'
     job.sale.note = note
     job.sale.next = undefined
     this.saveJob(job)
+    if (!requested) this.alerts.add(job.group, 'saleError', 'sale:' + job.id)
   }
-  // An archive is only eligible after the engine has matched both mesh and texture,
-  // followed by a fresh read of the saved place. A manual ID never qualifies.
+  // Status confirmation uses only reads, even if Roblox reports a pending purchase.
+  private async verifyPublished(job: Job) {
+    const sale = job.sale!
+    const now = Date.now()
+    const p = this.profile(job.profile)
+    const receiptKey = 'purchase:' + job.group + ':' + job.marketId
+    const receipt = this.get<Receipt>(receiptKey)
+    const valid =
+      !!receipt &&
+      !!p.secrets.market &&
+      receipt.order.id === job.marketId &&
+      receipt.order.group === job.group &&
+      sale.profileVersion === (p.settingsVersion ?? 1)
+    let onSale = false
+    if (valid) {
+      try {
+        const listing = await readListing(job.group, job.marketId!, await this.secret(p, 'market'))
+        onSale =
+          listing.status === 'On sale' &&
+          listing.approved &&
+          listing.onSale &&
+          matchingName(job.name, listing.name) &&
+          Date.parse(listing.created) >= job.readyAt!
+      } catch {
+        // Read-only checks may be retried. Never repeat the paid call.
+      }
+    }
+    if (this.jobs().find((x) => x.id === job.id)?.revision !== job.revision) return
+    sale.checkAt = undefined
+    if (onSale && receipt) {
+      sale.confirmedAt = now
+      sale.state = receipt.state = 'accepted'
+      sale.note = undefined
+      this.put(receiptKey, receipt)
+      this.put('cache:catalog:' + job.group, null)
+      this.put('cache:listings:' + job.group, null)
+      this.put('cache:item:' + job.marketId, null)
+    } else if (valid && now < (sale.checkUntil || 0)) {
+      sale.checkAt = Math.min(now + 5 * 60000, sale.checkUntil!)
+      sale.note = 'Waiting for the on-sale status from Roblox.'
+    } else {
+      sale.note = 'On-sale status could not be verified. Check Creator Hub before taking further action.'
+    }
+    this.saveJob(job)
+    if (!sale.checkAt) this.alerts.add(job.group, sale.confirmedAt ? 'onSale' : 'saleError', 'sale:' + job.id)
+  }
+  // Only an automatic engine match followed by an independently verified archive qualifies.
   private async releaseSale(job: Job) {
     const sale = job.sale!
     const now = Date.now()
@@ -2267,7 +2513,9 @@ export class Studio extends DurableObject<Env> {
       order.group !== current.group ||
       order.price !== sale.price ||
       order.start !== sale.start ||
-      order.fee !== sale.authorization?.fee
+      order.payer !== sale.authorization?.payer ||
+      order.regional !== sale.regional ||
+      !authorizedFee(sale, order.fee)
     ) {
       this.stopRelease(
         job,
@@ -2291,6 +2539,11 @@ export class Studio extends DurableObject<Env> {
       receipt.state = 'unknown'
     }
     sale.state = receipt.state
+    if (receipt.state === 'accepted' || receipt.state === 'pending') {
+      sale.chargedFee = order.fee
+      sale.checkAt = Math.max(Date.now() + 15000, (sale.start || 0) + 15000)
+      sale.checkUntil = sale.checkAt + 3600000
+    } else this.alerts.add(job.group, 'saleError', 'sale:' + job.id)
     this.ctx.storage.transactionSync(() => {
       this.put(receiptKey, receipt)
       this.saveJob(job)
@@ -2300,24 +2553,44 @@ export class Studio extends DurableObject<Env> {
     })
   }
   async seekSubmission(job: Job) {
-    const recheck = Date.now() + (job.sale?.state === 'waiting' ? 5 : 15) * 60_000
+    const age = Date.now() - (job.readyAt || 0)
+    const recheck = Date.now() + (job.sale?.state === 'waiting' ? (age < 1800000 ? 1 : 5) : 15) * 60_000
     try {
       const p = this.profile(job.profile)
       const visible = await this.cached('catalog:' + job.group, 300000, () => catalogue(job.group)).catch(
         () => [],
       )
       const data = [...visible]
+      const pendingIds = new Set<string>()
       if (p.secrets.market) {
         const key = await this.secret(p, 'market')
         const recent = await this.cached('listings:' + job.group, 60000, () =>
           listCreator(job.group, key),
         ).catch(() => [])
-        for (const entry of recent) if (!data.some((x) => x.id === entry.id)) data.push(asProduct(entry))
+        // Private listings have a reliable createdTime, including items
+        // missing from the public catalog. A pending item can fail LoadAsset.
+        for (const entry of recent) {
+          const index = data.findIndex((x) => x.id === entry.id)
+          if (index >= 0) data.splice(index, 1)
+          if (entry.approved || entry.status === 'In moderation' || entry.status === 'Updating') {
+            data.push(asProduct(entry))
+            if (!entry.approved) pendingIds.add(entry.id)
+          }
+        }
       }
       const all = this.jobs()
       const current = all.find((j) => j.id === job.id)
       if (!current || current.step !== 'ready' || !current.autoArchive) return
       const found = candidate(current, all, data)
+      if (found && pendingIds.has(found.id)) {
+        const deadline =
+          current.sale?.state === 'waiting' ? saleCutoff(current.sale) : (current.readyAt || 0) + 7 * 86400000
+        current.awaitingReview = recheck < deadline
+        current.nextCheck = current.awaitingReview ? recheck : undefined
+        if (!current.nextCheck) current.reason = 'Moderation has not finished. Check the listing later.'
+        this.saveJob(current)
+        return
+      }
       if (found) {
         archiveReady(current, found.id, true, Date.now())
         this.saveJob(current)
@@ -2328,9 +2601,10 @@ export class Studio extends DurableObject<Env> {
     }
     const current = this.jobs().find((j) => j.id === job.id)
     if (current && current.step === 'ready' && current.autoArchive) {
+      current.awaitingReview = undefined
       current.nextCheck =
         recheck <
-        (current.sale?.state === 'waiting' ? current.sale.start : (current.readyAt || 0) + 7 * 86400000)
+        (current.sale?.state === 'waiting' ? saleCutoff(current.sale) : (current.readyAt || 0) + 7 * 86400000)
           ? recheck
           : undefined
       if (!current.nextCheck) current.reason = 'Automatic search ended. Link the item ID after submission.'
@@ -2372,7 +2646,10 @@ export class Studio extends DurableObject<Env> {
       )
       if (waiting) await this.seekSubmission(waiting)
       const pendingSale = this.jobs().find((j) => (saleDeadline(j) ?? Infinity) <= Date.now())
-      if (pendingSale) await this.releaseSale(pendingSale)
+      if (pendingSale) {
+        if (pendingSale.sale?.state === 'waiting') await this.releaseSale(pendingSale)
+        else await this.verifyPublished(pendingSale)
+      }
       const p = this.profiles().find((x) => x.syncAuto && (x.syncAt || 0) + 900000 <= now)
       if (p) {
         try {
@@ -2484,6 +2761,14 @@ export class Studio extends DurableObject<Env> {
               j.step = 'assemble'
             } else if (stage === 'archiving' && out.unconfirmed && j.automatic) {
               waitForId(j)
+              if (out.unavailable && j.readyAt && (j.matchAttempts || 0) < 6) {
+                j.matchAttempts = (j.matchAttempts || 0) + 1
+                j.nextCheck = Date.now() + 5 * 60000
+                j.reason = 'Roblox cannot load this accessory yet. Checking again in five minutes.'
+              } else if (j.sale?.state === 'waiting') {
+                j.sale.state = 'stopped'
+                j.sale.note = 'The mesh or texture could not be verified. No purchase requested.'
+              }
             } else if (stage === 'verifying') {
               if (out.retry) {
                 j.readbacks = (j.readbacks || 0) + 1

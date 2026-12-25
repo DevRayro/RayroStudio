@@ -1,6 +1,7 @@
 import type { Copy, Input } from './scratch'
 
 export type Submission = {
+  autoSale?: import('../shared/release').UseAutoSale
   sale?: import('../shared/release').SaleIntent
   id: string
   action: 'create' | 'edit'
@@ -22,7 +23,14 @@ export type Submission = {
 type Prior = { data?: Blob; filename: string; texture: string; imageId: string }
 export type FormState = {
   // Save the suggested terms only. Resuming a form never grants publishing authority.
-  saleDraft?: { date: string; zone: string; second: boolean; price: number | ''; regional: boolean }
+  saleDraft?: {
+    immediate?: boolean
+    date: string
+    zone: string
+    second: boolean
+    price: number | ''
+    regional: boolean
+  }
   name: string
   description: string
   autoName: string

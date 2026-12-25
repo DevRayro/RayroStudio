@@ -25,4 +25,4 @@ local function sameAsset(id)
     return found and count==1
 end
 local allowed,verified=pcall(sameAsset,cfg.marketId)
-if not allowed or not verified then return {done=true,unconfirmed=true} end
+if not allowed or not verified then return {done=true,unconfirmed=true,unavailable=not allowed} end

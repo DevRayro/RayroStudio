@@ -2288,3 +2288,204 @@ test('R6 fallback accepts only catalog wearables in UGC, reads the attachment on
     await server.dispose()
   }
 }, 20000)
+
+const enableSale = (p) => ({
+  action: 'enable',
+  confirmGroup: JAPAN,
+  confirm: true,
+  expectedVersion: p.settingsVersion,
+  ownerCode: owner,
+  payer: '295',
+  price: 90,
+  regional: true,
+  maxFee: 150,
+  count: 2,
+})
+
+test('device auto-sale validates access once, reserves atomically and cancels outstanding plans', async () => {
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.pathname === '/v1/collectibles/publishing-fees/preview') {
+      expect(url.searchParams.get('AssetType')).toBe('42')
+      expect(req.headers.get('x-api-key')).toBe(market)
+      return Reply.json({ publishingFeeInRobux: 125, publishingFeeType: 2 })
+    }
+    return fake(req)
+  })
+  try {
+    const login = async () => readCookie(await send('login', { code: owner }, {}, '', server))
+    const c = await login(),
+      other = await login()
+    const call = (name, body, who = c) => json(name, body, {}, who, server)
+    const attempt = (name, body, who = c) => send(name, body, {}, who, server)
+    const p = await call('profile', { ...ugcProfile, credentials: { assets, place } })
+    const config = { ...enableSale(p), marketKey: market }
+    expect((await call('auto-sale')).rule).toBeNull()
+    expect(await call('auto-sale', { action: 'preview', marketKey: market })).toEqual({ fee: 125 })
+    for (const bad of [
+      { confirmGroup: '17' },
+      { ownerCode: 'not authorized' },
+      { confirm: false },
+      { maxFee: -1 },
+      { count: 0 },
+      { count: 31 },
+      { marketKey: assets },
+      { marketKey: '_|WARNING:-DO-NOT-SHARE-THIS' },
+      { payer: '296' },
+    ])
+      expect((await attempt('auto-sale', { ...config, ...bad })).status).toBeGreaterThanOrEqual(400)
+    expect((await call('session')).profiles[0].keys.market).toBe(false)
+    const saved = await call('auto-sale', config)
+    expect(saved.profile.keys.market).toBe(true)
+    expect(saved.rule).toMatchObject({ remaining: 2, username: 'Tester', price: 90, maxFee: 150 })
+    expect(JSON.stringify(saved)).not.toContain(market)
+    expect(JSON.stringify(saved)).not.toContain(owner)
+    expect((await call('auto-sale', undefined, other)).rule).toBeNull()
+    const use = { id: saved.rule.id, start: null, maxFee: 800, payer: '17', price: 1 }
+    const job = { ...newJob(), draft: false, autoArchive: true, autoSale: use, due: Date.now() + 3600000 }
+    expect((await attempt('jobs', job, other)).status).toBe(409)
+    for (const bad of [
+      { draft: true },
+      { autoArchive: false },
+      { mesh: '333' },
+      { due: saved.rule.until },
+      { autoSale: { id: use.id } },
+      { autoSale: { ...use, id: randomUUID() } },
+      { sale: { start: null, price: 20, regional: true } },
+    ])
+      expect((await attempt('jobs', { ...job, ...bad })).status).toBeGreaterThanOrEqual(400)
+    const res = await call('jobs', job)
+    expect(res.sale).toMatchObject({
+      price: 90,
+      state: 'waiting',
+      authorization: { payer: '295', fee: 150 },
+      start: null,
+      rule: use.id,
+    })
+    expect((await call('jobs', job)).id).toBe(res.id)
+    expect((await call('auto-sale')).rule.remaining).toBe(1)
+    const results = await Promise.all([1, 2].map(() => attempt('jobs', { ...job, id: randomUUID() })))
+    expect(results.map((x) => x.status).sort()).toEqual([200, 409])
+    expect((await call('auto-sale')).rule.remaining).toBe(0)
+    expect((await attempt('auto-sale', { action: 'disable', id: use.id }, other)).status).toBe(409)
+    expect((await call('auto-sale', { action: 'disable', id: use.id })).rule).toBeNull()
+    expect((await call('jobs')).map((j) => j.sale.state)).toEqual(['stopped', 'stopped'])
+    const { rule } = await call('auto-sale', enableSale(saved.profile))
+    const image = async () => (await call('file/' + randomUUID() + '?type=image', tiny)).id
+    const batch = {
+      id: randomUUID(),
+      profile: JAPAN,
+      place: PLACE,
+      universe: UNIVERSE,
+      draft: false,
+      autoArchive: true,
+      autoSale: { id: rule.id, start: null },
+      items: [{ id: randomUUID(), name: 'Bulk', texture: await image(), due: job.due }],
+    }
+    const [mask] = await call('jobs/batch', batch)
+    expect(mask.sale.rule).toBe(rule.id)
+    await call('jobs/batch', batch)
+    expect((await call('auto-sale')).rule.remaining).toBe(1)
+    expect(
+      (
+        await attempt('jobs/plan', {
+          id: randomUUID(),
+          batch: batch.id,
+          profile: JAPAN,
+          place: PLACE,
+          universe: UNIVERSE,
+          action: 'draft',
+          items: [{ id: mask.id, current: 'scheduled', due: mask.due }],
+        })
+      ).status,
+    ).toBe(409)
+    await call('logout', {})
+    expect((await call('jobs', undefined, other)).find((j) => j.id === mask.id).sale.state).toBe('stopped')
+  } finally {
+    await server.dispose()
+  }
+})
+
+test('immediate auto-sale sends a single paid request after verification and reads back on-sale status', async () => {
+  const posted = []
+  let listed = false,
+    approved = false,
+    createdTime
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.host === 'itemconfiguration.roblox.com') {
+      const listing = {
+        id: '965',
+        creator: { Group: { GroupId: +JAPAN } },
+        name: 'Mask',
+        description: 'Go',
+        createdTime: listed ? (createdTime ??= new Date().toISOString()) : '',
+        moderationStatus: approved ? 3 : 1,
+        marketplaceItemDetails: { assetDetails: { assetType: 42 } },
+        saleStatus: posted.length ? 0 : 1,
+        cannotBePublishedReason: 0,
+        isCollectible: !!posted.length,
+      }
+      if (url.pathname === '/v1/items/by-creator') return Reply.json({ items: listed ? [listing] : [] })
+      if (url.pathname === '/v1/items') return Reply.json({ item: listing })
+      if (url.pathname === '/v1/collectibles' && req.method === 'POST') posted.push(await req.clone().json())
+    }
+    return fake(req)
+  })
+  try {
+    const c = readCookie(await send('login', { code: owner }, {}, '', server))
+    const call = (name, body) => json(name, body, {}, c, server)
+    const p = await call('profile', ugcProfile)
+    const { rule } = await call('auto-sale', enableSale(p))
+    const texture = (await call('file/' + randomUUID() + '?type=image', tiny)).id
+    const body = {
+      ...newJob(),
+      texture,
+      image: undefined,
+      draft: false,
+      autoArchive: true,
+      autoSale: { id: rule.id, start: null },
+    }
+    const job = await call('jobs', body)
+    const status = async () => (await call('jobs')).find((j) => j.id === job.id)
+    await expect.poll(async () => (await status()).step, { timeout: 57000, interval: 500 }).toBe('ready')
+    expect(posted).toHaveLength(0)
+    const start = { action: 'start', item: job.id, additional: [], confirm: true }
+    const desk = await call('desktop', start)
+    await expect
+      .poll(async () => (await call('desktop')).phase, { timeout: 10000, interval: 400 })
+      .toBe('open')
+    listed = true
+    await call('desktop', { action: 'stop', ticket: desk.ticket })
+    await expect
+      .poll(async () => (await status()).awaitingReview, { timeout: 10000, interval: 400 })
+      .toBe(true)
+    expect((await status()).step).toBe('ready')
+    expect(posted).toHaveLength(0)
+    expect((await send('desktop', start, {}, c, server)).status).toBe(409)
+    approved = true
+    await call('jobs', { action: 'checkListing', id: job.id })
+    await expect
+      .poll(async () => !!(await status()).sale.confirmedAt, { timeout: 58000, interval: 500 })
+      .toBe(true)
+    expect(await status()).toMatchObject({
+      step: 'archived',
+      marketId: '965',
+      automatic: true,
+      archiveZ: 11,
+      sale: { state: 'accepted', chargedFee: 125, start: null },
+    })
+    await call('jobs', body)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({
+      targetId: 965,
+      agreedPublishingFee: 125,
+      priceInRobux: 90,
+      creatorGroupId: +JAPAN,
+      publisherUserId: 295,
+    })
+    expect(posted[0]).not.toHaveProperty('onSaleTime')
+  } finally {
+    await server.dispose()
+  }
+}, 125000)

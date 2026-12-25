@@ -121,9 +121,11 @@ async function request(payload: Record<string, unknown>) {
     if (intent) {
       regional.value = intent.regional
       payer.value = intent.authorization?.payer || ''
-      later.value = true
-      date.value = localInput(intent.start, zone.value)
-      second.value = occurrences(date.value, zone.value)[1] === intent.start
+      later.value = intent.start !== null
+      if (intent.start !== null) {
+        date.value = localInput(intent.start, zone.value)
+        second.value = occurrences(date.value, zone.value)[1] === intent.start
+      }
     }
   }
 }
@@ -322,7 +324,8 @@ function publish() {
       </template>
       <template v-else-if="!group.keys.market">
         <div v-if="job?.sale && job.marketId === selected" class="note">
-          Target sale · {{ dateLabel(job.sale.start) }} · {{ job.sale.price }} R$ · regional pricing
+          Target sale · {{ job.sale.start === null ? 'After approval' : dateLabel(job.sale.start) }} ·
+          {{ job.sale.price }} R$ · regional pricing
           {{ job.sale.regional ? 'on' : 'off' }}
         </div>
         <div class="stack tight">

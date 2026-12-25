@@ -90,8 +90,10 @@ import BatchMasks from './BatchMasks.vue'
 import QueueTools from './QueueTools.vue'
 import JobHistory from './JobHistory.vue'
 import { initialQueue, selectJobs, archived } from './queue'
-import { JAPAN, editableJob } from '../shared/model'
-import { saleLabel, releaseWindow, type SaleIntent } from '../shared/release'
+import { JAPAN, MAX_STUDIO_MASKS, editableJob, type Profile } from '../shared/model'
+import AutoSaleDialog from './AutoSaleDialog.vue'
+import { desktop } from './studioStatus'
+import { saleLabel, releaseWindow, type AutoSale, type SaleIntent } from '../shared/release'
 import Marketplace from './Marketplace.vue'
 import Modal from './Modal.vue'
 
@@ -131,12 +133,15 @@ function chooseTextures(files?: FileList | File[] | null) {
   else if (editing.value) notify('Choose a single texture to modify this mask.')
   else bulk.value = Array.from(files)
 }
-async function batchReady(added: Job[], received = false) {
+async function batchReady(added: Job[], received = false, openStudio = false) {
   closeSeries()
   jobs.value = [...added, ...jobs.value.filter((x) => !added.some((y) => y.id === x.id))]
   focusBatch(added[0].batch?.id)
   if (received && added.some(archived)) filters.value.past = true
   view.value = 'jobs'
+  if (!received && openStudio) waitForStudio(added)
+  void refreshAccess()
+  windowTop()
   const many = added.length > 1
   notify(
     received
@@ -153,15 +158,108 @@ async function batchReady(added: Job[], received = false) {
 }
 const desktopItem = ref('')
 const immediateStudio = ref(false)
-function startSingle(id: string) {
+const moreMasks = ref<string[]>([])
+const launchingFor = shallowRef<{ ids: string[]; until: number }>()
+const studioAvailable = ref(false)
+const openWhenReady = ref(true)
+const rule = shallowRef<AutoSale | null>(null)
+const ruleLoading = ref(true)
+const autoDialog = ref(false)
+const useRule = ref(true)
+const saleLater = ref(false)
+const custom = ref(false)
+let accessRevision = 0
+function savedRule(value: AutoSale | null, updated?: Profile) {
+  ++accessRevision
+  if (updated?.id === group.id) Object.assign(group, updated)
+  rule.value = value
+  ruleLoading.value = false
+  useRule.value = true
+  resetSale()
+  autoDialog.value = false
+  if (view.value === 'jobs' || !fastBar.value || !matchMedia('(max-width:760px)').matches)
+    notify(value ? 'Auto-sale enabled on this device.' : 'Auto-sale turned off. Preparations continue.')
+}
+async function refreshAccess() {
+  const request = ++accessRevision
+  if (group.id === JAPAN && group.keys.place) {
+    void desktop(group.id)
+      .then((s) => {
+        if (request === accessRevision)
+          studioAvailable.value = !!(s.supported && s.remaining > 0 && s.phase === 'off')
+      })
+      .catch(() => {
+        if (request === accessRevision) studioAvailable.value = false
+      })
+  }
+  try {
+    const value = await api<{ rule: AutoSale | null }>('auto-sale', undefined, group.id)
+    if (request === accessRevision) rule.value = value.rule
+  } catch {
+    if (request === accessRevision) rule.value = null
+  } finally {
+    if (request === accessRevision) ruleLoading.value = false
+  }
+}
+watch(
+  () => group.settingsVersion,
+  () => void refreshAccess(),
+)
+function waitForStudio(added: Job[]) {
+  if (
+    !live ||
+    document.hidden ||
+    !added.length ||
+    added.length > MAX_STUDIO_MASKS ||
+    added.some((j) => j.profile !== group.id || j.step === 'draft' || j.due > Date.now() + 15000)
+  )
+    return
+  launchingFor.value = { ids: added.map((j) => j.id), until: Date.now() + 15 * 60000 }
+}
+function continueToStudio(data: Job[]) {
+  const waiting = launchingFor.value
+  if (!waiting) return
+  const items = waiting.ids.map((id) => data.find((j) => j.id === id && j.profile === group.id))
+  if (
+    !live ||
+    document.hidden ||
+    waiting.until <= Date.now() ||
+    view.value !== 'jobs' ||
+    desktopItem.value ||
+    returnToStudio.value ||
+    document.querySelector('dialog[open]') ||
+    items.some(
+      (j) =>
+        !j ||
+        j.marketId ||
+        j.awaitingReview ||
+        ['draft', 'archiving', 'archived', 'cancelled', 'error', 'withdrawing'].includes(j.step),
+    )
+  ) {
+    launchingFor.value = undefined
+    return
+  }
+  if (!items.every((j) => j?.step === 'ready')) return
+  launchingFor.value = undefined
+  if (items.every((j) => j?.verifiedVersion && j?.inspection?.bytes && j?.image))
+    startSingle(waiting.ids[0], waiting.ids.slice(1))
+  else notify('A mask could not be opened automatically. Check the report in the queue.')
+}
+function startSingle(id: string, others: string[] = []) {
+  launchingFor.value = undefined
+  moreMasks.value = others
   immediateStudio.value = true
   desktopItem.value = id
 }
 function hideStudio() {
+  moreMasks.value = []
+  void refreshAccess()
+  void refresh()
   immediateStudio.value = false
   desktopItem.value = ''
 }
 const texturePicker = ref<HTMLInputElement>()
+const previewCard = ref<HTMLElement>()
 function backToJobs() {
   hideStudio()
   view.value = 'jobs'
@@ -187,6 +285,7 @@ const salePrice = ref<number | ''>(''),
 // This secret is kept out of the local recovery copy and project metadata.
 const ownerCode = ref('')
 function resetSale() {
+  saleLater.value = false
   planEnabled.value = autoSale.value = saleConsent.value = false
   payer.value = ownerCode.value = ''
   salePrice.value = saleFee.value = ''
@@ -198,7 +297,7 @@ function previewSource() {
   return [blob.value, texture.value, model.value, imageId.value, meshId.value]
 }
 function suggestSaleTime() {
-  if (!planEnabled.value || salePrice.value !== '' || autoSale.value) return
+  if ((!planEnabled.value && !withRule.value) || salePrice.value !== '' || autoSale.value) return
   const when = schedule.value ? occurrences(date.value, zone.value)[second.value ? 1 : 0] : Date.now()
   saleZone.value = zone.value
   saleSecond.value = false
@@ -208,10 +307,15 @@ function suggestSaleTime() {
       saleZone.value,
     )
 }
-function saleRequest(due?: number): SaleIntent {
+function saleTime(due?: number) {
+  if (!saleLater.value) return null
   const start = appointment(saleDate.value, saleZone.value, saleSecond.value)
   if (!start || start <= Math.max(Date.now(), due || 0) + 60000 || start >= Date.now() + releaseWindow)
     throw Error('Choose a sale time at least a minute after preparation and within 30 days.')
+  return start
+}
+function saleRequest(due?: number): SaleIntent {
+  const start = saleTime(due)
   if (!salePrice.value || !Number.isSafeInteger(salePrice.value) || salePrice.value < 1)
     throw Error('Enter a whole sale price in Robux.')
   const plan: SaleIntent = { start, price: salePrice.value, regional: regionalSale.value }
@@ -334,6 +438,7 @@ watch(
     saleFee,
     payer,
     saleDate,
+    saleLater,
     saleSecond,
     saleZone,
     regionalSale,
@@ -352,6 +457,31 @@ watch(
     ownerCode.value = ''
   },
   { flush: 'sync' },
+)
+const eligibleRule = computed(
+  () => !!(rule.value?.remaining && !editing.value && autoArchive.value && !model.value && !meshId.value),
+)
+const withRule = computed(() => eligibleRule.value && useRule.value && !planEnabled.value)
+const launchChoice = computed(
+  () => studioAvailable.value && !editing.value && !schedule.value && !returnToStudio.value,
+)
+const directLaunch = computed(() => launchChoice.value && openWhenReady.value)
+const fastBar = computed(
+  () =>
+    !!(
+      hasTexture.value &&
+      !editing.value &&
+      !schedule.value &&
+      available.value &&
+      !custom.value &&
+      !saleLater.value &&
+      !planEnabled.value &&
+      !pending.value &&
+      !showOptions.value
+    ),
+)
+const primaryText = computed(() =>
+  schedule.value ? 'Schedule' : directLaunch.value ? 'Prepare & open Studio' : 'Prepare in UGC',
 )
 const ready = computed(
   () =>
@@ -450,6 +580,36 @@ const list = computed(() =>
 )
 const filters = ref(initialQueue())
 const queue = computed(() => selectJobs(jobs.value, filters.value))
+const readyGroup = computed(() => {
+  if (!studioAvailable.value || launchingFor.value || returnToStudio.value || desktopItem.value) return []
+  const selected: Job[] = []
+  for (const j of queue.value.results) {
+    if (
+      j.step !== 'ready' ||
+      !j.verifiedVersion ||
+      !j.inspection?.bytes ||
+      j.marketId ||
+      j.awaitingReview ||
+      !j.image ||
+      j.profile !== group.id ||
+      j.place !== group.place ||
+      j.universe !== group.universe ||
+      selected.some((x) => x.image === j.image && (x.mesh || MESH) === (j.mesh || MESH))
+    )
+      continue
+    selected.push(j)
+    if (selected.length === MAX_STUDIO_MASKS) break
+  }
+  return selected
+})
+function openReadyGroup() {
+  const [first, ...rest] = readyGroup.value
+  if (first)
+    startSingle(
+      first.id,
+      rest.map((j) => j.id),
+    )
+}
 const limit = ref(18)
 const visible = computed(() => queue.value.results.slice(0, limit.value))
 const ongoing = computed(() => jobs.value.filter((x) => !archived(x)).length)
@@ -480,11 +640,11 @@ const states: Record<Step, string> = {
   texture: 'Image processing',
   mesh: 'Sending mesh',
   assemble: 'Copy to UGC',
-  verifying: 'Checking the backup',
+  verifying: 'Verifying the saved mask',
   withdrawing: 'Withdrawal of copy',
   ready: 'Submit in Studio',
   archiving: 'Archiving in progress',
-  archived: 'In old',
+  archived: 'Archived',
   error: 'Needs review',
   cancelled: 'Cancelled',
 }
@@ -493,10 +653,15 @@ let timer = 0,
   readRevision = 0,
   refreshedAt = 0
 function resumeQueue() {
+  if (document.hidden) {
+    interruption++
+    launchingFor.value = undefined
+  }
   if (live && !document.hidden && !historyBusy.value && Date.now() - refreshedAt > 3000) void refresh()
 }
 watch(view, (v) => {
   if (v === 'jobs') resumeQueue()
+  else launchingFor.value = undefined
 })
 async function refresh() {
   const revision = ++readRevision
@@ -505,6 +670,7 @@ async function refresh() {
     const data = await api<Job[]>('jobs', undefined, group.id)
     if (revision === readRevision) {
       jobs.value = data
+      continueToStudio(data)
       refreshedAt = Date.now()
     }
   } catch (e) {
@@ -549,7 +715,8 @@ function goToAlert() {
       desktopItem.value = 'template'
     return
   }
-  filters.value = { ...initialQueue(), state: alert.kind, past: alert.kind === 'archived', order: 'recent' }
+  const state = alert.kind === 'onSale' ? 'archived' : alert.kind === 'saleError' ? 'all' : alert.kind
+  filters.value = { ...initialQueue(), state, past: state === 'archived', order: 'recent' }
   view.value = 'jobs'
   windowTop()
   resumeQueue()
@@ -571,7 +738,8 @@ onMounted(() => {
       live &&
       !historyBusy.value &&
       !document.hidden &&
-      ((view.value === 'jobs' && Date.now() - refreshedAt >= 60000) ||
+      (launchingFor.value ||
+        (view.value === 'jobs' && Date.now() - refreshedAt >= 60000) ||
         jobs.value.some(
           (x) =>
             !['ready', 'error', 'draft', 'cancelled', 'archived', 'scheduled'].includes(x.step) ||
@@ -584,11 +752,16 @@ onMounted(() => {
 })
 onActivated(() => {
   live = true
+  void refreshAccess()
   goToAlert()
   sharedTextures()
   if (!historyBusy.value) void refresh()
 })
-onDeactivated(() => (live = false))
+onDeactivated(() => {
+  live = false
+  interruption++
+  launchingFor.value = undefined
+})
 onUnmounted(() => {
   document.removeEventListener('paste', pasteTextures)
   document.removeEventListener('visibilitychange', resumeQueue)
@@ -648,6 +821,8 @@ async function useFile(input?: File) {
     preview.value = URL.createObjectURL(data)
     filename.value = input.name
     if (!editing.value) suggestTitle(nameFromTexture(input.name))
+    if (live && !editing.value && matchMedia('(max-width:760px)').matches)
+      void nextTick(() => previewCard.value?.scrollIntoView({ block: 'start' }))
   } catch (e) {
     notify(e)
   } finally {
@@ -808,6 +983,9 @@ async function checkPending() {
 }
 function clearNewForm() {
   resetSale()
+  custom.value = false
+  autoArchive.value = true
+  useRule.value = true
   clearTexture()
   resetModel()
   name.value = description.value = autoName = ''
@@ -857,6 +1035,13 @@ async function submit(draft: boolean, asCopy = false) {
       mesh: robloxId(meshId.value),
     }
     if (!draft && !current && planEnabled.value && autoArchive.value) data.sale = saleRequest(due)
+    if (!draft && !current && withRule.value && rule.value) {
+      data.autoSale = { id: rule.value.id, start: saleTime(due) }
+      if ((data.autoSale.start ?? due ?? Date.now()) >= rule.value.until)
+        throw Error('Choose a time before auto-sale expires or turn off auto-sale for this mask.')
+    }
+    const before = interruption
+    const launch = !draft && !current && directLaunch.value
     const textureFile = blob.value,
       modelFile = model.value
     if (textureFile && !image)
@@ -870,6 +1055,7 @@ async function submit(draft: boolean, asCopy = false) {
           ? editing.value.job.geometry
           : await attachment(modelFile, 'mesh')
     pending.value = data
+    if (launch && before === interruption) launchRequest = data.id
   } catch (e) {
     notify(e)
   } finally {
@@ -877,9 +1063,14 @@ async function submit(draft: boolean, asCopy = false) {
   }
   if (pending.value) await finishSubmission()
 }
+let interruption = 0
+let launchRequest = ''
 async function finishSubmission() {
   const request = pending.value
   if (busy.value || !request) return
+  const before = interruption
+  const launch = launchRequest === request.id
+  launchRequest = ''
   busy.value = true
   try {
     // Put the exact identifiers on this device before dispatch. If local
@@ -915,6 +1106,9 @@ async function finishSubmission() {
     clearNewForm()
     focusBatch()
     view.value = 'jobs'
+    windowTop()
+    if (launch && before === interruption) waitForStudio([job])
+    void refreshAccess()
     await refresh()
     notify(
       request.draft
@@ -927,6 +1121,7 @@ async function finishSubmission() {
     const status = (e as Error & { status?: number }).status
     if (status && status >= 400 && status < 500) {
       pending.value = undefined
+      if (status === 409 && request.autoSale) void refreshAccess()
       if (status === 409 && request.action === 'edit') {
         editConflict.value = (e as Error).message
         await refresh()
@@ -1083,6 +1278,7 @@ function captureForm(): FormState {
     saleDraft:
       planEnabled.value && autoArchive.value
         ? {
+            immediate: !saleLater.value,
             date: saleDate.value,
             zone: saleZone.value,
             second: saleSecond.value,
@@ -1102,6 +1298,8 @@ function keepDraft() {
 }
 function fillForm(d: FormState) {
   resetSale()
+  useRule.value = false
+  custom.value = true
   clearTexture()
   resetModel()
   name.value = d.name
@@ -1127,6 +1325,7 @@ function fillForm(d: FormState) {
   second.value = d.second
   if (d.saleDraft && d.archive) {
     planEnabled.value = true
+    saleLater.value = !d.saleDraft.immediate
     saleDate.value = d.saleDraft.date
     saleZone.value = d.saleDraft.zone
     saleSecond.value = d.saleDraft.second
@@ -1175,6 +1374,9 @@ async function reuse(j: Job, edit = false) {
     }
     resetModel()
     clearTexture()
+    resetSale()
+    useRule.value = false
+    custom.value = true
     schedule.value = edit && j.step === 'scheduled'
     zone.value = groupZone.value
     date.value = localInput(schedule.value ? j.due : Date.now() + 3600000, zone.value)
@@ -1215,11 +1417,11 @@ async function reuse(j: Job, edit = false) {
 const titles: Record<string, string> = {
   launch: 'Launch this draft',
   market: 'Schedule for sale',
-  archive: 'Archiver after submission',
+  archive: 'Archive after submission',
   cancel: 'Cancel preparation',
   withdraw: 'Remove copy from UGC',
   reschedule: 'Edit Date',
-  retry: 'Resuming preparation',
+  retry: 'Resume preparation',
 }
 watch(itemId, () => {
   verified.value = undefined
@@ -1228,6 +1430,13 @@ watch(itemId, () => {
 </script>
 <template>
   <div class="workshop">
+    <AutoSaleDialog
+      v-if="autoDialog"
+      :profile="group"
+      :rule="rule"
+      @saved="savedRule"
+      @close="autoDialog = false"
+    />
     <TextureFit
       v-if="fitVisible"
       :src="stableSrc"
@@ -1245,6 +1454,8 @@ watch(itemId, () => {
       :resume="resuming"
       :description="description"
       :auto-archive="autoArchive"
+      :rule="rule"
+      :studio="studioAvailable && !returnToStudio"
       @close="closeSeries"
       @done="batchReady"
     />
@@ -1253,6 +1464,7 @@ watch(itemId, () => {
       :profile="group"
       :item="desktopItem"
       :direct="immediateStudio"
+      :more="moreMasks"
       :jobs="jobs"
       @close="hideStudio"
       @jobs="backToJobs"
@@ -1281,7 +1493,7 @@ watch(itemId, () => {
             view === 'new'
               ? 'Upload queue' + (ongoing ? ' (' + ongoing + ')' : '')
               : editing
-                ? 'Resuming the change'
+                ? 'Resume edit'
                 : 'New mask'
           }}</span>
         </button>
@@ -1350,13 +1562,17 @@ watch(itemId, () => {
       </span>
       <div class="row wraprow">
         <button @click="checkPending"><Check />Check the file</button>
+        <small v-if="pending.autoSale"
+          >This request includes auto-sale. Check the queue before retrying.</small
+        >
         <button v-if="!pending.sale?.authorization" @click="finishSubmission">
           <RefreshCw />Retry this upload
         </button>
         <template v-else>
           <small
             >Check the queue first. If the job is missing, reauthorize the same sale for
-            {{ pending.sale.price }} R$ on {{ stamp(pending.sale.start) }}.</small
+            {{ pending.sale.price }} R$
+            {{ pending.sale.start === null ? 'after approval' : 'on ' + stamp(pending.sale.start) }}.</small
           >
           <label class="row"
             ><input type="checkbox" v-model="saleConsent" />I authorize a fee of
@@ -1371,7 +1587,7 @@ watch(itemId, () => {
     <div v-if="view === 'new' && editing" class="edit-note row wraprow section">
       <Pencil />
       <div class="grow">
-        <b>Amendment of ” {{ editing.job.name }} »</b>
+        <b>Editing “{{ editing.job.name }}”</b>
         <small v-if="editing.job.batch"
           >Mask {{ editing.job.batch.index }} on {{ editing.job.batch.count }} · Model common to the
           series</small
@@ -1388,7 +1604,7 @@ watch(itemId, () => {
       <button :disabled="busy || !!pending" @click="cancelEdit"><X />Cancel modification</button>
     </div>
     <div v-if="view === 'new'" class="workspace" :inert="busy || !!pending">
-      <section class="card pad stack left">
+      <section class="card pad stack left" ref="previewCard">
         <div class="row between">
           <div class="row">
             <span class="symbol"><Box /></span>
@@ -1436,7 +1652,7 @@ watch(itemId, () => {
               actualImage || texture
                 ? 'Existing image · no new upload'
                 : filename
-                  ? 'Applied to the overview'
+                  ? 'Ready to upload'
                   : imageError || (imageId ? 'Checking the image…' : 'Add a texture or choose a mask.')
             }}</small>
           </div>
@@ -1505,7 +1721,11 @@ watch(itemId, () => {
           </div>
         </details>
       </section>
-      <form class="stack card pad" @submit.prevent="submit(!!editing && !schedule)">
+      <form
+        :id="'prepare-' + group.id"
+        class="stack card pad"
+        @submit.prevent="submit(!!editing && !schedule)"
+      >
         <div class="row between wraprow">
           <h2>{{ editing ? 'Edit Mask' : 'New accessory' }}</h2>
           <button v-if="!editing" type="button" class="plain bulk" :disabled="busy" @click="bulk = []">
@@ -1513,7 +1733,7 @@ watch(itemId, () => {
           </button>
         </div>
         <label
-          class="drop"
+          class="drop quick-drop"
           :class="{ over: drag }"
           @dragover.prevent="drag = true"
           @dragleave.prevent="drag = false"
@@ -1539,109 +1759,202 @@ watch(itemId, () => {
             >Accessory name <small>{{ name.length }}/50</small></span
           ><input placeholder="Name displayed on Roblox" v-model="name" maxlength="50" required
         /></label>
-        <label
-          ><span class="row between"
-            >Description <small>{{ description.length }}/1 000</small></span
-          ><textarea rows="3" placeholder="Describe your mask…" v-model="description" maxlength="1000" />
-        </label>
-        <button type="button" class="groupchoice" @click="showProfile = true">
-          <img v-if="group.icon" class="thumb" :src="group.icon" />
-          <div class="grow">
-            <small>Roblox group</small><b>{{ group.groupName }}</b>
-          </div>
-          <span class="tag gray">Face Accessory</span><ChevronRight />
-        </button>
-        <div class="stack tight">
-          <h3>Prepare in UGC</h3>
-          <div class="tabs timing">
-            <button type="button" :class="{ active: !schedule }" @click="schedule = false">
-              <Pencil v-if="editing" /><Send v-else />{{ editing ? 'Draft' : 'Now' }}</button
-            ><button type="button" :class="{ active: schedule }" @click="schedule = true">
-              <Clock />Schedule
+        <div v-if="!editing" class="sale-card stack tight">
+          <div class="row between">
+            <div class="grow">
+              <strong class="row"
+                ><Store />Auto-sale
+                <span v-if="withRule" class="tag good">On</span>
+              </strong>
+              <small v-if="ruleLoading">Checking this device…</small>
+              <small v-else-if="rule && rule.remaining"
+                >{{ rule.price }} R$ · Up to {{ rule.maxFee }} R$ in fees each ·
+                {{ rule.remaining }} left</small
+              >
+              <small v-else-if="rule">Mask limit reached. Manage your authorization.</small>
+              <small v-else>Set a price once to sell after Roblox approval.</small>
+            </div>
+            <button type="button" class="plain" :disabled="ruleLoading" @click="autoDialog = true">
+              {{ rule ? 'Manage' : 'Set up' }}
             </button>
           </div>
-          <ScheduleField
-            v-if="schedule"
-            v-model="date"
-            v-model:zone="zone"
-            v-model:second="second"
-            :disabled="busy"
-            :preferred="group.timeZone"
-          />
-        </div>
-        <label class="row"
-          ><input type="checkbox" v-model="autoArchive" />Move verified copies to old automatically</label
-        >
-        <div v-if="!editing && autoArchive" class="sale-config stack tight">
-          <label class="row"
-            ><input type="checkbox" v-model="planEnabled" @change="suggestSaleTime" />Plan a Marketplace
-            sale</label
-          >
-          <template v-if="planEnabled">
-            <ScheduleField
-              label="Sale time"
-              v-model="saleDate"
-              v-model:zone="saleZone"
-              v-model:second="saleSecond"
-              :max-days="30"
-              :disabled="busy"
-              :preferred="group.timeZone"
-            />
-            <label
-              >Sale price in Robux<input
-                type="number"
-                inputmode="numeric"
-                min="1"
-                step="1"
-                v-model.number="salePrice"
-                placeholder="R$"
-            /></label>
-            <label class="row"><input type="checkbox" v-model="regionalSale" />Regional pricing</label>
-            <label v-if="group.keys.market" class="row"
-              ><input type="checkbox" v-model="autoSale" />Publish automatically after approval</label
+          <template v-if="eligibleRule && !planEnabled">
+            <label class="row"
+              ><input type="checkbox" v-model="useRule" />Sell this mask after approval</label
             >
-            <div v-else class="note stack tight">
-              <span
-                >Rayro can save your target date and price. To publish automatically after moderation, connect
-                a separate Marketplace key with read and publish access.</span
-              >
-              <button type="button" class="plain" @click="configureKey('market')">Marketplace access</button>
-            </div>
-            <template v-if="autoSale && group.keys.market">
-              <label
-                >Paying Roblox user ID<input
-                  v-model.trim="payer"
-                  placeholder="User ID or profile link"
-                  autocomplete="off"
-              /></label>
-              <label
-                >Exact publishing fee in Robux<input
-                  type="number"
-                  min="0"
-                  step="1"
-                  v-model.number="saleFee"
-                  inputmode="numeric"
-                  placeholder="R$"
-              /></label>
-              <p class="note">
-                Roblox still requires the initial Studio submission. After approval, Rayro will request a
-                non-limited sale on the Marketplace and in all experiences. Roblox may charge the fee
-                immediately. A different fee, late approval or unverified match stops publication.
-              </p>
+            <template v-if="withRule">
               <label class="row"
-                ><input type="checkbox" v-model="saleConsent" />I authorize publication of
-                {{ name || 'this mask' }} for {{ group.groupName }} at {{ salePrice || '—' }} R$ and a fee of
-                exactly {{ saleFee === '' ? '—' : saleFee }} R$ from user
-                {{ robloxId(payer, 'users') || '—' }}.</label
+                ><input type="checkbox" v-model="saleLater" @change="suggestSaleTime" />Choose a specific sale
+                time</label
               >
-              <label>Rayro owner code<input v-model="ownerCode" type="password" autocomplete="off" /></label>
+              <ScheduleField
+                v-if="saleLater"
+                label="Sale time"
+                v-model="saleDate"
+                v-model:zone="saleZone"
+                v-model:second="saleSecond"
+                :max-days="30"
+                :disabled="busy"
+                :preferred="group.timeZone"
+              />
             </template>
-            <small v-else
-              >The sale is saved as a plan only. You will need to review and confirm publication after
-              moderation.</small
-            >
           </template>
+          <small v-else-if="rule?.remaining && !planEnabled"
+            >Auto-sale requires the default mesh and automatic archiving.</small
+          >
         </div>
+        <div v-if="launchChoice" class="stack tight launch-option">
+          <label class="row"><input type="checkbox" v-model="openWhenReady" />Open Studio when ready</label>
+          <small v-if="openWhenReady"
+            >Keep this tab visible. Confirm the 3D upload and any fee in Roblox. Private session up to 24 min,
+            counted by the minute.</small
+          >
+          <small v-else>Your mask will wait in the queue for Studio confirmation.</small>
+        </div>
+        <small v-else-if="!editing && !schedule"
+          >Confirm the 3D upload and any fee in Studio once your mask is ready.</small
+        >
+        <details
+          class="custom"
+          :open="custom || !!editing"
+          @toggle="custom = ($event.target as HTMLDetailsElement).open"
+        >
+          <summary class="row">
+            <Settings2 />{{
+              schedule
+                ? 'Scheduled preparation'
+                : description
+                  ? 'Description and options'
+                  : 'Description, schedule and options'
+            }}<ChevronRight class="end" />
+          </summary>
+          <div class="stack">
+            <label
+              ><span class="row between"
+                >Description <small>{{ description.length }}/1 000</small></span
+              ><textarea rows="3" placeholder="Describe your mask…" v-model="description" maxlength="1000" />
+            </label>
+            <button type="button" class="groupchoice" @click="showProfile = true">
+              <img v-if="group.icon" class="thumb" :src="group.icon" />
+              <div class="grow">
+                <small>Roblox group</small><b>{{ group.groupName }}</b>
+              </div>
+              <span class="tag gray">Face Accessory</span><ChevronRight />
+            </button>
+            <div class="stack tight">
+              <h3>Prepare in UGC</h3>
+              <div class="tabs timing">
+                <button type="button" :class="{ active: !schedule }" @click="schedule = false">
+                  <Pencil v-if="editing" /><Send v-else />{{ editing ? 'Draft' : 'Now' }}</button
+                ><button type="button" :class="{ active: schedule }" @click="schedule = true">
+                  <Clock />Schedule
+                </button>
+              </div>
+              <ScheduleField
+                v-if="schedule"
+                v-model="date"
+                v-model:zone="zone"
+                v-model:second="second"
+                :disabled="busy"
+                :preferred="group.timeZone"
+              />
+            </div>
+            <label class="row"
+              ><input type="checkbox" v-model="autoArchive" />Move verified copies to old automatically</label
+            >
+            <div v-if="!editing && autoArchive && !withRule" class="sale-config stack tight">
+              <label class="row"
+                ><input type="checkbox" v-model="planEnabled" @change="suggestSaleTime" />Plan a Marketplace
+                sale</label
+              >
+              <template v-if="planEnabled">
+                <label class="row"
+                  ><input type="checkbox" v-model="saleLater" @change="suggestSaleTime" />Choose a specific
+                  sale time</label
+                >
+                <ScheduleField
+                  v-if="saleLater"
+                  label="Sale time"
+                  v-model="saleDate"
+                  v-model:zone="saleZone"
+                  v-model:second="saleSecond"
+                  :max-days="30"
+                  :disabled="busy"
+                  :preferred="group.timeZone"
+                />
+                <label
+                  >Sale price in Robux<input
+                    type="number"
+                    inputmode="numeric"
+                    min="1"
+                    step="1"
+                    v-model.number="salePrice"
+                    placeholder="R$"
+                /></label>
+                <label class="row"><input type="checkbox" v-model="regionalSale" />Regional pricing</label>
+                <label v-if="group.keys.market" class="row"
+                  ><input type="checkbox" v-model="autoSale" />Publish automatically after approval</label
+                >
+                <div v-else class="note stack tight">
+                  <span>This saves a target price only. Enable auto-sale to publish after moderation.</span>
+                  <button type="button" class="plain" @click="autoDialog = true">Set up auto-sale</button>
+                </div>
+                <template v-if="autoSale && group.keys.market">
+                  <label
+                    >Paying Roblox user ID<input
+                      v-model.trim="payer"
+                      placeholder="User ID or profile link"
+                      autocomplete="off"
+                  /></label>
+                  <label
+                    >Exact publishing fee in Robux<input
+                      type="number"
+                      min="0"
+                      step="1"
+                      v-model.number="saleFee"
+                      inputmode="numeric"
+                      placeholder="R$"
+                  /></label>
+                  <p class="note">
+                    Roblox still requires the initial Studio submission. After approval, Rayro will request a
+                    non-limited sale on the Marketplace and in all experiences. Roblox may charge the fee
+                    immediately. A different fee, late approval or unverified match stops publication.
+                    {{
+                      saleLater
+                        ? ''
+                        : 'Approval must arrive within seven days of preparation and within 30 days of this request.'
+                    }}
+                  </p>
+                  <label class="row"
+                    ><input type="checkbox" v-model="saleConsent" />I authorize publication of
+                    {{ name || 'this mask' }} for {{ group.groupName }} at {{ salePrice || '—' }} R$ and a fee
+                    of exactly {{ saleFee === '' ? '—' : saleFee }} R$ from user
+                    {{ robloxId(payer, 'users') || '—' }}.</label
+                  >
+                  <label
+                    >Rayro owner code<input v-model="ownerCode" type="password" autocomplete="off"
+                  /></label>
+                </template>
+                <small v-else
+                  >The sale is saved as a plan only. You will need to review and confirm publication after
+                  moderation.</small
+                >
+              </template>
+            </div>
+          </div>
+        </details>
+        <small v-if="!editing && schedule" class="note">
+          {{
+            occurrences(date, zone)[second ? 1 : 0]
+              ? 'Prepare ' + zoneStamp(occurrences(date, zone)[second ? 1 : 0], zone, true)
+              : 'Check the preparation time'
+          }}
+          · Confirm the 3D upload later in Studio.
+        </small>
+        <small class="note" v-if="planEnabled && autoArchive && !editing"
+          >{{ autoSale ? 'One-time auto-sale' : 'Sale plan only' }} · {{ salePrice || '—' }} R$ ·
+          {{ saleLater ? saleDate : 'After approval' }}</small
+        >
         <p class="note" v-if="editing && !schedule">
           {{
             editing.job.step === 'scheduled'
@@ -1650,39 +1963,42 @@ watch(itemId, () => {
           }}
           No requests will be sent to Roblox.
         </p>
-        <ol v-else class="upload-steps">
-          <li>
-            <b>Prepare in UGC</b>
-            <small
-              >Rayro
-              {{
-                actualImage || texture || reuseImage
-                  ? 'uses the existing Roblox image'
-                  : 'uploads your texture'
-              }}
-              and saves a copy of <b>template</b>. You can turn off both devices.</small
-            >
-          </li>
-          <li>
-            <b>Submit in Studio</b>
-            <small
-              >Open the submission from your phone. Roblox requires you to confirm each new 3D accessory and
-              any upload fee.</small
-            >
-          </li>
-          <li>
-            <b>{{
-              planEnabled && autoArchive && autoSale && group.keys.market
-                ? 'Publish automatically after approval'
-                : 'Review the sale after approval'
-            }}</b>
-            <small v-if="autoArchive"
-              >Rayro checks the listing, mesh and texture before moving your copy to <b>old</b>, three studs
-              to the right.</small
-            >
-            <small v-else>Link the item ID in the queue to archive the copy.</small>
-          </li>
-        </ol>
+        <details v-else-if="custom" class="flow-help">
+          <summary class="row">How publishing works <ChevronRight class="end" /></summary>
+          <ol class="upload-steps">
+            <li>
+              <b>Prepare in UGC</b>
+              <small
+                >Rayro
+                {{
+                  actualImage || texture || reuseImage
+                    ? 'uses the existing Roblox image'
+                    : 'uploads your texture'
+                }}
+                and saves a copy of <b>template</b>. You can turn off both devices.</small
+              >
+            </li>
+            <li>
+              <b>Submit in Studio</b>
+              <small
+                >Open the submission from your phone. Roblox requires you to confirm each new 3D accessory and
+                any upload fee.</small
+              >
+            </li>
+            <li>
+              <b>{{
+                withRule || (planEnabled && autoArchive && autoSale && group.keys.market)
+                  ? 'Publish automatically after approval'
+                  : 'Review the sale after approval'
+              }}</b>
+              <small v-if="autoArchive"
+                >Rayro checks the listing, mesh and texture before moving your copy to <b>old</b>, three studs
+                to the right.</small
+              >
+              <small v-else>Link the item ID in the queue to archive the copy.</small>
+            </li>
+          </ol>
+        </details>
         <div v-if="editing" class="stack tight">
           <template v-if="outdated || editConflict">
             <p class="warn">The saved version has changed. Save your edits as a draft.</p>
@@ -1705,23 +2021,73 @@ watch(itemId, () => {
           </button>
           <button type="button" class="plain" @click="cancelEdit" :disabled="busy">Discard changes</button>
         </div>
-        <div v-else class="row actions">
+        <div v-else class="row actions" :class="{ replaced: fastBar }">
           <button type="button" :disabled="!ready" @click="submit(true)">Draft</button>
-          <button v-if="available" class="primary grow" :disabled="!ready">
-            <LoaderCircle v-if="busy" class="spin" /><CloudUpload v-else />{{
-              schedule ? 'Schedule' : 'Prepare in UGC'
-            }}
+          <button v-if="available" class="primary grow" :disabled="!ready || ruleLoading">
+            <LoaderCircle v-if="busy" class="spin" /><CloudUpload v-else />{{ primaryText }}
           </button>
           <button v-else type="button" class="primary grow" @click="access">
             <Settings2 /> {{ model && !profile.keys.mesh ? 'Configure meshes' : 'Connect Roblox' }}
           </button>
         </div>
       </form>
+      <div v-if="fastBar" class="phone-actions card">
+        <div class="row between">
+          <strong class="truncate">{{ name || 'Name your mask' }}</strong>
+          <button type="button" class="plain" :disabled="ruleLoading" @click="autoDialog = true">
+            <Store />{{ withRule && rule ? 'Auto · ' + rule.price + ' R$' : 'Auto-sale off' }}<ChevronRight />
+          </button>
+        </div>
+        <small v-if="directLaunch">Up to 24 min · Confirm the 3D upload in Studio</small>
+        <small v-if="withRule && rule">After approval · Fee up to {{ rule.maxFee }} R$</small>
+        <div class="row actions">
+          <button type="button" :disabled="!ready" @click="submit(true)">Draft</button>
+          <button
+            :form="'prepare-' + group.id"
+            type="submit"
+            class="primary grow"
+            :disabled="!ready || ruleLoading"
+          >
+            <LoaderCircle v-if="busy" class="spin" /><CloudUpload v-else />{{ primaryText }}
+          </button>
+        </div>
+      </div>
     </div>
     <section v-else class="stack">
-      <div class="row between wraprow">
+      <div v-if="launchingFor" class="note row wraprow" role="status">
+        <LoaderCircle class="spin" />
+        <div class="grow">
+          <b
+            >Preparing
+            {{ launchingFor.ids.length === 1 ? 'your mask' : launchingFor.ids.length + ' masks' }} for
+            Studio</b
+          >
+          <small
+            >Keep this tab visible to open the upload. Leaving the tab keeps your preparation in the
+            queue.</small
+          >
+        </div>
+        <button type="button" @click="launchingFor = undefined">Keep in queue</button>
+      </div>
+      <div v-else-if="readyGroup.length" class="note ready-group stack tight">
         <div class="row">
+          <img v-if="thumb(readyGroup[0])" class="thumb" alt="" :src="thumb(readyGroup[0])" />
+          <div class="grow">
+            <b>{{ readyGroup.length === 1 ? readyGroup[0].name : readyGroup.length + ' masks ready' }}</b>
+            <small v-if="readyGroup.length > 1">{{ readyGroup.map((j) => j.name).join(' · ') }}</small>
+            <small>Private session up to 24 min. Confirm each upload and any fee in Studio.</small>
+          </div>
+        </div>
+        <button type="button" class="primary" @click="openReadyGroup">
+          <Play />{{ readyGroup.length > 1 ? 'Open together in Studio' : 'Open in Studio' }}
+        </button>
+      </div>
+      <div class="row between wraprow">
+        <div class="row wraprow">
           <h2>Upload queue</h2>
+          <button type="button" v-if="rule" class="plain" @click="autoDialog = true">
+            <Store />Auto-sale
+          </button>
           <button class="icon" title="Refresh" @click="refresh">
             <RefreshCw :class="{ spin: historyBusy }" />
           </button>
@@ -1795,18 +2161,28 @@ watch(itemId, () => {
           <span
             class="tag"
             :class="{ attention: j.step === 'error', good: j.step === 'archived' || j.step === 'ready' }"
-            >{{ states[j.step] }}</span
+            >{{
+              j.sale?.confirmedAt
+                ? 'On sale'
+                : j.awaitingReview && j.step === 'ready'
+                  ? 'In moderation'
+                  : states[j.step]
+            }}</span
           >
         </div>
         <JobHistory :job="j" :states="states" />
         <div class="note stack tight" v-if="j.sale && j.step !== 'cancelled'">
           <div class="row wraprow between">
             <b>{{ saleLabel(j) }}</b><span
-              >{{ j.sale.price }} R$ · {{ zoneStamp(j.sale.start, groupZone, true) }}</span
+              >{{ j.sale.price }} R$ ·
+              {{ j.sale.start === null ? 'After approval' : zoneStamp(j.sale.start, groupZone, true) }}</span
             >
           </div>
           <small v-if="j.sale.authorization"
-            >Authorized fee · {{ j.sale.authorization.fee }} R$ · @{{ j.sale.username }}</small
+            >{{
+              j.sale.chargedFee !== undefined ? 'Submitted fee' : j.sale.rule ? 'Fee limit' : 'Authorized fee'
+            }}
+            · {{ j.sale.chargedFee ?? j.sale.authorization.fee }} R$ · @{{ j.sale.username }}</small
           >
           <small v-if="j.sale.note">{{ j.sale.note }}</small>
           <small v-if="j.sale.state === 'review'"
@@ -1840,7 +2216,11 @@ watch(itemId, () => {
           :profile="group.id"
           :report="j.inspection"
         />
-        <div v-if="j.step === 'ready'" class="note">
+        <div v-if="j.step === 'ready' && j.awaitingReview && j.autoArchive" class="note">
+          A matching listing is in moderation. Rayro will check its mesh and texture after approval. Avoid
+          submitting it a second time.
+        </div>
+        <div v-else-if="j.step === 'ready'" class="note">
           <div v-if="returnToStudio === group.id && group.id === JAPAN" class="openStudio">
             <button type="button" class="primary" @click="desktopItem = 'template'">
               <Monitor />Resume session
@@ -1912,7 +2292,11 @@ watch(itemId, () => {
           <button v-if="j.step === 'error'" @click="open('retry', j)"><RotateCcw /> Resume</button>
           <button
             class="primary"
-            v-if="j.step === 'archived' && j.marketId && j.sale?.state !== 'waiting'"
+            v-if="
+              j.step === 'archived' &&
+              j.marketId &&
+              !['waiting', 'accepted', 'sending', 'pending', 'unknown'].includes(j.sale?.state || '')
+            "
             @click="
               () => {
                 marketTarget = j
@@ -2111,6 +2495,48 @@ watch(itemId, () => {
 .upload-steps small {
   font-size: 12px;
   color: var(--muted);
+}
+.sale-card {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 15px;
+}
+.sale-card strong {
+  font-size: 15px;
+  gap: 7px;
+}
+.sale-card strong svg {
+  color: var(--purple);
+  width: 18px;
+}
+.sale-card small,
+.launch-option small {
+  display: block;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.sale-card button {
+  font-size: 13px;
+  color: var(--purple);
+  padding: 6px;
+  min-height: 34px;
+}
+.launch-option small {
+  padding-left: 27px;
+  font-size: 12px;
+}
+.custom {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.custom summary,
+.flow-help summary {
+  min-height: 36px;
+  color: var(--muted);
+}
+.custom[open] summary {
+  color: var(--ink);
 }
 .sale-config {
   padding-block: 12px;
@@ -2323,10 +2749,68 @@ details[open] .end {
   aspect-ratio: 1;
   background: var(--raised);
 }
+.ready-group {
+  overflow-wrap: anywhere;
+}
+.ready-group .grow small {
+  display: block;
+  margin-top: 3px;
+}
+.ready-group button {
+  justify-content: center;
+}
+.phone-actions {
+  display: none;
+}
+@media (max-width: 760px) {
+  .phone-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    position: sticky;
+    bottom: calc(71px + env(safe-area-inset-bottom));
+    width: 100%;
+    padding: 8px 12px 12px;
+    z-index: 5;
+    box-shadow: 0 -6px 18px #0005;
+    border-color: #51476b;
+  }
+  .phone-actions .actions {
+    margin-top: 4px;
+  }
+  .phone-actions > .row:first-child {
+    gap: 6px;
+  }
+  .phone-actions .plain {
+    padding: 3px 0;
+    color: var(--purple);
+    gap: 4px;
+    min-height: 28px;
+    flex-shrink: 0;
+    font-size: 12px;
+  }
+  .phone-actions .plain svg {
+    width: 15px;
+    height: 15px;
+  }
+  .phone-actions small {
+    font-size: 11.5px;
+  }
+  .actions.replaced {
+    display: none;
+  }
+}
 .pickTexture {
   display: none;
 }
 @media (max-width: 850px) {
+  .quick-drop {
+    display: none;
+  }
+  .actions button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
   .textureActions small {
     display: none;
   }
@@ -2377,6 +2861,7 @@ details[open] .end {
     display: none;
   }
   .workspace .left {
+    scroll-margin-top: 12px;
     gap: 12px;
   }
   .library {

@@ -31,6 +31,7 @@ export function queueGroup(step: Step): QueueGroup {
 export function archived(j: Job) {
   return (
     (j.step === 'archived' &&
+      !(j.sale?.state === 'accepted' && !j.sale.confirmedAt && (j.sale.checkAt || j.sale.note)) &&
       !['waiting', 'review', 'unknown', 'sending', 'refused', 'stopped', 'pending'].includes(
         j.sale?.state || '',
       )) ||
@@ -38,7 +39,13 @@ export function archived(j: Job) {
   )
 }
 export function canPlan(j: Job): j is Job & { step: 'draft' | 'scheduled' } {
-  return !!j.batch && (j.step === 'draft' || j.step === 'scheduled') && !!(j.texture || j.image) && !j.started
+  return (
+    !!j.batch &&
+    !j.sale &&
+    (j.step === 'draft' || j.step === 'scheduled') &&
+    !!(j.texture || j.image) &&
+    !j.started
+  )
 }
 export function inBatch(list: Job[], batch: string) {
   return list.filter((j) => j.batch?.id === batch).sort((a, b) => a.batch!.index - b.batch!.index)
