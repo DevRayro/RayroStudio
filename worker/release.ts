@@ -1,6 +1,13 @@
 import type { Job } from '../shared/model'
 import type { Order } from '../shared/market'
-import { releaseWindow, saleCutoff, type AutoSale, type UseAutoSale, type SalePlan } from '../shared/release'
+import {
+  releaseWindow,
+  releaseStart,
+  saleCutoff,
+  type AutoSale,
+  type UseAutoSale,
+  type SalePlan,
+} from '../shared/release'
 import { numeric, remote, check } from './roblox'
 import { readListing, quote, fresh } from './market'
 import { matchingName } from './queue'
@@ -66,7 +73,20 @@ export function allocateSales(rule: AutoSale, use: UseAutoSale, jobs: Job[]) {
     'Auto-sale changed or has too few masks left. Check your limits.',
     409,
   )
-  for (const job of jobs) {
+  check(
+    use.starts === undefined ||
+      (Array.isArray(use.starts) &&
+        jobs.length > 1 &&
+        use.starts.length === jobs.length &&
+        use.starts[0] === use.start &&
+        use.starts.every((v, i, a) => Number.isSafeInteger(v) && (!i || v >= a[i - 1]))),
+    'Check the sale time for each mask.',
+  )
+  check(
+    use.allowLate === undefined || (use.allowLate === true && use.start !== null),
+    'Late release requires a scheduled sale.',
+  )
+  for (const [i, job] of jobs.entries()) {
     check(
       job.profile === rule.group &&
         job.group === rule.group &&
@@ -77,9 +97,11 @@ export function allocateSales(rule: AutoSale, use: UseAutoSale, jobs: Job[]) {
         !job.sale,
       'Auto-sale requires a new template mask and automatic matching.',
     )
-    checkTime(use.start, job.due, rule.until)
+    const start = use.starts === undefined ? use.start : use.starts[i]
+    checkTime(start, job.due, rule.until)
     job.sale = {
-      start: use.start,
+      start,
+      allowLate: use.allowLate,
       state: 'waiting',
       price: rule.price,
       regional: rule.regional,
@@ -163,7 +185,7 @@ export async function checkRelease(j: Job, key: string): Promise<Order | undefin
       id,
       payer,
       price: s.price,
-      start: s.start,
+      start: releaseStart(s, Date.now()),
       regional: s.regional,
       name: j.name,
       description: j.description,

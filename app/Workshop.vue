@@ -161,12 +161,19 @@ const immediateStudio = ref(false)
 const moreMasks = ref<string[]>([])
 const launchingFor = shallowRef<{ ids: string[]; until: number }>()
 const studioAvailable = ref(false)
+const studioAlerts = ref(false)
+const launchBefore = ref(0)
+const studioMinutes = ref(24)
 const openWhenReady = ref(true)
 const rule = shallowRef<AutoSale | null>(null)
 const ruleLoading = ref(true)
 const autoDialog = ref(false)
 const useRule = ref(true)
 const saleLater = ref(false)
+const allowLateSale = ref(false)
+watch(saleLater, () => {
+  allowLateSale.value = false
+})
 const custom = ref(false)
 let accessRevision = 0
 function savedRule(value: AutoSale | null, updated?: Profile) {
@@ -185,8 +192,12 @@ async function refreshAccess() {
   if (group.id === JAPAN && group.keys.place) {
     void desktop(group.id)
       .then((s) => {
-        if (request === accessRevision)
+        if (request === accessRevision) {
           studioAvailable.value = !!(s.supported && s.remaining > 0 && s.phase === 'off')
+          studioAlerts.value = !!s.launchAlerts
+          launchBefore.value = s.launchBefore || 0
+          studioMinutes.value = s.minutes
+        }
       })
       .catch(() => {
         if (request === accessRevision) studioAvailable.value = false
@@ -205,6 +216,9 @@ watch(
   () => group.settingsVersion,
   () => void refreshAccess(),
 )
+watch(showProfile, (open) => {
+  if (!open && live) void refreshAccess()
+})
 function waitForStudio(added: Job[]) {
   if (
     !live ||
@@ -239,11 +253,35 @@ function continueToStudio(data: Job[]) {
     launchingFor.value = undefined
     return
   }
-  if (!items.every((j) => j?.step === 'ready')) return
+  if (items.every((j) => j?.studio === 'queued')) return
   launchingFor.value = undefined
-  if (items.every((j) => j?.verifiedVersion && j?.inspection?.bytes && j?.image))
-    startSingle(waiting.ids[0], waiting.ids.slice(1))
-  else notify('A mask could not be opened automatically. Check the report in the queue.')
+  // Only attach to a session that the server has already started. This view
+  // must never initiate a second session after a lost response.
+  if (items.every((j) => j?.studio === 'preparing' || j?.studio === 'open')) {
+    immediateStudio.value = false
+    desktopItem.value = waiting.ids[0]
+  }
+}
+const stoppingPlan = ref(false)
+async function cancelLaunch(item: string) {
+  if (stoppingPlan.value) return
+  stoppingPlan.value = true
+  try {
+    await desktop(group.id, { action: 'cancelPlan', item })
+    launchingFor.value = undefined
+    notify('Studio launch cancelled. Preparation continues in the cloud.')
+  } catch (e) {
+    notify(e)
+  } finally {
+    stoppingPlan.value = false
+    await refresh()
+    void refreshAccess()
+  }
+}
+function resumeDesktop() {
+  launchingFor.value = undefined
+  immediateStudio.value = false
+  desktopItem.value = 'template'
 }
 function startSingle(id: string, others: string[] = []) {
   launchingFor.value = undefined
@@ -462,8 +500,14 @@ const eligibleRule = computed(
   () => !!(rule.value?.remaining && !editing.value && autoArchive.value && !model.value && !meshId.value),
 )
 const withRule = computed(() => eligibleRule.value && useRule.value && !planEnabled.value)
+const beyondSession = computed(
+  () =>
+    schedule.value &&
+    launchBefore.value > 0 &&
+    occurrences(date.value, zone.value)[second.value ? 1 : 0] >= launchBefore.value,
+)
 const launchChoice = computed(
-  () => studioAvailable.value && !editing.value && !schedule.value && !returnToStudio.value,
+  () => studioAvailable.value && !editing.value && !returnToStudio.value && !beyondSession.value,
 )
 const directLaunch = computed(() => launchChoice.value && openWhenReady.value)
 const fastBar = computed(
@@ -481,7 +525,13 @@ const fastBar = computed(
     ),
 )
 const primaryText = computed(() =>
-  schedule.value ? 'Schedule' : directLaunch.value ? 'Prepare & open Studio' : 'Prepare in UGC',
+  schedule.value
+    ? directLaunch.value
+      ? 'Schedule with Studio'
+      : 'Schedule'
+    : directLaunch.value
+      ? 'Prepare & open Studio'
+      : 'Prepare in UGC',
 )
 const ready = computed(
   () =>
@@ -586,6 +636,7 @@ const readyGroup = computed(() => {
   for (const j of queue.value.results) {
     if (
       j.step !== 'ready' ||
+      j.studio ||
       !j.verifiedVersion ||
       !j.inspection?.bytes ||
       j.marketId ||
@@ -744,6 +795,7 @@ onMounted(() => {
           (x) =>
             !['ready', 'error', 'draft', 'cancelled', 'archived', 'scheduled'].includes(x.step) ||
             (x.step === 'scheduled' && x.due <= Date.now()) ||
+            ((x.studio === 'queued' || x.studio === 'preparing') && x.step === 'ready') ||
             (x.nextCheck && Date.now() >= x.nextCheck),
         ))
     )
@@ -1036,12 +1088,17 @@ async function submit(draft: boolean, asCopy = false) {
     }
     if (!draft && !current && planEnabled.value && autoArchive.value) data.sale = saleRequest(due)
     if (!draft && !current && withRule.value && rule.value) {
-      data.autoSale = { id: rule.value.id, start: saleTime(due) }
+      data.autoSale = {
+        id: rule.value.id,
+        start: saleTime(due),
+        allowLate: saleLater.value && allowLateSale.value ? true : undefined,
+      }
       if ((data.autoSale.start ?? due ?? Date.now()) >= rule.value.until)
         throw Error('Choose a time before auto-sale expires or turn off auto-sale for this mask.')
     }
     const before = interruption
     const launch = !draft && !current && directLaunch.value
+    if (launch) data.openStudio = true
     const textureFile = blob.value,
       modelFile = model.value
     if (textureFile && !image)
@@ -1562,6 +1619,7 @@ watch(itemId, () => {
       </span>
       <div class="row wraprow">
         <button @click="checkPending"><Check />Check the file</button>
+        <small v-if="pending.openStudio">The saved request includes one private Studio launch.</small>
         <small v-if="pending.autoSale"
           >This request includes auto-sale. Check the queue before retrying.</small
         >
@@ -1772,7 +1830,7 @@ watch(itemId, () => {
                 {{ rule.remaining }} left</small
               >
               <small v-else-if="rule">Mask limit reached. Manage your authorization.</small>
-              <small v-else>Set a price once to sell after Roblox approval.</small>
+              <small v-else>Off · Set a price and fee limit to sell automatically after approval.</small>
             </div>
             <button type="button" class="plain" :disabled="ruleLoading" @click="autoDialog = true">
               {{ rule ? 'Manage' : 'Set up' }}
@@ -1797,6 +1855,24 @@ watch(itemId, () => {
                 :disabled="busy"
                 :preferred="group.timeZone"
               />
+              <template v-if="saleLater && rule">
+                <label class="row"
+                  ><input type="checkbox" v-model="allowLateSale" />If approval is late, publish once
+                  approved</label
+                >
+                <small
+                  >{{
+                    schedule
+                      ? 'Studio confirmation is required after preparation.'
+                      : 'Confirm in Studio now and leave your devices off for the sale.'
+                  }}
+                  {{
+                    allowLateSale
+                      ? 'Late publication allowed until ' + zoneStamp(rule.until, groupZone, true) + '.'
+                      : 'Auto-sale stops one minute before launch if Roblox has not approved the mask.'
+                  }}</small
+                >
+              </template>
             </template>
           </template>
           <small v-else-if="rule?.remaining && !planEnabled"
@@ -1806,11 +1882,18 @@ watch(itemId, () => {
         <div v-if="launchChoice" class="stack tight launch-option">
           <label class="row"><input type="checkbox" v-model="openWhenReady" />Open Studio when ready</label>
           <small v-if="openWhenReady"
-            >Keep this tab visible. Confirm the 3D upload and any fee in Roblox. Private session up to 24 min,
-            counted by the minute.</small
+            >Rayro starts a private session even if you close this tab. Join within 3 min to sign in and
+            confirm the 3D upload fee. Up to {{ studioMinutes }} min of Studio credit.</small
           >
           <small v-else>Your mask will wait in the queue for Studio confirmation.</small>
+          <button v-if="openWhenReady" class="plain" type="button" @click="manageAlerts">
+            <Bell />{{ studioAlerts ? 'Studio alerts on' : 'Get a Studio alert' }}
+          </button>
         </div>
+        <small v-else-if="beyondSession && !editing"
+          >This date is after your sign-in expires. Rayro will prepare the mask and leave it in the
+          queue.</small
+        >
         <small v-else-if="!editing && !schedule"
           >Confirm the 3D upload and any fee in Studio once your mask is ready.</small
         >
@@ -1949,7 +2032,12 @@ watch(itemId, () => {
               ? 'Prepare ' + zoneStamp(occurrences(date, zone)[second ? 1 : 0], zone, true)
               : 'Check the preparation time'
           }}
-          · Confirm the 3D upload later in Studio.
+          ·
+          {{
+            directLaunch
+              ? 'Studio starts after verification. Join within 3 minutes.'
+              : 'Open Studio later to confirm the upload.'
+          }}
         </small>
         <small class="note" v-if="planEnabled && autoArchive && !editing"
           >{{ autoSale ? 'One-time auto-sale' : 'Sale plan only' }} · {{ salePrice || '—' }} R$ ·
@@ -2038,7 +2126,7 @@ watch(itemId, () => {
             <Store />{{ withRule && rule ? 'Auto · ' + rule.price + ' R$' : 'Auto-sale off' }}<ChevronRight />
           </button>
         </div>
-        <small v-if="directLaunch">Up to 24 min · Confirm the 3D upload in Studio</small>
+        <small v-if="directLaunch">Cloud launch · Join within 3 min to confirm the upload fee</small>
         <small v-if="withRule && rule">After approval · Fee up to {{ rule.maxFee }} R$</small>
         <div class="row actions">
           <button type="button" :disabled="!ready" @click="submit(true)">Draft</button>
@@ -2054,20 +2142,29 @@ watch(itemId, () => {
       </div>
     </div>
     <section v-else class="stack">
-      <div v-if="launchingFor" class="note row wraprow" role="status">
-        <LoaderCircle class="spin" />
-        <div class="grow">
-          <b
-            >Preparing
-            {{ launchingFor.ids.length === 1 ? 'your mask' : launchingFor.ids.length + ' masks' }} for
-            Studio</b
-          >
-          <small
-            >Keep this tab visible to open the upload. Leaving the tab keeps your preparation in the
-            queue.</small
-          >
+      <div v-if="launchingFor" class="note stack tight" role="status">
+        <div class="row">
+          <LoaderCircle class="spin" />
+          <div class="grow">
+            <b
+              >Preparing
+              {{ launchingFor.ids.length === 1 ? 'your mask' : launchingFor.ids.length + ' masks' }} for
+              Studio</b
+            >
+            <small
+              >You can close this tab. Join from this device within 3 min of launch to confirm the
+              upload.</small
+            >
+          </div>
         </div>
-        <button type="button" @click="launchingFor = undefined">Keep in queue</button>
+        <div class="row wraprow">
+          <button type="button" class="plain" @click="manageAlerts">
+            <Bell />{{ studioAlerts ? 'Studio alerts on' : 'Get a Studio alert' }}
+          </button>
+          <button type="button" :disabled="stoppingPlan" @click="cancelLaunch(launchingFor.ids[0])">
+            Keep in queue
+          </button>
+        </div>
       </div>
       <div v-else-if="readyGroup.length" class="note ready-group stack tight">
         <div class="row">
@@ -2165,12 +2262,34 @@ watch(itemId, () => {
               j.sale?.confirmedAt
                 ? 'On sale'
                 : j.awaitingReview && j.step === 'ready'
-                  ? 'In moderation'
+                  ? j.nextCheck
+                    ? 'In moderation'
+                    : 'Check listing'
                   : states[j.step]
             }}</span
           >
         </div>
         <JobHistory :job="j" :states="states" />
+        <div v-if="j.studio === 'queued' && !launchingFor?.ids.includes(j.id)" class="note stack tight">
+          <strong class="row"><Monitor />Studio will open in the cloud</strong>
+          <small
+            >Join from this device within 3 minutes of launch. Confirm the 3D submission and fee in
+            Roblox.</small
+          >
+          <div class="row wraprow">
+            <button type="button" @click="manageAlerts"><Bell />Studio alerts</button>
+            <button type="button" :disabled="stoppingPlan" @click="cancelLaunch(j.id)">
+              {{ j.batch ? 'Cancel batch launch' : 'Cancel Studio launch' }}
+            </button>
+          </div>
+        </div>
+        <div v-else-if="j.studio === 'other'" class="note">Studio is reserved on another device.</div>
+        <div v-else-if="j.studio === 'open' || j.studio === 'preparing'" class="note stack tight">
+          <button type="button" class="primary" @click="resumeDesktop">
+            <Monitor />{{ j.studio === 'open' ? 'Join Studio' : 'Studio is starting…' }}
+          </button>
+          <small>Confirm the upload in Roblox. Rayro checks for a matching listing automatically.</small>
+        </div>
         <div class="note stack tight" v-if="j.sale && j.step !== 'cancelled'">
           <div class="row wraprow between">
             <b>{{ saleLabel(j) }}</b><span
@@ -2183,6 +2302,9 @@ watch(itemId, () => {
               j.sale.chargedFee !== undefined ? 'Submitted fee' : j.sale.rule ? 'Fee limit' : 'Authorized fee'
             }}
             · {{ j.sale.chargedFee ?? j.sale.authorization.fee }} R$ · @{{ j.sale.username }}</small
+          >
+          <small v-if="j.sale.allowLate && j.sale.until && j.sale.state === 'waiting'"
+            >Late publication allowed until {{ zoneStamp(j.sale.until, groupZone, true) }}</small
           >
           <small v-if="j.sale.note">{{ j.sale.note }}</small>
           <small v-if="j.sale.state === 'review'"
@@ -2217,10 +2339,11 @@ watch(itemId, () => {
           :report="j.inspection"
         />
         <div v-if="j.step === 'ready' && j.awaitingReview && j.autoArchive" class="note">
-          A matching listing is in moderation. Rayro will check its mesh and texture after approval. Avoid
-          submitting it a second time.
+          Rayro found a matching listing{{ j.reviewId ? ' · ' + j.reviewId : '' }}. Avoid submitting it a
+          second time.
+          <span v-if="j.nextCheck">The server will verify its mesh and texture after approval.</span>
         </div>
-        <div v-else-if="j.step === 'ready'" class="note">
+        <div v-else-if="j.step === 'ready' && !j.studio" class="note">
           <div v-if="returnToStudio === group.id && group.id === JAPAN" class="openStudio">
             <button type="button" class="primary" @click="desktopItem = 'template'">
               <Monitor />Resume session

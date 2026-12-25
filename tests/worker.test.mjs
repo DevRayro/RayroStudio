@@ -2489,3 +2489,256 @@ test('immediate auto-sale sends a single paid request after verification and rea
     await server.dispose()
   }
 }, 125000)
+
+test('cloud Studio opens once after verified readback without any tab or desktop request', async () => {
+  const calls = []
+  const server = await testServer(async (req) => {
+    if (new URL(req.url).host === 'fake.us-east.modal.run') calls.push(await req.clone().json())
+    return fake(req)
+  })
+  try {
+    const phone = readCookie(await send('login', { code: owner }, {}, '', server))
+    const other = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body, device = phone) => json(name, body, {}, device, server)
+    await data('profile', ugcProfile)
+    const b = { ...newJob(), draft: false, openStudio: true, due: Date.now() + 1100 }
+    await data('jobs', b)
+    await data('jobs', b)
+    expect((await data('jobs'))[0].studio).toBe('queued')
+    expect((await data('jobs', undefined, other))[0].studio).toBe('other')
+    expect((await send('desktop', { action: 'cancelPlan', item: b.id }, {}, other, server)).status).toBe(409)
+    const starts = () => calls.filter((x) => x.action === 'start')
+    expect(starts()).toHaveLength(0)
+    // Nothing calls the Worker during this wait. The alarm has to prepare,
+    // start, collect the provider result and arm the encrypted session itself.
+    await expect
+      .poll(() => calls.some((c) => c.action === 'status'), { timeout: 53000, interval: 400 })
+      .toBe(true)
+    await expect.poll(async () => (await data('jobs'))[0].studio).toBe('open')
+    expect(starts()).toHaveLength(1)
+    const desk = await data('desktop')
+    expect(desk).toMatchObject({ item: b.id, phase: 'open', items: [b.id] })
+    expect((await data('desktop', undefined, other)).phase).toBe('occupied')
+    expect((await data('jobs'))[0]).toMatchObject({ step: 'ready', verifiedVersion: '16' })
+    await data('desktop', { action: 'stop', ticket: desk.ticket })
+    await data('jobs', b)
+    expect((await data('jobs'))[0].studio).toBeUndefined()
+    expect(starts()).toHaveLength(1)
+  } finally {
+    await server.dispose()
+  }
+}, 65000)
+
+test('cloud Studio plans can be stopped independently and revocation cannot start a guest', async () => {
+  const server = await testServer()
+  try {
+    const phone = readCookie(await send('login', { code: owner }, {}, '', server))
+    const other = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body, device = phone) => json(name, body, {}, device, server)
+    await data('profile', ugcProfile)
+    const b = { ...newJob(), draft: false, openStudio: true, due: Date.now() + 3600000 }
+    expect((await send('jobs', { ...b, draft: true }, {}, phone, server)).status).toBe(400)
+    expect((await send('jobs', { ...b, due: Date.now() + 32 * 86400000 }, {}, phone, server)).status).toBe(
+      409,
+    )
+    await data('jobs', b)
+    await data('desktop', { action: 'cancelPlan', item: b.id })
+    expect((await data('jobs'))[0].step).toBe('scheduled')
+    expect((await data('jobs'))[0].studio).toBeUndefined()
+    await data('jobs', { ...b, id: randomUUID() })
+    await data('logout', {})
+    expect((await data('jobs', undefined, other)).every((j) => !j.studio && j.step === 'scheduled')).toBe(
+      true,
+    )
+  } finally {
+    await server.dispose()
+  }
+})
+
+test('cloud Studio batch gives the guest only a revocable progress hint, never a publishing scope', async () => {
+  let command,
+    listed = false,
+    serial = 980
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.host === 'fake.us-east.modal.run') {
+      const data = await req.clone().json()
+      if (data.action === 'start') command = data
+    }
+    if (url.pathname === '/assets/v1/operations/image1')
+      return Reply.json({ done: true, response: { assetType: 'Image', assetId: ++serial } })
+    if (url.host === 'itemconfiguration.roblox.com' && url.pathname === '/v1/items/by-creator') {
+      const match = {
+        id: '913',
+        name: 'Dawn',
+        description: 'Go',
+        creator: { Group: { GroupId: +JAPAN } },
+        marketplaceItemDetails: { assetDetails: { assetType: 42 } },
+        moderationStatus: 1,
+        saleStatus: 1,
+        isCollectible: false,
+        createdTime: new Date().toISOString(),
+      }
+      return Reply.json({ items: listed ? [match] : [] })
+    }
+    return fake(req)
+  })
+  try {
+    const phone = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body) => json(name, body, {}, phone, server)
+    const p = await data('profile', ugcProfile)
+    const { rule } = await data('auto-sale', enableSale(p))
+    const other = Uint8Array.from(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgNdr7HwADKAH0M6ZUEQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    )
+    const image = async (blob) => (await data('file/' + randomUUID() + '?type=image', blob)).id
+    const start = Date.now() + 3600000,
+      starts = [start, start + 3600000]
+    const b = {
+      id: randomUUID(),
+      profile: JAPAN,
+      place: PLACE,
+      universe: UNIVERSE,
+      draft: false,
+      autoArchive: true,
+      openStudio: true,
+      autoSale: { id: rule.id, start, starts, allowLate: true },
+      items: [
+        { id: randomUUID(), name: 'Dawn', texture: await image(tiny) },
+        { id: randomUUID(), name: 'Rain', texture: await image(other) },
+      ],
+    }
+    const invalid = { ...b, autoSale: { ...b.autoSale, starts: [start, null] } }
+    expect((await send('jobs/batch', invalid, {}, phone, server)).status).toBe(400)
+    expect(await data('jobs')).toHaveLength(0)
+    expect((await data('auto-sale')).rule.remaining).toBe(2)
+    const created = await data('jobs/batch', b)
+    expect(created.map((j) => j.sale.start)).toEqual(starts)
+    expect((await data('auto-sale')).rule.remaining).toBe(0)
+    await expect.poll(() => !!command, { timeout: 85000, interval: 250 }).toBe(true)
+    const packet = await json(
+      'desktop/files?id=' + command.session,
+      undefined,
+      { Authorization: 'Bearer ' + command.access },
+      '',
+      server,
+    )
+    const progress = (key) => send('desktop/progress', undefined, { 'X-Rayro-Progress': key }, '', server)
+    expect(packet.progress).toMatch(/^[a-zA-Z0-9_-]{43}$/)
+    expect((await progress(command.access)).status).toBe(403)
+    await expect
+      .poll(async () => (await data('desktop')).phase, { timeout: 10000, interval: 450 })
+      .toBe('open')
+    expect(await (await progress(packet.progress)).text()).toBe('00')
+    expect((await send('jobs', undefined, { 'X-Rayro-Progress': packet.progress }, '', server)).status).toBe(
+      401,
+    )
+    for (const path of ['desktop', 'jobs', 'session'])
+      expect(JSON.stringify(await data(path))).not.toContain(packet.progress)
+    listed = true
+    // The alarm must find it without a browser refresh or a manual lookup.
+    await expect
+      .poll(async () => await (await progress(packet.progress)).text(), { timeout: 26000, interval: 300 })
+      .toBe('10')
+    const first = (await data('jobs')).find((j) => j.id === b.items[0].id)
+    expect(first).toMatchObject({
+      reviewId: '913',
+      awaitingReview: true,
+      step: 'ready',
+      sale: { state: 'waiting' },
+    })
+    expect(first.marketId).toBeUndefined()
+    await data('desktop', { action: 'stop', ticket: command.session })
+    expect((await progress(packet.progress)).status).toBe(403)
+  } finally {
+    await server.dispose()
+  }
+}, 110000)
+
+test('cloud Studio release needs no browser calls after scheduling once Roblox reports submission', async () => {
+  const posted = [],
+    calls = []
+  let listedAt = '',
+    verified = false,
+    approvalReads = 0
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    if (url.host === 'fake.us-east.modal.run') {
+      const command = await req.clone().json()
+      calls.push(command.action)
+      // Simulate Roblox accepting the initial creator-confirmed Studio upload.
+      if (command.action === 'status') listedAt ||= new Date().toISOString()
+    }
+    if (url.host === 'itemconfiguration.roblox.com') {
+      const listing = {
+        id: '934',
+        name: 'Away',
+        description: 'Go',
+        creator: { Group: { GroupId: +JAPAN } },
+        createdTime: listedAt,
+        marketplaceItemDetails: { assetDetails: { assetType: 42 } },
+        moderationStatus: 3,
+        saleStatus: posted.length ? 0 : 1,
+        cannotBePublishedReason: 0,
+        isCollectible: !!posted.length,
+      }
+      if (url.pathname === '/v1/items/by-creator')
+        return Reply.json({ items: listedAt ? [{ ...listing, moderationStatus: 1 }] : [] })
+      if (url.pathname === '/v1/items') {
+        if (posted.length) verified = true
+        else approvalReads++
+        return Reply.json({ item: listing })
+      }
+      if (url.pathname === '/v1/collectibles' && req.method === 'POST')
+        posted.push({ at: Date.now(), body: await req.clone().json() })
+    }
+    return fake(req)
+  })
+  try {
+    const phone = readCookie(await send('login', { code: owner }, {}, '', server))
+    const data = (name, body) => json(name, body, {}, phone, server)
+    const p = await data('profile', ugcProfile)
+    const { rule } = await data('auto-sale', enableSale(p))
+    const texture = (await data('file/' + randomUUID() + '?type=image', tiny)).id
+    const start = Date.now() + 65000
+    const input = {
+      ...newJob(),
+      draft: false,
+      autoArchive: true,
+      texture,
+      image: undefined,
+      name: 'Away',
+      due: Date.now() + 1000,
+      openStudio: true,
+      autoSale: { id: rule.id, start, allowLate: true },
+    }
+    const created = await data('jobs', input)
+    // Only inspect the simulated upstream's counters. Do not query the app
+    // until the alarms have sent the order, verified it, and ended the guest.
+    await expect.poll(() => verified && calls.includes('stop'), { timeout: 158000, interval: 700 }).toBe(true)
+    const job = (await data('jobs')).find((j) => j.id === created.id)
+    expect(job).toMatchObject({
+      step: 'archived',
+      marketId: '934',
+      automatic: true,
+      sale: { state: 'accepted', start, chargedFee: 125 },
+    })
+    expect(job.sale.confirmedAt).toBeGreaterThan(start)
+    expect(approvalReads).toBeGreaterThan(1)
+    expect(calls.filter((v) => v === 'start')).toHaveLength(1)
+    expect(posted).toHaveLength(1)
+    expect(posted[0].at).toBeGreaterThanOrEqual(start)
+    expect(posted[0].body).toMatchObject({
+      targetId: 934,
+      agreedPublishingFee: 125,
+      priceInRobux: 90,
+      creatorGroupId: +JAPAN,
+    })
+    expect(posted[0].body).not.toHaveProperty('onSaleTime')
+  } finally {
+    await server.dispose()
+  }
+}, 175000)

@@ -55,7 +55,7 @@ def receive(command, origin, cancelled, opener=None):
             time.sleep(.45)
     if packet.get("session") != command["session"]:
         raise ValueError("unexpected file")
-    payload = files(packet, duration(command))
+    payload = files(packet, duration(command), origin=origin)
     if cancelled():
         raise TimeoutError("closed")
     try:

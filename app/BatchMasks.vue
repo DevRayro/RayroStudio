@@ -75,11 +75,22 @@ const mode = ref<'draft' | 'now' | 'later'>('now')
 const autoArchive = ref(props.autoArchive)
 const useRule = ref(!props.resume)
 const launch = ref(!props.resume)
+const scheduleSales = ref(false)
+const allowLate = ref(false)
+watch(mode, () => {
+  allowLate.value = false
+})
 const eligible = computed(
   () =>
     !!props.rule && props.rule.remaining >= rows.value.length && autoArchive.value && mode.value !== 'draft',
 )
-const canOpen = computed(() => props.studio && mode.value === 'now' && rows.value.length <= MAX_STUDIO_MASKS)
+const canOpen = computed(
+  () =>
+    props.studio &&
+    (mode.value === 'now' ||
+      (mode.value === 'later' && (step.value === 'together' || rows.value.length === 1))) &&
+    rows.value.length <= MAX_STUDIO_MASKS,
+)
 const zone = ref(props.profile.timeZone || deviceZone())
 const initialDate = ref(localInput(Date.now() + 3600000, zone.value))
 const second = ref(false)
@@ -109,6 +120,17 @@ const due = computed(() =>
       : undefined,
   ),
 )
+const salesLater = computed(
+  () => mode.value === 'now' && eligible.value && useRule.value && scheduleSales.value,
+)
+const saleTimes = computed(() =>
+  rows.value.map((_, i) => batchTime(initialDate.value, step.value, i, zone.value, second.value)),
+)
+function plannedSale(i: number) {
+  const request = stored.value?.autoSale
+  if (stored.value) return request?.starts?.[i] ?? request?.start
+  return salesLater.value ? saleTimes.value[i] : undefined
+}
 const blocked = computed(() => busy.value || !!stored.value)
 const problem = computed(() => {
   if (!rows.value.length) return 'Choose at least one texture.'
@@ -138,6 +160,7 @@ const snapshot = computed(() =>
       review: review.value,
       step: step.value,
       mode: mode.value,
+      scheduleSales: scheduleSales.value,
       autoArchive: autoArchive.value,
       date: initialDate.value,
       zone: zone.value,
@@ -218,6 +241,7 @@ async function recover(s: SavedSeries) {
     rows.value = list
     mode.value = d.mode
     autoArchive.value = d.autoArchive
+    scheduleSales.value = !!d.scheduleSales
     step.value = d.step
     zone.value = d.zone
     second.value = d.second
@@ -326,6 +350,13 @@ function page(next: boolean) {
 function validDates() {
   const now = Date.now()
   if (
+    salesLater.value &&
+    saleTimes.value.some((v) => !Number.isSafeInteger(v) || v <= now + 60000 || v >= props.rule!.until)
+  )
+    throw Error(
+      'Each sale must be at least one minute away and before auto-sale expires. Check the last date in the list.',
+    )
+  if (
     due.value.some((v) => v !== undefined && (!Number.isFinite(v) || v <= now || v > now + 366 * 86400_000))
   )
     throw Error('Check the dates of the series. Each must be valid and forthcoming within the next 366 days.')
@@ -352,8 +383,16 @@ async function submit() {
         universe: props.profile.universe,
         draft: mode.value === 'draft',
         autoArchive: autoArchive.value,
+        openStudio: direct ? true : undefined,
         autoSale:
-          eligible.value && useRule.value && props.rule ? { id: props.rule.id, start: null } : undefined,
+          eligible.value && useRule.value && props.rule
+            ? {
+                id: props.rule.id,
+                start: salesLater.value ? saleTimes.value[0] : null,
+                starts: salesLater.value && rows.value.length > 1 ? saleTimes.value : undefined,
+                allowLate: salesLater.value && allowLate.value ? true : undefined,
+              }
+            : undefined,
         items: rows.value.map((r, i) => ({
           id: r.id,
           name: r.name.trim(),
@@ -586,6 +625,10 @@ onBeforeUnmount(() => {
               Schedule
             </button>
           </div>
+          <small v-if="mode === 'later'"
+            >This schedules preparation. To release on different days, choose Now and schedule sales
+            below.</small
+          >
           <template v-if="mode === 'later'">
             <ScheduleField
               label="First preparation"
@@ -619,9 +662,53 @@ onBeforeUnmount(() => {
             {{ rule.price }} R$ each · fees up to {{ rows.length * rule.maxFee }} R$ total
           </label>
           <small v-else-if="stored?.autoSale">The saved request includes auto-sale.</small>
+          <small v-if="stored?.openStudio">This request includes a private Studio launch.</small>
           <small v-else-if="rule && mode !== 'draft' && !eligible"
             >Auto-sale unavailable. Check your remaining slots and automatic archiving.</small
           >
+          <template v-if="mode === 'now' && eligible && useRule && !stored && rule">
+            <label class="row"
+              ><input type="checkbox" v-model="scheduleSales" :disabled="blocked" />Schedule sales for
+              later</label
+            >
+            <template v-if="salesLater">
+              <small
+                >Prepare together now. Confirm each upload in Studio before you leave. Rayro schedules the
+                approved masks in the order shown.</small
+              >
+              <ScheduleField
+                label="First sale"
+                v-model="initialDate"
+                v-model:zone="zone"
+                v-model:second="second"
+                :series-fold="fold"
+                :series-gap="gap"
+                :disabled="blocked"
+                :preferred="profile.timeZone"
+                :max-days="30"
+              />
+              <label
+                >Release schedule
+                <select v-model="step" :disabled="blocked">
+                  <option v-for="pace in paceOptions" :key="pace.value" :value="pace.value">
+                    {{ pace.label }}
+                  </option>
+                </select>
+              </label>
+              <label class="row"
+                ><input type="checkbox" :disabled="blocked" v-model="allowLate" />If approval is late, publish
+                once approved</label
+              >
+              <small>{{
+                allowLate
+                  ? 'Late publication allowed until ' + zoneStamp(rule.until, zone, true) + '.'
+                  : 'A missed sale will stop one minute before its scheduled time.'
+              }}</small>
+            </template>
+          </template>
+          <div v-if="stored?.autoSale?.allowLate" class="note">
+            Late publication is included in this request.
+          </div>
           <div class="note" v-if="mode === 'draft'">
             Textures stay in Rayro. Schedule the whole batch or individual drafts later.
           </div>
@@ -632,7 +719,11 @@ onBeforeUnmount(() => {
             >
             <p>
               Rayro prepares the masks in the cloud. Confirm each upload and its separate fee in Studio.
-              {{ canOpen && launch ? 'Keep this tab visible for Studio to open.' : '' }}
+              {{
+                canOpen && launch
+                  ? 'Studio starts in the cloud even with this tab closed. Join from this device within 3 minutes.'
+                  : ''
+              }}
             </p>
           </div>
         </div>
@@ -662,6 +753,14 @@ onBeforeUnmount(() => {
                         ? zoneStamp(due[i]!, zone, true)
                         : 'Check the date'
                 }}</small>
+                <small v-if="plannedSale(i) != null"
+                  >Sale ·
+                  {{
+                    Number.isFinite(plannedSale(i))
+                      ? zoneStamp(plannedSale(i)!, zone, true)
+                      : 'Check the sale time'
+                  }}</small
+                >
                 <small v-if="r.reuse">Existing image · {{ r.reuse }}</small>
                 <small v-else-if="r.matches.length">Match found · uploading a new PNG</small>
               </div>

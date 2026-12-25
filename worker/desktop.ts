@@ -64,6 +64,8 @@ export function releaseCheckAt(jobs: Job[], last = 0) {
 }
 
 export type Desk = {
+  plan?: import('./studioPlans').StudioPlan
+  progressHash?: string
   id: string
   session: string
   profile: string

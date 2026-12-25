@@ -647,8 +647,8 @@ onMounted(() => {
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('online', visibility)
   window.addEventListener('offline', visibility)
-  // A direct launch comes from this tab's explicit prepare-and-open
-  // or launch action. Notifications and restores only show options.
+  // Only an explicit manual launch can start a guest here. Preparations,
+  // notifications and restores always attach to the server's own session.
   const requested = props.direct && props.item !== 'template' ? props.item : ''
   void refresh().then(() => {
     if (
@@ -889,7 +889,9 @@ onBeforeUnmount(() => {
             <b>Plugins → Upload</b>. You can also right-click the accessory and choose <b>Save to Roblox</b>.
           </li>
           <li v-if="isSeries">
-            Select each mask by number. Check its name and thumbnail before each submission.
+            For scheduled batches with Marketplace access, Rayro can advance once a matching listing appears.
+            If Studio asks for network access, the Rayro plugin only reads batch progress. You can also tap
+            the next number yourself. Check the name and thumbnail each time.
           </li>
           <li>
             Choose <b>Avatar Asset → Face Accessory</b> and <b>{{ profile.groupName }}</b>. Check the name,
@@ -924,22 +926,20 @@ onBeforeUnmount(() => {
             Studio.</span
           >
           <span v-else-if="state === 'visible' && panel?.[2] === 480 && panel?.[3] === 198"
-            >Touch ” Login via Browser” and then ”View Firefox” to continue on roblox.com.</span
+            >Tap Login via Browser, then View Firefox to continue on roblox.com.</span
           >
           <span v-else-if="item === 'template'"
             >Test the original model · Do not submit it. Use Quick Login in the Roblox app.</span
           >
           <span v-else-if="state === 'ready' && isSeries"
-            >Rayro Panel → Mask 1 to {{ batch.length }} → Open mailing · Face Accessory ·
-            {{ profile.groupName }}. Check the number and name.</span
+            >Check each mask · Avatar Asset → Face Accessory · {{ profile.groupName }}. Tap a number to open
+            its upload.</span
           >
           <span v-else-if="state === 'ready'"
-            >Loaded mask · Rayro panel → Open shipping · Avatar Asset → Face Accessory ·
+            >If the dialog stays closed, tap Open upload · Avatar Asset → Face Accessory ·
             {{ profile.groupName }}</span
           >
-          <span v-else
-            >In the Roblox app, open Plus → Quick connection. For code by e-mail, key ”Sign in”.</span
-          >
+          <span v-else>In Roblox, choose More → Quick Login. For an email code, tap Sign in.</span>
         </div>
         <div v-if="state === 'ready' && isSeries" class="paste row">
           <img v-if="jobThumbnail(selectedJob)" :src="jobThumbnail(selectedJob)" class="choice" alt="" />

@@ -42,7 +42,13 @@
             AutoButtonColor=true, BorderSizePixel=0
         })
         rounded(btn,10)
-        btn.MouseButton1Click:Connect(function() choose(index) end)
+        btn.MouseButton1Click:Connect(function()
+            following = false
+            if choose(index) and prepared and #rows > 1 then
+                local number, mask = which()
+                if number == index then submit(number,mask) end
+            end
+        end)
         buttons[index]=btn
     end
     local viewport = new("ViewportFrame",root,{
@@ -66,6 +72,7 @@
         })
         rounded(action,12)
         action.MouseButton1Click:Connect(function()
+            following=false
             if shownNumber and shownMask then submit(shownNumber,shownMask)
             else choose(1) end
         end)
@@ -100,26 +107,58 @@
         end
         if dirty then pcall(preview,mask) end
     end
-    -- Only a single, verified file opened in a user-started private session.
-    -- Open the official dialog once. Never submit it or accept a fee here.
+    -- Open one verified file at a time. Never submit the Roblox dialog.
+    -- The optional hint contains only one bit per mask. It has no authority
+    -- to choose a model, publish, spend, or mark a listing as verified.
+    local url = "%%PROGRESS_URL%%"
+    local function follow(number, mask)
+        if url == "" or #rows < 2 or not prepared then return end
+        following = true
+        local http = game:GetService("HttpService")
+        for _=1,144 do
+            task.wait(10)
+            if not following or not privateWorkspace() or not widget.Enabled or lastNumber ~= number then return end
+            local ok, response = pcall(function()
+                return http:RequestAsync({
+                    Url=url, Method="GET", Headers={["X-Rayro-Progress"]="%%PROGRESS_TOKEN%%"}
+                })
+            end)
+            if not ok or not response.Success or not following then return end
+            local flags = response.Body
+            if #flags ~= #rows or flags:find("[^01]") then return end
+            if flags:sub(number,number) == "1" then
+                local current,picked = which()
+                if current ~= number or picked ~= mask or not widget.Enabled or not privateWorkspace()
+                    or sending or choosing or lastNumber ~= number then return end
+                local nextNumber = number+1
+                while nextNumber<=#rows and flags:sub(nextNumber,nextNumber) == "1" do nextNumber+=1 end
+                if nextNumber>#rows then
+                    refresh("Matching listings found. Rayro will verify the files after moderation.")
+                    return
+                end
+                if not choose(nextNumber) or not following then return end
+                number,mask = which()
+                if number~=nextNumber or not submit(number,mask) then return end
+            end
+        end
+    end
     local opened = false
-    local function openSingle()
-        if opened or not prepared or #rows ~= 1 or lastNumber ~= 0 or choosing then return end
+    local function openFirst()
+        if opened or not prepared or lastNumber ~= 0 or choosing then return end
         local number, mask = which()
         if number ~= 1 then return end
         opened = true
         task.delay(0.45, function()
-            if lastNumber ~= 0 or not widget or not widget.Enabled or game.PlaceId ~= 0
-                or game:GetService("RunService"):IsRunning() then return end
+            if lastNumber ~= 0 or not widget or not widget.Enabled or not privateWorkspace() then return end
             local current, picked = which()
-            if current == number and picked == mask then submit(number,mask) end
+            if current == number and picked == mask and submit(number,mask) then follow(number,mask) end
         end)
     end
-    selected.SelectionChanged:Connect(function() refresh() openSingle() end)
+    selected.SelectionChanged:Connect(function() refresh() openFirst() end)
     local show = toolbar:CreateButton("RayroPanel", "Show selection", "", "Panel")
     show.Click:Connect(function()
         widget.Enabled=true
         refresh()
     end)
     refresh()
-    openSingle()
+    openFirst()

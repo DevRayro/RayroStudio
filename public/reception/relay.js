@@ -111,7 +111,7 @@ const notifications = {
   error: 'A UGC preparation requires your attention.',
   video: 'An MP4 is available for 24 hours in My Exports.',
   videoError: 'An MP4 export requires your attention.',
-  desktop: 'Your Studio session is ready on this device.',
+  desktop: 'Studio is ready. Join within 3 minutes to confirm the upload.',
   desktopError: 'Studio couldn’t start. Open Remote Studio to try again.',
 }
 function safeNotice(data) {

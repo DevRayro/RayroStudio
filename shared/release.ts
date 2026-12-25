@@ -17,6 +17,7 @@ export type SalePlan = SaleIntent & {
   note?: string
   rule?: string
   until?: number
+  allowLate?: true
   chargedFee?: number
   confirmedAt?: number
   checkAt?: number
@@ -35,9 +36,18 @@ export type AutoSale = {
   remaining: number
   until: number
 }
-export type UseAutoSale = { id: string; start: number | null }
+export type UseAutoSale = { id: string; start: number | null; starts?: number[]; allowLate?: true }
 export const releaseWindow = 30 * 86400000
+export function allowDelay(s: SalePlan) {
+  return !!(s.rule && s.allowLate === true && s.until && s.start !== null && s.start < s.until)
+}
+// No early publication. A missed sale can switch to immediate only if the
+// owner authorized this exact fallback and the scheduled time has passed.
+export function releaseStart(s: SalePlan, now: number) {
+  return allowDelay(s) && s.start! <= now ? null : s.start
+}
 export function saleCutoff(s: SalePlan) {
+  if (allowDelay(s)) return s.until!
   return Math.min(s.until ?? Infinity, s.start === null ? s.until || 0 : s.start - 60000)
 }
 export function saleDeadline(j: Job) {

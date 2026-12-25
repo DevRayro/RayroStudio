@@ -2,6 +2,8 @@ import { auth } from './state'
 export type Status = {
   supported: boolean
   template: boolean
+  launchBefore?: number
+  launchAlerts?: boolean
   phase: 'off' | 'open' | 'occupied' | 'closing' | 'preparing'
   until?: number
   ticket?: string
@@ -20,7 +22,9 @@ export type Status = {
 }
 
 type Action =
-  { action: 'stop'; ticket: string } | { action: 'start'; confirm: true; item: string; additional: string[] }
+  | { action: 'cancelPlan'; item: string }
+  | { action: 'stop'; ticket: string }
+  | { action: 'start'; confirm: true; item: string; additional: string[] }
 // A failed POST may have reached the server. Callers reconcile by reading
 // the status, never by replaying the launch or a command from the viewer.
 export async function desktop(profile: string, action?: Action) {

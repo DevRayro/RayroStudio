@@ -1,4 +1,12 @@
-import { saleDeadline, saleCutoff, type AutoSale, type UseAutoSale, type SalePlan } from '../shared/release'
+import {
+  saleDeadline,
+  saleCutoff,
+  allowDelay,
+  releaseStart,
+  type AutoSale,
+  type UseAutoSale,
+  type SalePlan,
+} from '../shared/release'
 import {
   allocateSales,
   makeAutoSale,
@@ -7,6 +15,7 @@ import {
   planSale,
   checkRelease as checkSaleRelease,
 } from './release'
+import { makePlan, planKey, planState, planWake, presentStudio, type StudioPlan } from './studioPlans'
 import { isZone } from '../shared/time'
 import { costLedger } from './costLedger'
 import { mediaSpace, contentKey, reuseMedia } from './space'
@@ -416,6 +425,36 @@ export class Studio extends DurableObject<Env> {
       )
       return reply(state(), 200, { 'Set-Cookie': cookieFor(secret, ttl / 1000) })
     }
+    if (path === 'desktop/progress' && !post) {
+      // Read-only, per-guest hint for the local Studio plugin. No browser
+      // cookie, account access, item IDs, metadata or executable commands.
+      const permit = req.headers.get('X-Rayro-Progress') || ''
+      check(/^[A-Za-z0-9_-]{43}$/.test(permit), 'Closed.', 403)
+      const proof = await digest(permit)
+      const desk = this.get<Desk>('desktop')
+      check(
+        desk?.progressHash === proof &&
+          desk.phase === 'open' &&
+          desk.items &&
+          desk.plan &&
+          desk.until > Date.now() &&
+          this.sessionExpiry(desk.session) &&
+          (this.profile(desk.profile).settingsVersion ?? 1) === desk.plan.version,
+        'Closed.',
+        403,
+      )
+      const jobs = this.jobs()
+      const seen = desk.items
+        .map((id) => {
+          const job = jobs.find((j) => j.id === id && j.profile === desk.profile)
+          if (!job || !job.autoArchive || job.step === 'error' || job.step === 'cancelled') return '-'
+          return (job.awaitingReview && job.reviewId) || (job.automatic && job.marketId) ? '1' : '0'
+        })
+        .join('')
+      return new Response(seen, {
+        headers: { 'Cache-Control': 'private, no-store', 'Content-Type': 'text/plain' },
+      })
+    }
     if (path === 'desktop/files') return this.desktopFiles(req, q.get('id') || '')
     if (path === 'render-task') {
       const response = await this.videos.callback(req, q)
@@ -768,7 +807,14 @@ export class Studio extends DurableObject<Env> {
         return reply(this.desktopStatus(p, session))
       }
       const b = await jsonBody(req, 500)
-      if (b.action === 'stop') {
+      if (b.action === 'cancelPlan') {
+        const plan = this.studioPlans().find(
+          (r) => r.profile === p.id && r.session === session && r.ids.includes(b.item),
+        )
+        check(plan, 'Studio has already started or this request is no longer active on this device.', 409)
+        this.dropPlan(plan)
+        await this.schedule()
+      } else if (b.action === 'stop') {
         const remote = this.get<Desk>('desktop')
         if (remote) {
           check(
@@ -1270,11 +1316,19 @@ export class Studio extends DurableObject<Env> {
     if (path === 'jobs') {
       if (!post)
         return reply(
-          this.jobs()
-            .filter((j) => j.group === p.group)
-            .sort((a, b) => b.created - a.created),
+          presentStudio(
+            this.jobs().filter((j) => j.group === p.group),
+            this.studioPlans(),
+            this.get<Desk>('desktop'),
+            session,
+          ).sort((a, b) => b.created - a.created),
         )
       const body = await jsonBody(req, 12000)
+      if (body.openStudio !== undefined)
+        check(
+          body.openStudio === true && body.action === 'create' && body.draft === false,
+          'Only new preparations can start Studio.',
+        )
       if (body.autoSale !== undefined)
         check(
           body.action === 'create' &&
@@ -1571,6 +1625,10 @@ export class Studio extends DurableObject<Env> {
     })
     // All checks have succeeded. No await before the SQLite transaction.
     this.ctx.storage.transactionSync(() => {
+      if (b.openStudio !== undefined) {
+        check(b.openStudio === true && !b.draft, 'Drafts cannot start Studio.')
+        this.queueStudio(p, session, prepared)
+      }
       if (b.autoSale !== undefined) this.reserve(p, session, b.autoSale, prepared)
       for (const row of prepared) this.saveJob(row)
       this.put(key, signature)
@@ -1764,10 +1822,11 @@ export class Studio extends DurableObject<Env> {
       )
       j = this.newJob(p, b, now, jobs)
       if (sale) j.sale = sale
-      if (b.autoSale !== undefined) {
+      if (b.autoSale !== undefined || b.openStudio === true) {
         const job = j
         this.ctx.storage.transactionSync(() => {
-          this.reserve(p, session, b.autoSale, [job])
+          if (b.openStudio === true) this.queueStudio(p, session, [job])
+          if (b.autoSale !== undefined) this.reserve(p, session, b.autoSale, [job])
           this.saveJob(job)
         })
         await this.schedule()
@@ -1893,7 +1952,7 @@ export class Studio extends DurableObject<Env> {
       } else if (b.action === 'auto') {
         check(j.step === 'ready' || j.step === 'draft' || j.step === 'scheduled')
         j.autoArchive = !!b.autoArchive
-        j.awaitingReview = undefined
+        j.awaitingReview = j.reviewId = undefined
         j.nextCheck = j.autoArchive && j.step === 'ready' ? now : undefined
         j.reason = undefined
       } else if (b.action === 'archive') {
@@ -1973,6 +2032,8 @@ export class Studio extends DurableObject<Env> {
         p.place === PLACE &&
         p.universe === UNIVERSE,
       template: !!this.get('rbxm:' + p.id + ':template'),
+      launchBefore: (this.sessionExpiry(session) || 0) - preparationLimit - minutes * 60_000,
+      launchAlerts: this.alerts.watchDesktop(session, p.group),
       remaining,
       limit,
       next,
@@ -2142,6 +2203,13 @@ export class Studio extends DurableObject<Env> {
             result.expires * 1000,
           ),
         })
+        if (latest.plan && this.profile(latest.profile).secrets.market) {
+          for (const j of this.jobs())
+            if (latest.items?.includes(j.id) && j.step === 'ready' && j.autoArchive && !j.awaitingReview) {
+              j.nextCheck = Date.now() + 15000
+              this.saveJob(j)
+            }
+        }
         this.alerts.add(row.profile, 'desktop', 'desktop:' + row.id, row.session)
       }
     } else if (result.phase === 'updating') {
@@ -2149,6 +2217,15 @@ export class Studio extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         this.dropTransfer(row.id)
         this.put('studio-version', { at: Date.now(), updating: true })
+        // The provider explicitly confirmed it did not create a guest.
+        if (
+          current.plan &&
+          !current.allocatedAt &&
+          current.plan.until > Date.now() &&
+          this.sessionExpiry(current.session) &&
+          (this.profile(current.profile).settingsVersion ?? 1) === current.plan.version
+        )
+          this.put(planKey(current.plan), { ...current.plan, retry: Date.now() + 65000 })
         this.put(
           'desktop-history',
           allowance(this.get<Usage[]>('desktop-history'), Date.now()).entries.filter(
@@ -2172,9 +2249,64 @@ export class Studio extends DurableObject<Env> {
     }
     await this.schedule()
   }
-  async startDesktop(p: Account, session: string, item: string, additional: string[]) {
+  private studioPlans(): StudioPlan[] {
+    return this.sql
+      .exec<StoreRow>("SELECT v FROM meta WHERE k LIKE 'studio-plan:%'")
+      .toArray()
+      .map((row) => JSON.parse(row.v))
+  }
+  private dropPlan(plan: StudioPlan) {
+    this.sql.exec('DELETE FROM meta WHERE k=?', planKey(plan))
+  }
+  private queueStudio(p: Account, session: string, jobs: Job[]) {
+    const status = this.desktopStatus(p, session)
+    check(status.supported, 'Remote Studio is unavailable for this profile.', 403)
+    check(status.remaining > 0, 'No Studio minutes remaining. Schedule preparation only.', 409)
+    const expires = (this.sessionExpiry(session) || 0) - preparationLimit - status.minutes * 60_000
+    const plan = makePlan(jobs, session, p.settingsVersion ?? 1, expires, Date.now())
+    this.put(planKey(plan), plan)
+  }
+  private async launchPlanned(plan: StudioPlan) {
+    const now = Date.now()
+    const state = planState(plan, this.jobs(), now)
+    const p = this.profile(plan.profile)
+    const status = this.desktopStatus(p, plan.session)
+    if (
+      state !== 'ready' ||
+      !status.supported ||
+      !status.remaining ||
+      (p.settingsVersion ?? 1) !== plan.version ||
+      !this.sessionExpiry(plan.session)
+    ) {
+      this.dropPlan(plan)
+      if (state !== 'changed')
+        this.alerts.add(plan.profile, 'desktopError', 'connection-error:' + plan.session, plan.session)
+      return
+    }
+    if (this.get<Desk>('desktop') || status.updating) {
+      this.put(planKey(plan), { ...plan, retry: now + 15000 })
+      return
+    }
+    try {
+      await this.startDesktop(p, plan.session, plan.ids[0], plan.ids.slice(1), plan)
+    } catch {
+      const current = this.get<StudioPlan>(planKey(plan))
+      if (current) {
+        if (this.get<Desk>('desktop')) this.put(planKey(plan), { ...plan, retry: Date.now() + 15000 })
+        else {
+          this.dropPlan(plan)
+          this.alerts.add(plan.profile, 'desktopError', 'connection-error:' + plan.session, plan.session)
+        }
+      }
+      // A dispatch with an uncertain result has already consumed the plan.
+      // Opening another paid session here would not be safe.
+    }
+  }
+  async startDesktop(p: Account, session: string, item: string, additional: string[], plan?: StudioPlan) {
     const access = token()
     const proof = await digest(access)
+    const progress = plan && additional.length ? token() : undefined
+    const progressHash = progress && (await digest(progress))
     p = this.profile(p.id)
     const t = Date.now()
     const status = this.desktopStatus(p, session)
@@ -2183,6 +2315,22 @@ export class Studio extends DurableObject<Env> {
     check(status.remaining > 0, 'Credit insufficient time to open a new session.', 429)
     const jobs = this.jobs()
     const items = [item, ...additional]
+    const related = this.studioPlans().filter((r) => r.ids.some((id) => items.includes(id)))
+    if (plan)
+      check(
+        related.length === 1 &&
+          related[0].session === session &&
+          planKey(related[0]) === planKey(plan) &&
+          planState(plan, jobs, t) === 'ready' &&
+          plan.version === (p.settingsVersion ?? 1),
+        'The scheduled Studio launch changed.',
+        409,
+      )
+    check(
+      related.every((r) => r.session === session),
+      'Another device scheduled Studio for this mask.',
+      409,
+    )
     const payload = items.map((id) => {
       const job =
         id === 'template'
@@ -2232,7 +2380,14 @@ export class Studio extends DurableObject<Env> {
       'Reconnect this device before starting Studio.',
       401,
     )
+    const monitor = !!(
+      progress &&
+      p.secrets.market &&
+      items.every((id) => jobs.some((j) => j.id === id && j.autoArchive))
+    )
     const row: Desk = {
+      plan,
+      progressHash: monitor ? progressHash : undefined,
       id: crypto.randomUUID().replaceAll('-', ''),
       profile: p.id,
       session,
@@ -2245,6 +2400,7 @@ export class Studio extends DurableObject<Env> {
     }
     // Nothing may yield between checking the one-session lock and acquiring it.
     this.ctx.storage.transactionSync(() => {
+      for (const pending of related) this.dropPlan(pending)
       this.put('desktop', row)
       this.put('desktop-error', null)
       this.alerts.cancel('connection-error:' + row.session)
@@ -2257,6 +2413,7 @@ export class Studio extends DurableObject<Env> {
         session: row.id,
         ...payload[0],
         prepared: item !== 'template' ? true : undefined,
+        progress: monitor ? progress : undefined,
         additional: additional.length ? payload.slice(1) : undefined,
       })
     })
@@ -2271,8 +2428,10 @@ export class Studio extends DurableObject<Env> {
       if (link.receipt) this.put('studio-installation', link.receipt)
       await this.receiveDesktop(row, link)
     } catch (e) {
-      if (this.get<Desk>('desktop')?.id === row.id) await this.closeDesktop(row)
-      else
+      if (this.get<Desk>('desktop')?.id === row.id) {
+        if (plan) this.desktopFailure(row)
+        await this.closeDesktop(row)
+      } else
         try {
           await control(this.env.STUDIO_REMOTE, row.id)
         } catch {}
@@ -2288,6 +2447,7 @@ export class Studio extends DurableObject<Env> {
       .filter((x) => x.syncAuto)
       .map((x) => (x.syncAt || 0) + 900000)
     if (next) work.push(next.next)
+    for (const plan of this.studioPlans()) work.push(planWake(plan, jobs, Date.now()))
     const release = this.installedCheck(jobs)
     if (release !== undefined) work.push(release)
     const video = this.videos.next()
@@ -2344,6 +2504,9 @@ export class Studio extends DurableObject<Env> {
     }
   }
   private endRules(session?: string, profile?: string) {
+    for (const plan of this.studioPlans())
+      if ((!session || session === plan.session) && (!profile || profile === plan.profile))
+        this.dropPlan(plan)
     const prefix = 'auto-sale:' + (profile ? profile + ':' : '')
     const records = this.sql
       .exec<{ k: string; v: string }>('SELECT k,v FROM meta WHERE k LIKE ?', prefix + '%')
@@ -2475,6 +2638,14 @@ export class Studio extends DurableObject<Env> {
       )
       return
     }
+    if (allowDelay(sale) && sale.start! > now && sale.start! <= now + 90000) {
+      // Roblox requires lead time to schedule. Wait for the promised minute
+      // rather than issue an immediate request before it.
+      sale.next = sale.start!
+      sale.note = 'Approved too close to the sale time. Waiting until the scheduled minute.'
+      this.saveJob(job)
+      return
+    }
     const before = job.revision
     const receiptKey = 'purchase:' + job.group + ':' + job.marketId
     const latest = () => this.jobs().find((j) => j.id === job.id)
@@ -2512,7 +2683,7 @@ export class Studio extends DurableObject<Env> {
       order.id !== current.marketId ||
       order.group !== current.group ||
       order.price !== sale.price ||
-      order.start !== sale.start ||
+      order.start !== releaseStart(sale, Date.now()) ||
       order.payer !== sale.authorization?.payer ||
       order.regional !== sale.regional ||
       !authorizedFee(sale, order.fee)
@@ -2541,6 +2712,8 @@ export class Studio extends DurableObject<Env> {
     sale.state = receipt.state
     if (receipt.state === 'accepted' || receipt.state === 'pending') {
       sale.chargedFee = order.fee
+      if (sale.start !== null && order.start === null)
+        sale.note = 'Released after the planned time, within your authorization.'
       sale.checkAt = Math.max(Date.now() + 15000, (sale.start || 0) + 15000)
       sale.checkUntil = sale.checkAt + 3600000
     } else this.alerts.add(job.group, 'saleError', 'sale:' + job.id)
@@ -2554,19 +2727,49 @@ export class Studio extends DurableObject<Env> {
   }
   async seekSubmission(job: Job) {
     const age = Date.now() - (job.readyAt || 0)
-    const recheck = Date.now() + (job.sale?.state === 'waiting' ? (age < 1800000 ? 1 : 5) : 15) * 60_000
+    const desk = this.get<Desk>('desktop')
+    const follow = !!(
+      desk?.plan &&
+      this.profile(job.profile).secrets.market &&
+      desk.phase === 'open' &&
+      desk.items?.includes(job.id) &&
+      !job.reviewId
+    )
+    const recheck =
+      Date.now() + (follow ? 15000 : (job.sale?.state === 'waiting' ? (age < 1800000 ? 1 : 5) : 15) * 60_000)
     try {
       const p = this.profile(job.profile)
-      const visible = await this.cached('catalog:' + job.group, 300000, () => catalogue(job.group)).catch(
-        () => [],
-      )
+      const visible = job.reviewId
+        ? []
+        : await this.cached('catalog:' + job.group, 300000, () => catalogue(job.group)).catch(() => [])
       const data = [...visible]
       const pendingIds = new Set<string>()
       if (p.secrets.market) {
         const key = await this.secret(p, 'market')
-        const recent = await this.cached('listings:' + job.group, 60000, () =>
-          listCreator(job.group, key),
-        ).catch(() => [])
+        // A pending listing can leave the recent page during a long review.
+        // Pin it for reads only. It still needs the engine and archive checks.
+        const recent = job.reviewId
+          ? [await readListing(job.group, job.reviewId, key)]
+          : await this.cached('listings:' + job.group, follow ? 12000 : 60000, () =>
+              listCreator(job.group, key),
+            ).catch(() => [])
+        if (
+          job.reviewId &&
+          recent[0] &&
+          ['Rejected', 'Removed', 'Action required'].includes(recent[0].status)
+        ) {
+          const latest = this.jobs().find((j) => j.id === job.id)
+          if (latest?.step === 'ready' && latest.reviewId === job.reviewId && latest.autoArchive) {
+            latest.nextCheck = undefined
+            latest.reason =
+              'Roblox reported “' +
+              recent[0].status +
+              '” for the matching listing. Check Creator Hub before resubmitting.'
+            if (latest.sale?.state === 'waiting') this.stopRelease(latest, latest.reason)
+            else this.saveJob(latest)
+          }
+          return
+        }
         // Private listings have a reliable createdTime, including items
         // missing from the public catalog. A pending item can fail LoadAsset.
         for (const entry of recent) {
@@ -2580,13 +2783,15 @@ export class Studio extends DurableObject<Env> {
       }
       const all = this.jobs()
       const current = all.find((j) => j.id === job.id)
-      if (!current || current.step !== 'ready' || !current.autoArchive) return
+      if (!current || current.step !== 'ready' || !current.autoArchive || current.reviewId !== job.reviewId)
+        return
       const found = candidate(current, all, data)
       if (found && pendingIds.has(found.id)) {
         const deadline =
           current.sale?.state === 'waiting' ? saleCutoff(current.sale) : (current.readyAt || 0) + 7 * 86400000
-        current.awaitingReview = recheck < deadline
-        current.nextCheck = current.awaitingReview ? recheck : undefined
+        current.reviewId = found.id
+        current.awaitingReview = true
+        current.nextCheck = recheck < deadline ? recheck : undefined
         if (!current.nextCheck) current.reason = 'Moderation has not finished. Check the listing later.'
         this.saveJob(current)
         return
@@ -2600,8 +2805,9 @@ export class Studio extends DurableObject<Env> {
       /* A temporary outage must not affect Studio or the pending copy. */
     }
     const current = this.jobs().find((j) => j.id === job.id)
-    if (current && current.step === 'ready' && current.autoArchive) {
-      current.awaitingReview = undefined
+    if (current && current.step === 'ready' && current.autoArchive && current.reviewId === job.reviewId) {
+      // A timeout or an empty catalog does not make resubmission safe.
+      if (!current.reviewId) current.awaitingReview = undefined
       current.nextCheck =
         recheck <
         (current.sale?.state === 'waiting' ? saleCutoff(current.sale) : (current.readyAt || 0) + 7 * 86400000)
@@ -2650,6 +2856,34 @@ export class Studio extends DurableObject<Env> {
         if (pendingSale.sale?.state === 'waiting') await this.releaseSale(pendingSale)
         else await this.verifyPublished(pendingSale)
       }
+      const prepared = this.jobs()
+      const guest = this.get<Desk>('desktop')
+      // A server-started session is finished only after independent, verified
+      // archive readback for every selected mask. A name match is insufficient.
+      if (
+        guest?.plan &&
+        guest.phase === 'open' &&
+        guest.items?.length &&
+        guest.items.every((id) =>
+          prepared.some(
+            (j) =>
+              j.id === id &&
+              j.profile === guest.profile &&
+              j.automatic &&
+              j.step === 'archived' &&
+              j.verifiedVersion &&
+              j.marketId &&
+              Number.isFinite(j.archiveZ),
+          ),
+        )
+      ) {
+        await this.closeDesktop(guest)
+      }
+      const at = Date.now()
+      const plan = this.studioPlans()
+        .filter((r) => planWake(r, prepared, at) <= at)
+        .sort((a, b) => a.due - b.due)[0]
+      if (plan) await this.launchPlanned(plan)
       const p = this.profiles().find((x) => x.syncAuto && (x.syncAt || 0) + 900000 <= now)
       if (p) {
         try {

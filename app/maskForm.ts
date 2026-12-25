@@ -1,6 +1,7 @@
 import type { Copy, Input } from './scratch'
 
 export type Submission = {
+  openStudio?: true
   autoSale?: import('../shared/release').UseAutoSale
   sale?: import('../shared/release').SaleIntent
   id: string

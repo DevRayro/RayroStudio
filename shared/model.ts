@@ -126,6 +126,8 @@ export type JobMilestone = {
   version?: string
 }
 export type Job = {
+  // Read-only hint for the device viewing the queue.
+  studio?: 'queued' | 'preparing' | 'open' | 'other'
   sale?: import('./release').SalePlan
   revision?: number
   editedAt?: number
@@ -169,6 +171,7 @@ export type Job = {
   nextCheck?: number
   matchAttempts?: number
   awaitingReview?: boolean
+  reviewId?: string
   readyAt?: number
   unsafeRetry?: boolean
   submittedAt?: number

@@ -10,6 +10,7 @@ export type BatchRow = {
   due?: number
 }
 export type MaskBatch = {
+  openStudio?: true
   autoSale?: import('./release').UseAutoSale
   id: string
   profile: string
@@ -36,7 +37,7 @@ export type BatchPlan = {
   }[]
 }
 export const paceOptions: { value: StepTime; label: string }[] = [
-  { value: 'together', label: 'Next' },
+  { value: 'together', label: 'All together' },
   { value: 'hour', label: 'One per hour' },
   { value: 'day', label: 'One per day' },
   { value: 'twoDays', label: 'One every two days' },

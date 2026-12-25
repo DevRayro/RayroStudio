@@ -74,14 +74,30 @@ class PackageTest(unittest.TestCase):
             with self.assertRaises((ValueError, KeyError)):
                 files(inval)
 
+    def test_isolated_progress_signal(self):
+        origin="https://studio-owner.tests.workers.dev"
+        value=dict(start(2),progress="k"*43)
+        for obj,target in [(value,origin+"/extra"),(value,None),(dict(value,progress="constant"),origin),
+                           (dict(start(1),progress="k"*43),origin),(value,"https://outside.test")]:
+            with self.assertRaises(ValueError):
+                files(obj,origin=target)
+        for name,blob in files(value,origin=origin).items():
+            self.assertEqual(b"k"*43 in blob, name == "Rayro.lua")
+            self.assertEqual(origin.encode() in blob, name == "Rayro.lua")
+
     @unittest.skipUnless(LUAU, "Set LUAU_BIN to run the toolbar checks with Luau")
     def test_generated_luau(self):
         wrapper = (ROOT / "tests" / "plugin-mock.luau").read_text()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "check.luau"
-            for n, prepared in [(1, False), (1, True), (6, True)]:
-                package = files(start(n, prepared))
+            cases=[(1,False,"none"),(1,True,"none")]+[(6,True,s) for s in ("none","active","denied","bad","switch")]
+            for n, prepared, signal in cases:
+                params=start(n, prepared)
+                if signal!="none":
+                    params["progress"]="k"*43
+                package = files(params,origin="https://studio-owner.tests.workers.dev")
                 text = wrapper.replace("%%COUNT%%", str(n)).replace("%%SEND%%", str(prepared).lower())
+                text = text.replace("%%SIGNAL%%",signal)
                 text = text.replace("%%CLI%%", package["select.luau"].decode())
                 for dock in ("true", "false"):
                     source = text.replace("%%TOOLBAR%%", package["Rayro.lua"].decode())

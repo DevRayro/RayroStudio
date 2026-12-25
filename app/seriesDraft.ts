@@ -16,6 +16,7 @@ export type Plan = {
   step: StepTime
   mode: 'draft' | 'now' | 'later'
   autoArchive: boolean
+  scheduleSales?: boolean
   date: string
   zone: string
   second: boolean

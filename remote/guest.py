@@ -42,7 +42,7 @@ def validate(row):
     return binary
 
 
-def files(data, seconds=LIMIT):
+def files(data, seconds=LIMIT, *, origin=None):
     if type(seconds) is not int or seconds not in [n * 60 for n in MINUTES]:
         raise ValueError("duration")
     sid = data["session"]
@@ -74,6 +74,18 @@ def files(data, seconds=LIMIT):
     run_script = source + "\nopenMasks()\n"
     toolbar = (ROOT / "plugin.luau").read_text(encoding="utf-8")
     toolbar = toolbar.replace("%%PANEL%%", (ROOT / "panel.luau").read_text(encoding="utf-8"))
+    # A short-lived read-only status signal for scheduled multi-mask sessions.
+    # Neither the URL nor the permission is taken from a user-controlled field.
+    progress = data.get("progress")
+    endpoint = ""
+    if progress is not None:
+        if (not prepared or not extra or not isinstance(progress, str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", progress)
+                or not isinstance(origin, str)
+                or not re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev", origin)):
+            raise ValueError("progress")
+        endpoint = origin + "/api/desktop/progress"
+    toolbar = toolbar.replace("%%PROGRESS_URL%%", endpoint).replace("%%PROGRESS_TOKEN%%", progress or "")
     toolbar = toolbar.replace("%%SELECT%%", source).replace("%%PREPARED%%", "true" if prepared else "false")
     return {
         **payload,

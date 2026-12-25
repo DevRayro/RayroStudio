@@ -71,8 +71,15 @@ export async function checkUGC(page, host) {
         return reply(
           jobs.map((x) =>
             ready
-              ? { ...x, step: 'ready', verifiedVersion: '3', image: '73', inspection: { bytes: 150 } }
-              : x,
+              ? {
+                  ...x,
+                  studio: 'preparing',
+                  step: 'ready',
+                  verifiedVersion: '3',
+                  image: '73',
+                  inspection: { bytes: 150 },
+                }
+              : { ...x, studio: x.openStudio ? 'queued' : undefined },
           ),
         )
       const b = req.postDataJSON()
@@ -131,9 +138,16 @@ export async function checkUGC(page, host) {
   assert.equal(jobs[0].name, 'Dawn')
   assert.deepEqual(jobs[0].autoSale, { id: rule.id, start: null })
   assert(!jobs[0].sale && !jobs[0].ownerCode && !jobs[0].marketKey)
+  assert.equal(jobs[0].openStudio, true)
   ready = true
+  Object.assign(desk, {
+    phase: 'preparing',
+    item: jobs[0].id,
+    items: [jobs[0].id],
+    ticket: 'mock',
+    until: Date.now() + 45000,
+  })
   await page.getByTitle('Refresh', { exact: true }).first().click()
   await button('Stop session').waitFor()
-  assert.equal(starts.length, 1)
-  assert.equal(starts[0].item, jobs[0].id)
+  assert.equal(starts.length, 0, 'the tab must attach without starting another session')
 }

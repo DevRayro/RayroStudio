@@ -17,6 +17,18 @@ services.RunService = {IsRunning=function() return false end}
 local deferred
 local task={delay=function(_,callback) assert(not deferred) deferred=callback end}
 local now = 0
+local signal = "%%SIGNAL%%"
+local reads = 0
+task.wait=function(seconds) now += seconds end
+services.HttpService = {RequestAsync=function(_,request)
+    assert(request.Url=="https://studio-owner.tests.workers.dev/api/desktop/progress" and request.Method=="GET")
+    assert(request.Headers["X-Rayro-Progress"]==string.rep("k",43))
+    reads += 1
+    if signal=="denied" then return {Success=false} end
+    if signal=="bad" then return {Success=true,Body="101-00"} end
+    if signal=="switch" then selection={copies[2]} end
+    return {Success=true,Body=string.rep("1",math.min(count,reads))..string.rep("0",math.max(0,count-reads))}
+end}
 local os={clock=function() return now end}
 local change
 services.Selection = {
@@ -94,13 +106,14 @@ do
 end
 assert(#copies == count and restored == count and selection[1]==copies[1])
 local initial = 0
-if dock and prepared and count==1 then
+if dock and prepared then
     assert(deferred and dialogs==0)
     if %%CHANGE%% then selection={} end
     deferred()
-    initial=%%CHANGE%% and 0 or 1
+    initial=%%CHANGE%% and 0 or (signal=="active" and count or 1)
     assert(dialogs==initial)
-    now=5
+    assert(reads==(%%CHANGE%% and 0 or (signal=="active" and count or signal=="none" and 0 or 1)))
+    now+=5
 else
     assert(not deferred)
 end
@@ -117,7 +130,7 @@ if dock then
             selection={copies[i%count+1]}
             if count==1 then selection={} end
             controls.OpenDialog.fire()
-            assert(dialogs==initial+i-1)
+            assert(dialogs==initial+i-(count==1 and 1 or 0))
             controls["Pick"..i].fire()
             controls.OpenDialog.fire()
             controls.OpenDialog.fire()

@@ -34,7 +34,7 @@ export function candidate(job: Job, all: Job[], catalog: Product[]) {
   return options.length === 1 ? options[0] : undefined
 }
 export function archiveReady(j: Job, marketId: string, automatic: boolean, now: number) {
-  j.awaitingReview = undefined
+  j.awaitingReview = j.reviewId = undefined
   j.marketId = marketId
   j.automatic = automatic
   j.submittedAt = now

@@ -9,6 +9,10 @@ local refresh = nil
 local choosing = false
 local sending = false
 local lastNumber, lastTime = 0, -math.huge
+local following = false
+local function privateWorkspace()
+    return game.PlaceId == 0 and not game:GetService("RunService"):IsRunning()
+end
 
 local function which()
     local selection = selected:Get()
@@ -20,7 +24,7 @@ local function which()
 end
 
 local function choose(index)
-    if sending or choosing or not rows[index] then return end
+    if sending or choosing or not rows[index] or not privateWorkspace() then return end
     choosing = true
     local ok = pcall(function()
         local mask = resolve(rows[index])
@@ -30,10 +34,11 @@ local function choose(index)
     choosing = false
     if widget then widget.Enabled = true end
     if refresh then refresh(not ok and "Try again or insert the file from Documents." or nil) end
+    return ok
 end
 
 local function submit(expected, shown)
-    if not prepared or sending or choosing then return end
+    if not prepared or sending or choosing or not privateWorkspace() then return end
     local number, mask = which()
     if not number or expected ~= number or shown ~= mask then
         if refresh then refresh("Selection changed. Check the mask.") end
@@ -46,6 +51,7 @@ local function submit(expected, shown)
     local ok = pcall(function() plugin:SaveSelectedToRoblox() end)
     sending = false
     if not ok and refresh then refresh("Right-click the mask and choose Save to Roblox.") end
+    return ok
 end
 
 -- Keep these independent. The toolbar also works if a widget API is unavailable.
@@ -53,11 +59,11 @@ for index, row in rows do
     local number = tostring(index)
     local caption = #rows == 1 and "Rayro" or "Mask " .. number
     local button = toolbar:CreateButton("RayroSelect" .. number, "Select mask " .. number, "", caption)
-    button.Click:Connect(function() choose(index) end)
+    button.Click:Connect(function() following=false choose(index) end)
 end
 if %%PREPARED%% then
     local sendButton = toolbar:CreateButton("RayroSave", "Open the Roblox upload dialog", "", "Upload")
-    sendButton.Click:Connect(function() submit(which()) end)
+    sendButton.Click:Connect(function() following=false submit(which()) end)
 end
 
 local function panel()
