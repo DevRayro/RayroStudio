@@ -367,7 +367,13 @@ async function material(m: MeshSpec, modelFile?: string, privateFile?: string, s
   })
 }
 
-export async function dress(parts: Record<Body, T.Group>, item: EditItem, surface: Surface, more: boolean) {
+export async function dress(
+  parts: Record<Body, T.Group>,
+  item: EditItem,
+  surface: Surface,
+  more: boolean,
+  classic?: { upper: boolean; lower: boolean },
+) {
   const m = item.mount
   const w = m?.wrap
   if (!m || !w?.file || !item.modelFile) throw Error('Incomplete saved clothing.')
@@ -376,7 +382,8 @@ export async function dress(parts: Record<Body, T.Group>, item: EditItem, surfac
     bytes(fileUrl(item.modelFile)),
     bytes(fileUrl(w.file)),
   ])
-  const geometry = fitGeometry(new Float32Array(raw), layer, w, surface, more)
+  const block = [64, 65, 67, 68].includes(item.kind) ? classic?.upper : classic?.lower
+  const geometry = fitGeometry(new Float32Array(raw), layer, w, surface, more, block ? item.kind : 0)
   try {
     const mat = await material(m, item.modelFile, item.privateFile)
     const graphic = new T.SkinnedMesh(geometry, mat)

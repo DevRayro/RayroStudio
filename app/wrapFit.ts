@@ -165,12 +165,65 @@ function fittingField(controls: Float32Array, previous: Surface) {
   return { sample, weights, advance }
 }
 
+// The unification cage follows the rounded ankle and shoulder of an R15.
+// Where a fitted garment would intersect a square R6 limb, ease its surface
+// outwards in torso space. Preserve open cuffs and already loose surfaces.
+export function clearClassic(p: T.Vector3, kind: number) {
+  const { smoothstep } = T.MathUtils
+  const x = Math.abs(p.x),
+    z = Math.abs(p.z)
+  if (kind === 70 || kind === 71) {
+    if (p.y > -0.95 || p.y < -3.08) return
+    const center = kind === 70 ? -0.5 : 0.5
+    const dx = p.x - center
+    const r = Math.max(Math.abs(dx), z)
+    // At full stride the underside of the flat R6 foot is visible. Give
+    // thin soles a little clearance, tapering back out for thick platforms.
+    const down = -p.y
+    p.y -= 0.024 * smoothstep(down, 2.86, 2.98) * (1 - smoothstep(down, 2.99, 3.04))
+    if (r < 0.16 || r > 0.71) return
+    const corner = smoothstep(Math.min(Math.abs(dx), z) / r, 0.42, 1)
+    const needed = 0.522 + 0.22 * (r - 0.35) + 0.03 * corner
+    const scale = 1 + (Math.max(0, needed - r) * smoothstep(r, 0.16, 0.32)) / r
+    p.x = center + dx * scale
+    p.z *= scale
+    // Prevent long triangles from cutting across the inner ankle corner.
+    const depth = Math.abs(p.z)
+    const inward = smoothstep(-2 * dx * center, 0.05, 0.25)
+    p.z +=
+      Math.sign(p.z) *
+      inward *
+      smoothstep(depth, 0.1, 0.26) *
+      Math.max(0, 0.534 + 0.12 * (depth - 0.37) - depth)
+    const side = Math.abs(p.x - center)
+    p.x -=
+      Math.sign(center) *
+      inward *
+      smoothstep(side, 0.13, 0.26) *
+      Math.max(0, 0.522 + 0.22 * (side - 0.39) - side)
+    return
+  }
+  if (kind === 66 || kind === 69 || kind === 72) {
+    if (p.y > -0.44 || p.y < -3.04 || x > 1.17) return
+    const front = smoothstep(z, 0.19, 0.39) * (1 - smoothstep(x, 1, 1.17))
+    p.z += Math.sign(p.z) * front * Math.max(0, 0.54 + 0.16 * (z - 0.45) - z)
+  }
+  if (kind === 64 || kind === 65 || kind === 67 || kind === 68) {
+    if (x > 2.16 || p.y > 1.2 || p.y < -1.02) return
+    const cap = smoothstep(p.y, 0.76, 0.91) * smoothstep(x, 0.38, 0.62)
+    p.y += cap * Math.max(0, 1.036 + 0.25 * (p.y - 0.98) - p.y)
+    const flat = smoothstep(z, 0.27, 0.44) * (1 - smoothstep(x, 1.98, 2.16))
+    p.z += Math.sign(p.z) * flat * Math.max(0, 0.54 + 0.16 * (z - 0.45) - z)
+  }
+}
+
 export function fitGeometry(
   raw: Float32Array,
   wrap: ArrayBuffer,
   spec: Wrap,
   surface: Surface,
   more = false,
+  classicKind = 0,
 ) {
   const packet = readWrap(wrap)
   if (!packet || raw.length !== packet.vertices * 8)
@@ -196,6 +249,7 @@ export function fitGeometry(
     const authored = skin[offset + 4] + skin[offset + 5] + skin[offset + 6] + skin[offset + 7] > 0
     if (!fit || (!authored && !fit.indices)) {
       const { result, linear } = field.sample(p)
+      if (classicKind) clearClassic(result, classicKind)
       if (!Number.isFinite(result.lengthSq()) || result.lengthSq() > 250000)
         throw Error('Invalid fitted positions.')
       fit = { pos: result, normal: linear.invert().transpose() }

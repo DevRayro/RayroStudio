@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { BufferGeometry, Float32BufferAttribute } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
 import { clip, type EditItem, type Film } from '../app/film'
 import { prepareWrap, skinData } from '../app/wrapSource'
-import { fitGeometry } from '../app/wrapFit'
+import { clearClassic, fitGeometry } from '../app/wrapFit'
 import { readWrap, validTarget, wrapFile } from '../shared/wrap'
 import { videoProblem } from '../shared/renders'
 import { validateFilm } from '../worker/project'
@@ -74,6 +74,59 @@ test('positions fit without losing garment topology, UV or creator bone weights 
   expect(next.attributes.skinIndex.getX(0)).toBe(1)
   expect(next.attributes.skinWeight.getX(0)).toBe(1)
   expect(triangle[2]).toBe(0)
+})
+test('square R6 shoes clear the ankle and foot without closing the cuff or moving loose trim', () => {
+  for (const sign of [-1, 1]) {
+    const kind = sign === -1 ? 70 : 71
+    for (const z of [-0.411, 0.411]) {
+      const corner = new Vector3(sign * 0.169, -2.245, z)
+      clearClassic(corner, kind)
+      expect(sign * corner.x).toBeLessThan(0)
+      expect(Math.abs(corner.z)).toBeGreaterThan(0.5)
+      expect(Math.sign(corner.z)).toBe(Math.sign(z))
+      expect(corner.y).toBe(-2.245)
+    }
+    // A long diagonal from the inside of a tall boot to the back can
+    // still cut the corner even when the two endpoints clear the leg.
+    const side = new Vector3(sign * 0.015, -2.313, 0.023)
+    const back = new Vector3(sign * 0.254, -2.278, 0.489)
+    clearClassic(side, kind)
+    clearClassic(back, kind)
+    for (let i = 0; i <= 30; i++) {
+      const step = side.clone().lerp(back, i / 30)
+      expect(Math.max(Math.abs(step.x - sign * 0.5), step.z)).toBeGreaterThan(0.5)
+    }
+    const sole = new Vector3(sign * 0.5, -2.99, 0)
+    clearClassic(sole, kind)
+    expect(sole.y).toBeLessThan(-3)
+    expect(sole.x).toBe(sign * 0.5)
+    expect(sole.z).toBe(0)
+    for (const pt of [
+      new Vector3(sign * 0.5, -2, 0),
+      new Vector3(sign * 0.5, -3.05, 0),
+      new Vector3(sign * 0.5, -3.15, -0.4),
+      new Vector3(sign * 1.35, -2, 0.4),
+    ]) {
+      const fitted = pt.clone()
+      clearClassic(fitted, kind)
+      expect(fitted).toEqual(pt)
+    }
+  }
+})
+test('a close shirt or pair of shorts clears the flat body while other categories keep their shape', () => {
+  const shoulder = new Vector3(1.42, 0.952, 0.48)
+  clearClassic(shoulder, 64)
+  expect(shoulder.y).toBeGreaterThan(1)
+  expect(shoulder.z).toBeGreaterThan(0.5)
+  const shorts = new Vector3(0, -1.34, -0.43)
+  clearClassic(shorts, 69)
+  expect(shorts.z).toBeLessThan(-0.5)
+  const base = new Vector3(0.169, -2.245, 0.411)
+  const original = base.clone()
+  clearClassic(base, 0)
+  expect(base).toEqual(original)
+  clearClassic(base, 42)
+  expect(base).toEqual(original)
 })
 test('invalid joint indices, mismatched triangles, malformed bodies and excessive sizes fail closed', () => {
   const data = wrapFile(controls, authored)

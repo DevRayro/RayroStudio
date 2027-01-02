@@ -113,7 +113,7 @@ export class Renderer {
           }
           layers.sort((a, b) => (ranks[a.kind] ?? 7) - (ranks[b.kind] ?? 7))
           for (let index = 0; index < layers.length; index++)
-            await dress(actor.parts, layers[index], surface, index + 1 < layers.length)
+            await dress(actor.parts, layers[index], surface, index + 1 < layers.length, actor.classic)
         }
         for (const item of c.items) {
           if (item.mode === 'object') actor.parents[item.slot].add(await accessory(item))
