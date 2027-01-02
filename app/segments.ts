@@ -86,5 +86,5 @@ export function segmentedBody(nodes: Node[]) {
   if (index === 1 && segmentSockets[1].some((name) => name.endsWith('RigAttachment') && !sockets[name]))
     throw Error('Missing torso joints.')
   const part: BodyMesh = { mesh: pieces[0].mesh, assembly: { pieces, sockets } }
-  return { owner: folder, kind: characterKinds[index], part, sources: [folder, ...parts] }
+  return { owner: folder, kind: characterKinds[index], part }
 }

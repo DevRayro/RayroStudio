@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { plainPng, videoSource, VideoMemory } from '../app/videoSource'
+import { plainPng, videoBatch, videoSource, VideoMemory } from '../app/videoSource'
 import { texturePng } from '../worker/texture'
 
 const denied =
@@ -41,12 +41,43 @@ test('in-memory playback limits both bytes and file count across uploads', () =>
   cache.keep('c', new ArrayBuffer(17))
   expect(cache.get('c')).toBeUndefined()
   cache.keep('d', new ArrayBuffer(1))
-  expect(cache.get('a')).toBeUndefined()
-  expect(cache.get('b')).toBe(geom)
+  expect(cache.get('b')).toBeUndefined()
+  expect(cache.get('a')).toBe(blob)
   const many = new VideoMemory()
-  for (let i = 0; i < 37; i++) many.keep(String(i), geom)
-  expect(many.get('0')).toBeUndefined()
-  expect(many.get('1')).toBe(geom)
+  for (let i = 0; i < 60; i++) many.keep(String(i), geom)
+  expect(many.get('0')).toBe(geom)
+  for (let i = 60; i < 98; i++) many.keep(String(i), geom)
+  expect(many.get('0')).toBe(geom)
+  expect(many.get('1')).toBeUndefined()
+  expect(many.get('2')).toBeUndefined()
+  expect(many.get('3')).toBe(geom)
+})
+test('a multipart body waits for active transfers and skips queued work after a refusal', async () => {
+  const reads: number[] = []
+  const complete: number[] = []
+  await expect(
+    videoBatch([1, 2, 3, 4, 5], 2, async (id) => {
+      reads.push(id)
+      if (id === 1) throw Error('Missing original')
+      await Promise.resolve()
+      complete.push(id)
+    }),
+  ).rejects.toThrow('Missing original')
+  expect(reads).toEqual([1, 2])
+  expect(complete).toEqual([2])
+  let active = 0,
+    peak = 0
+  await videoBatch(
+    Array.from({ length: 10 }, (_, i) => i),
+    3,
+    async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+    },
+  )
+  expect(active).toBe(0)
+  expect(peak).toBe(3)
 })
 test('plain PNGs retain the original compressed pixels and other formats use canvas conversion', async () => {
   const bytes = Uint8Array.from(

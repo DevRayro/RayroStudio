@@ -45,6 +45,19 @@ async function retrieve(url: string) {
   return res
 }
 const redirects = [301, 302, 303, 307, 308]
+// Bind to the requested Asset Delivery endpoint. When Roblox echoes the ID
+// or the catalogue type, verify it before following any media location.
+type Delivery = { location?: string; assetId?: string | number; assetTypeId?: string | number }
+function verifyDelivery(id: string, response: Response, info?: Delivery | null, kind?: number) {
+  for (const actual of [response.headers.get('roblox-assetid'), info?.assetId]) {
+    if (actual != null) check(String(actual) === id, 'Roblox returned a different asset ID.', 422)
+  }
+  if (kind !== undefined)
+    for (const actual of [response.headers.get('roblox-assettypeid'), info?.assetTypeId]) {
+      if (actual != null)
+        check(String(actual) === String(kind), 'Roblox returned a different catalogue type.', 422)
+    }
+}
 // Roblox alternates between signed contentdelivery links and rbxcdn. Only
 // follow addresses returned by Roblox, checking each hop independently.
 async function delivered(location: unknown) {
@@ -72,6 +85,7 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
   numeric(id)
   // Free assets may be readable without any key. Only the authenticated assets API receives credentials.
   let response = await retrieve('https://assetdelivery.roblox.com/v1/asset/?id=' + id)
+  if (response.ok || redirects.includes(response.status)) verifyDelivery(id, response)
   if (redirects.includes(response.status)) {
     response = await delivered(response.headers.get('location'))
   }
@@ -92,7 +106,7 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
 
 // Only the documented Asset Delivery endpoint receives the access token.
 // The signed file is downloaded independently, with no forwarded headers.
-export async function videoAsset(id: string, access: (rejected?: string) => Promise<string>) {
+export async function videoAsset(id: string, access: (rejected?: string) => Promise<string>, kind?: number) {
   const url = cloud + 'asset-delivery-api/v1/assetId/' + numeric(id)
   let rejected: string | undefined
   for (let i = 0; i < 2; i++) {
@@ -114,9 +128,9 @@ export async function videoAsset(id: string, access: (rejected?: string) => Prom
     if (res.status === 401) throw new Fault('Reconnect video items in Profiles and access → Roblox.', 403)
     const redirect = redirects.includes(res.status)
     check(res.ok || redirect, 'Roblox denied access to file ' + id + ' for this group.', 403)
-    const location = redirect
-      ? res.headers.get('Location')
-      : (await res.json<{ location?: string }>().catch(() => null))?.location
+    const info = redirect ? undefined : await res.json<Delivery>().catch(() => null)
+    verifyDelivery(id, res, info, kind)
+    const location = redirect ? res.headers.get('Location') : info?.location
     check(location, 'Roblox did not deliver file ' + id + '.', 403)
     const response = await delivered(location)
     check(response.ok, 'Roblox could not deliver file ' + id + '.', 502)

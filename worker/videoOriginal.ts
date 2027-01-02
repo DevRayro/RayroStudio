@@ -17,7 +17,7 @@ export class VideoOriginals {
     private login: VideoLogin,
     private card: (id: string) => Promise<Product>,
   ) {}
-  private async lookup(id: string, download: (id: string) => Promise<ArrayBuffer>) {
+  private async lookup(id: string, download: (id: string, kind?: number) => Promise<ArrayBuffer>) {
     const card = await this.card(id)
     const rigid = card.kind !== 10 && rigidKinds.has(card.kind)
     const layered = layeredKinds.has(card.kind)
@@ -25,7 +25,7 @@ export class VideoOriginals {
       card.id === id && (rigid || layered || bodyIndex(card.kind) >= 0 || r6Layer[card.kind]),
       'Choose a wearable catalogue item.',
     )
-    const raw = await download(id)
+    const raw = await download(id, card.kind)
     let item: Original
     try {
       item = originalItem(id, raw)
@@ -57,14 +57,18 @@ export class VideoOriginals {
     const revision = this.login.revision(group)
     check(revision, restricted, 403)
     const active = () => check(revision === this.login.revision(group), restricted, 403)
-    const download = async (id: string) => {
+    const download = async (id: string, kind?: number) => {
       active()
-      const data = await videoAsset(id, async (rejected) => {
-        active()
-        const token = await this.login.access(group, rejected)
-        active()
-        return token
-      })
+      const data = await videoAsset(
+        id,
+        async (rejected) => {
+          active()
+          const token = await this.login.access(group, rejected)
+          active()
+          return token
+        },
+        kind,
+      )
       active()
       return data
     }

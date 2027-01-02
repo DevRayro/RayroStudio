@@ -46,6 +46,25 @@ export function plainPng(data: ArrayBuffer) {
   return false
 }
 
+// The same small pool covers a multipart mesh, all its cages and its maps.
+// On failure wait for active transfers and leave the rest of the queue alone.
+export async function videoBatch<T>(items: T[], width: number, run: (item: T) => Promise<unknown>) {
+  if (!Number.isInteger(width) || width < 1) throw Error('Invalid transfer limit.')
+  let next = 0
+  const errors: string[] = []
+  async function lane() {
+    while (!errors.length && next < items.length) {
+      try {
+        await run(items[next++])
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : 'Could not load a model file.')
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane))
+  if (errors.length) throw Error([...new Set(errors)].join(' '))
+}
+
 // Keep compressed surfaces and verified geometry briefly in memory so that
 // fitting, playing and exporting do not each download the same private file.
 export class VideoMemory {
@@ -53,12 +72,18 @@ export class VideoMemory {
   private bytes = 0
   constructor(private limit = 24 * 1024 * 1024) {}
   get(id: string) {
-    return this.files.get(id)
+    const data = this.files.get(id)
+    if (data) {
+      this.files.delete(id)
+      this.files.set(id, data)
+    }
+    return data
   }
   keep(id: string, value: Blob | ArrayBuffer) {
     const size = value instanceof Blob ? value.size : value.byteLength
     if (!size || size > this.limit || this.files.has(id)) return
-    while (this.files.size >= 36 || this.bytes + size > this.limit) {
+    // A dressed R15 body alone can reference more than 36 small files.
+    while (this.files.size >= 96 || this.bytes + size > this.limit) {
       const first = this.files.keys().next().value!
       const old = this.files.get(first)!
       this.bytes -= old instanceof Blob ? old.size : old.byteLength

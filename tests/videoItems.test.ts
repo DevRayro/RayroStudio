@@ -4,7 +4,7 @@ import { bodyMatches, clip, type EditItem, type Film } from '../app/film'
 import { describe as fit } from '../app/fit'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
-import { characterMesh, checkSource, savedOriginal } from '../app/originals'
+import { characterMesh, originalItem, savedOriginal } from '../app/originals'
 import { model, type Node } from '../app/rbxm'
 import { wardrobe } from '../worker/library'
 import { validateFilm } from '../worker/project'
@@ -71,11 +71,20 @@ test('item and bundle IDs remain distinct, and only the requested bundle supplie
   }
 })
 
-test('the original model must not identify a different catalogue item', () => {
-  const owner = tool()[0]
-  owner.props.SourceAssetId = '44'
-  checkSource(owner, '44')
-  expect(() => checkSource(owner, '43')).toThrow('44')
+test('a republished accessory keeps its delivered mesh, never its template listing', () => {
+  const data = `<roblox version="4"><Item class="Accessory"><Properties>
+    <int64 name="SourceAssetId">15801583332</int64></Properties>
+    <Item class="Part"><Properties><string name="Name">Handle</string></Properties>
+    <Item class="SpecialMesh"><Properties><Content name="MeshId"><url>rbxassetid://15801841305</url></Content></Properties></Item>
+    <Item class="Attachment"><Properties><string name="Name">FaceFrontAttachment</string>
+    <Vector3 name="Position"><X>0</X><Y>0</Y><Z>0</Z></Vector3></Properties></Item>
+    </Item></Item></roblox>`
+  const item = originalItem('15801851063', new TextEncoder().encode(data).buffer)
+  expect(item).toMatchObject({
+    id: '15801851063',
+    mount: { mesh: '15801841305', anchor: 'FaceFrontAttachment' },
+  })
+  expect(JSON.stringify(item)).not.toContain('15801583332')
 })
 
 test('R6 body part enums map to the right catalogue limbs and keep both clothing layers', () => {

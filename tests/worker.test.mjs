@@ -2761,9 +2761,17 @@ test('video asset reads never contact Open Cloud or forward any credentials, eve
     if (url.host === 'assetdelivery.roblox.com') {
       const id = url.searchParams.get('id')
       if (id === '51') return new Reply('Restricted', { status: 401 })
+      if (id === '54')
+        return new Reply(null, {
+          status: 302,
+          headers: { Location: 'https://test.rbxcdn.com/abc', 'Roblox-AssetId': '52' },
+        })
       return new Reply(null, {
         status: 302,
-        headers: { Location: id === '52' ? 'https://test.rbxcdn.com/abc' : 'https://example.com/abc' },
+        headers: {
+          Location: id === '52' ? 'https://test.rbxcdn.com/abc' : 'https://example.com/abc',
+          'Roblox-AssetId': id,
+        },
       })
     }
     if (url.host === 'test.rbxcdn.com') return new Reply('mesh')
@@ -2786,10 +2794,12 @@ test('video asset reads never contact Open Cloud or forward any credentials, eve
     expect((await get('51')).status).toBe(403)
     expect(await (await get('52')).text()).toBe('mesh')
     expect((await get('53')).ok).toBe(false)
+    expect((await get('54')).status).toBe(422)
     expect(calls.map((x) => x.host)).toEqual([
       'assetdelivery.roblox.com',
       'assetdelivery.roblox.com',
       'test.rbxcdn.com',
+      'assetdelivery.roblox.com',
       'assetdelivery.roblox.com',
     ])
     for (const call of calls) expect(call).toMatchObject({ key: null, cookie: null, auth: null })
@@ -2925,7 +2935,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     revocations = 0,
     challenge = ''
   const traces = []
-  const model = `<roblox version="4"><Item class="Accessory"><Properties><string name="Name">Test &amp; hat</string></Properties>
+  const model = `<roblox version="4"><Item class="Accessory"><Properties><string name="Name">Test &amp; hat</string><int64 name="SourceAssetId">5678</int64></Properties>
   <Item class="Part"><Properties><string name="Name">Handle</string></Properties>
   <Item class="SpecialMesh"><Properties><Content name="MeshId"><url>rbxassetid://101</url></Content><Content name="TextureId"><url>rbxassetid://102</url></Content></Properties></Item>
   <Item class="Attachment"><Properties><string name="Name">HatAttachment</string><Vector3 name="Position"><X>0</X><Y>-0.1</Y><Z>0</Z></Vector3></Properties></Item>
@@ -2989,6 +2999,8 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       if (auth !== 'Bearer authorized-2' && auth !== 'Bearer authorized-1')
         return new Reply('', { status: 403 })
       return Reply.json({
+        assetId: id === '446' ? '333' : id,
+        assetTypeId: id === '447' || id === '333' ? 8 : undefined,
         location:
           id === '444' ? 'https://unrelated.example/test' : 'https://contentdelivery.roblox.com/' + id,
       })
@@ -3081,6 +3093,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     const count = traces.length
     expect((await read('101', 'png')).status).toBe(403)
     expect((await read('103', 'mesh')).status).toBe(403)
+    expect((await read('5678', 'mesh')).status).toBe(403)
     expect(traces.length).toBe(count)
     const [mesh, img] = await Promise.all([read('101', 'mesh'), read('102', 'png')])
     expect(await mesh.text()).toContain('version 7.00')
@@ -3130,6 +3143,10 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect(traces.length).toBe(before)
     expect((await read('444', 'rbxm', mobile, '444')).ok).toBe(false)
     expect((await read('445', 'rbxm', mobile, '445')).ok).toBe(false)
+    for (const id of ['446', '447']) {
+      expect((await read(id, 'rbxm', mobile, id)).status).toBe(422)
+      expect(traces.some((t) => t.url === 'https://contentdelivery.roblox.com/' + id)).toBe(false)
+    }
     expect(traces.some((t) => t.url.includes('unrelated.example'))).toBe(false)
     expect(traces.filter((t) => t.url.endsWith('/assetId/333'))).toHaveLength(1)
     for (const t of traces) {

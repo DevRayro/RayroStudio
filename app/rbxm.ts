@@ -8,7 +8,6 @@ export type Node = { id: number; parent: number; kind: string; props: Record<str
 const decoder = new TextDecoder()
 const keep = new Set([
   'Name',
-  'SourceAssetId',
   'Torso',
   'ShirtTemplate',
   'PantsTemplate',

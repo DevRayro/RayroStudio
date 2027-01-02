@@ -22,7 +22,7 @@ import {
 } from './film'
 import type { Body } from './skeleton'
 import type { Surface } from './wrapFit'
-import { VideoMemory, videoSource } from './videoSource'
+import { VideoMemory, videoBatch, videoSource } from './videoSource'
 
 let memory = new VideoMemory()
 const pending = new Map<string, Promise<ArrayBuffer>>()
@@ -229,51 +229,44 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
     const pieces: (BodyMesh | (MeshSpec & Pick<Segment, 'target'>))[] = part
       ? part.assembly?.pieces || [part]
       : [m!, ...(m!.pieces || [])]
+    const files = new Map<string, () => Promise<void>>()
     for (const piece of pieces) {
-      const inputs: Promise<unknown>[] = []
       const target = 'target' in piece ? piece.target : undefined
-      if (target && !meshes.has(target.mesh) && target.mesh !== piece.mesh)
-        inputs.push(
-          meshData(origin.id, target.mesh, pid).then((data) => meshes.set(target.mesh, data.geometry)),
-        )
-      if (!meshes.has(piece.mesh))
-        inputs.push(
-          meshData(origin.id, piece.mesh, pid, m?.wrap).then((data) => {
-            meshes.set(piece.mesh, data.geometry)
-            if (data.binding) binding = data.binding
-          }),
-        )
+      for (const id of [piece.mesh, target?.mesh]) {
+        if (!id) continue
+        files.set('mesh:' + id, async () => {
+          const data = await meshData(origin.id, id, pid, id === m?.mesh ? m.wrap : undefined)
+          meshes.set(id, data.geometry)
+          if (data.binding) binding = data.binding
+        })
+      }
       const textures =
         'texture' in piece
           ? [piece.texture, ...Object.values(piece.maps || {}).map((ref) => ref.id)]
           : [piece.base, piece.overlay]
-      for (const id of new Set(textures)) {
-        if (id && !maps.has(id))
-          inputs.push(
-            texture(origin.id, id, pid)
-              .then(surfacePng)
-              .then((data) => maps.set(id, data)),
-          )
+      for (const id of textures) {
+        if (!id) continue
+        files.set('png:' + id, async () => {
+          maps.set(id, await surfacePng(await texture(origin.id, id, pid)))
+        })
       }
-      const results = await Promise.allSettled(inputs)
-      const errors = results.flatMap((r) => (r.status === 'rejected' ? [r.reason.message] : []))
-      if (errors.length) throw Error(errors.join(' '))
     }
+    await videoBatch([...files.values()], 3, (task) => task())
     const models = new Map<string, string>()
     const surfaces = new Map<string, string>()
-    // At most one geometry and one texture upload at once, even for
-    // multipart tools. A missing preview never blocks the 3D import.
+    // Upload at most two small geometries and one surface at a time.
+    // Wait for every original to be resolved before committing any of them.
     const saved = memory
-    async function store(
+    function store(
       inputs: Map<string, Blob | ArrayBuffer>,
       target: Map<string, string>,
       type: 'surface' | 'rigid',
     ) {
-      for (const [id, data] of inputs) {
+      return videoBatch([...inputs], type === 'rigid' ? 2 : 1, async ([id, data]) => {
         const key = await file(data, type, pid)
         saved.keep(fileUrl(key), data)
         target.set(id, key)
-      }
+      })
     }
     const [icon, wrapId] = await Promise.all([
       preview(p.image, pid),
@@ -325,7 +318,11 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
   else if (entry.body?.assembly) disposeTree(await bodyChain(entry.body.assembly, '#ffffff'))
 }
 
-type BodyLayer = { color: string; clothing?: HTMLCanvasElement }
+type BodyLayer = {
+  color: string
+  clothing?: HTMLCanvasElement
+  materials: Map<string, Promise<T.MeshStandardMaterial>>
+}
 async function material(m: MeshSpec, modelFile?: string, privateFile?: string, skin?: BodyLayer) {
   if (modelFile && m.texture && !privateFile) throw Error('Incomplete saved accessory.')
   const [img, ...detail] = await Promise.all([
@@ -401,9 +398,14 @@ export async function dress(parts: Record<Body, T.Group>, item: EditItem, surfac
 }
 
 async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string, skin?: BodyLayer) {
+  // A hand, forearm and upper arm often share one texture. Keep only one
+  // composited canvas and GPU material within that body slot.
+  const key = skin && JSON.stringify([privateFile, m.tint, m.maps])
+  const paint = (key ? skin?.materials.get(key) : undefined) ?? material(m, modelFile, privateFile, skin)
+  if (key) skin?.materials.set(key, paint)
   const [geo, mat] = await Promise.all([
     modelFile ? bytes(fileUrl(modelFile)).then(fromBinary) : source(m.mesh).then(decodeMesh),
-    material(m, modelFile, privateFile, skin),
+    paint,
   ])
   const shape = new T.Mesh(geo, mat)
   const scale = new T.Vector3().fromArray(m.scale)
@@ -424,14 +426,15 @@ async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string, s
 export const bodyTarget = (id: string) => bytes(fileUrl(id))
 export async function bodyChain(assembly: Assembly, color: string, clothing?: HTMLCanvasElement) {
   const chain = new T.Group()
+  const layer: BodyLayer = { color, clothing, materials: new Map() }
   try {
-    for (const piece of assembly.pieces) {
+    await videoBatch(assembly.pieces, 3, async (piece) => {
       if (!piece.modelFile) throw Error('Missing original body segment.')
       const group = new T.Group()
       group.applyMatrix4(cframe(piece.frame))
       chain.add(group)
-      group.add(await shapeFor(piece, piece.modelFile, piece.privateFile, { color, clothing }))
-    }
+      group.add(await shapeFor(piece, piece.modelFile, piece.privateFile, layer))
+    })
     return chain
   } catch (e) {
     disposeTree(chain)

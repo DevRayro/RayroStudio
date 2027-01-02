@@ -215,8 +215,12 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
         parts[slot].add(group)
         if (layers) {
           const relative = parts.torso.matrixWorld.clone().invert().multiply(parts[slot].matrixWorld)
-          for (const piece of assembly.pieces)
-            if (piece.target?.file) putCage(surface, await bodyTarget(piece.target.file), piece, relative)
+          const cages = await Promise.all(
+            assembly.pieces.map((p) => (p.target?.file ? bodyTarget(p.target.file) : undefined)),
+          )
+          cages.forEach((data, index) => {
+            if (data) putCage(surface, data, assembly.pieces[index], relative)
+          })
         }
       }
       alignFloor(actor)

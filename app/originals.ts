@@ -1,4 +1,4 @@
-import { isId, type Product } from '../shared/model'
+import type { Product } from '../shared/model'
 import {
   characterKinds,
   headSockets,
@@ -83,11 +83,6 @@ export function savedOriginal(id: string, films: Film[]): Original | undefined {
   }
 }
 
-export function checkSource(node: Node, id: string) {
-  const source = String(node.props.SourceAssetId)
-  if (isId(source) && source !== id) throw Error('This file identifies item ' + source + ', not ' + id + '.')
-}
-
 function reference(value: unknown) {
   if (!value || /^(?:rbxassetid:\/\/)?0$/i.test(String(value))) return
   const id = contentId(value)
@@ -130,7 +125,7 @@ export function characterMesh(nodes: Node[]) {
       if (value) (part.sockets ??= {})[name] = value
     }
   }
-  return { owner, kind, part, sources: [owner] }
+  return { owner, kind, part }
 }
 
 function accessoryKind(anchor: string) {
@@ -147,6 +142,9 @@ function accessoryKind(anchor: string) {
 
 // With complete originals, the file itself supplies the type and attachment.
 // Discard everything except validated render data, including any scripts.
+// Both callers receive bytes exclusively from a Roblox delivery request for id.
+// An instance's SourceAssetId may be inherited from a creator's older model.
+// Never use that property to identify the listing or resolve its dependencies.
 export function originalItem(id: string, bytes: ArrayBuffer): Original {
   const nodes = model(bytes)
   const base = { id, price: null, image: '' }
@@ -157,7 +155,6 @@ export function originalItem(id: string, bytes: ArrayBuffer): Original {
   const wearables = owners.filter((n) => n.kind !== 'Decal')
   if (body) {
     if (wearables.length) throw Error('Roblox did not return a single wearable for this ID.')
-    for (const source of body.sources) checkSource(source, id)
     return {
       ...base,
       name: String(body.owner.props.Name || id).slice(0, 100),
@@ -168,7 +165,6 @@ export function originalItem(id: string, bytes: ArrayBuffer): Original {
   const candidates = wearables.length ? wearables : owners
   if (candidates.length !== 1) throw Error('Roblox did not return a single wearable for this ID.')
   const owner = candidates[0]
-  checkSource(owner, id)
   const name = String(owner.props.Name || id).slice(0, 100)
   const kinds: Record<string, number> = { Shirt: 11, Pants: 12, ShirtGraphic: 2, Decal: 18 }
   const kind = kinds[owner.kind]
