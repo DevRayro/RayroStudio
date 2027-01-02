@@ -1,6 +1,6 @@
 // Bootstrap or back up private assets. No credentials in arguments, URLs or terminal output.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync, lstatSync } from 'node:fs'
-import { resolve, join, relative, isAbsolute } from 'node:path'
+import { resolve, join, relative, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
@@ -22,7 +22,7 @@ const repo = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 const folderPath = resolve(folder)
 function privatePath(p) {
   const rel = relative(repo, realpathSync(p))
-  if (!rel.startsWith('..') && !isAbsolute(rel))
+  if (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
     throw Error('Choose a private location outside the repository.')
 }
 if (action === 'backup') {
@@ -83,6 +83,13 @@ function checkFile(kind, buf) {
   assert(buf?.length > 20 && buf.length <= 6_000_000, 'Invalid media')
   if (kind === 'image') assert(buf.readUInt32BE(0) === 0x89504e47, 'Not PNG')
   if (kind === 'mesh') assert(buf.length % 96 === 0 && buf.length <= 384000, 'Not a mask')
+  if (kind === 'atlas') {
+    const count = buf.readUInt32LE(4) + buf.readUInt32LE(8) + buf.readUInt32LE(12)
+    assert(
+      buf.readUInt32LE(0) === 0x56353152 && buf.length === 16 + 4 * count && buf.length <= 150000,
+      'Invalid clothing maps',
+    )
+  }
   if (kind === 'cage') {
     assert(buf.length % 24 === 0 && buf.length >= 1200 * 24 && buf.length <= 2600 * 24, 'Invalid cage size')
     const slots = new Set()
@@ -130,7 +137,10 @@ function write(name, bytes) {
 }
 function read(name) {
   const file = join(folderPath, name)
-  if (!lstatSync(file).isFile() || !relative(folderPath, realpathSync(file)).startsWith(name))
+  if (
+    !lstatSync(file).isFile() ||
+    relative(realpathSync(folderPath), realpathSync(file)) !== name.replaceAll('/', sep)
+  )
     throw Error('Invalid library file.')
   return readFileSync(file)
 }
@@ -148,14 +158,25 @@ try {
   const install = action === 'install' || cageOnly
   const data = action === 'backup' || cageOnly ? { masks, template } : JSON.parse(read('library.json'))
   const media = cageOnly ? [] : files(data)
-  const cage = { id: 'r6-cage', kind: 'cage', name: 'target.r6' }
-  const existing = action === 'backup' ? await request('file/' + cage.id) : null
-  if (cageOnly || (action === 'backup' ? existing : existsSync(join(folderPath, cage.name)))) media.push(cage)
+  const maps = [
+    { id: 'r6-cage', kind: 'cage', name: 'target.r6' },
+    { id: 'r15-atlas', kind: 'atlas', name: 'atlas.r15' },
+  ]
+  const existing = new Map()
+  for (const entry of maps) {
+    if (action === 'backup') {
+      const bytes = await request('file/' + entry.id)
+      if (!bytes) continue
+      existing.set(entry.id, bytes)
+    } else if (!existsSync(join(folderPath, entry.name))) continue
+    media.push(entry)
+  }
+  if (cageOnly && !media.length) throw Error('Missing target.r6 or atlas.r15')
   const hashes = {}
   if (action === 'backup') {
     mkdirSync(join(folderPath, 'store'), { mode: 0o700 })
     await each(media, async (f) => {
-      const bytes = f === cage ? existing : await request('file/' + f.id)
+      const bytes = existing.get(f.id) ?? (await request('file/' + f.id))
       checkFile(f.kind, bytes)
       hashes[f.name] = hash(bytes)
       write(f.name, bytes)
@@ -184,7 +205,7 @@ try {
     })
     if (install) {
       await each(changes, async (f) => {
-        await request('file/' + f.id + '?type=' + (f === cage ? 'rig' : f.kind), read(f.name), true)
+        await request('file/' + f.id + '?type=' + (maps.includes(f) ? 'rig' : f.kind), read(f.name), true)
         const uploaded = await request('file/' + f.id)
         assert(uploaded && hash(uploaded) === hashes[f.name], 'Remote integrity check failed.')
       })

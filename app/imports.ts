@@ -12,6 +12,10 @@ export function sources(input: string): Source[] {
         results.push({ type: 'username', id: s.slice(1) })
       continue
     }
+    if (/^https:\/\/(?:www\.)?roblox\.com\/(?:[a-z-]+\/)?share(?:-links)?\/?\?/i.test(s))
+      throw Error(
+        'Open the shared link in Roblox, then paste the catalogue or bundle URL with the numeric ID.',
+      )
     const shortcut = s.match(/^(avatar|outfit|bundle):(\d+)$/i)
     const bundle =
       shortcut?.[1].toLowerCase() === 'bundle'

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { cframe } from './skeleton'
 import type { Wrap } from './film'
-import { maxLayerVertices, targetStride, validTarget, wrapFile } from '../shared/wrap'
+import { cageKey, maxLayerVertices, targetStride, validTarget, wrapFile } from '../shared/wrap'
 
 const decode = new TextDecoder()
 function requireSkin(value: unknown): asserts value {
@@ -132,7 +132,6 @@ export function skinData(data: ArrayBuffer, geometry: T.BufferGeometry, count: n
   return expanded
 }
 
-const key = (u: number, v: number) => Math.round(u * 100000) + ',' + Math.round(v * 100000)
 function cage(g: T.BufferGeometry, transform: T.Matrix4) {
   const { position, uv } = g.attributes
   if (!uv || !position || uv.count !== position.count || uv.count > 20000)
@@ -140,7 +139,7 @@ function cage(g: T.BufferGeometry, transform: T.Matrix4) {
   const controls = new Map<string, T.Vector3>()
   for (let i = 0; i < uv.count; i++) {
     const p = new T.Vector3().fromBufferAttribute(position, i).applyMatrix4(transform)
-    controls.set(key(uv.getX(i), uv.getY(i)), p)
+    controls.set(cageKey(uv.getX(i), uv.getY(i)), p)
   }
   return controls
 }
@@ -160,7 +159,7 @@ export function prepareWrap(
   for (let i = 0; i < points.length; i += targetStride) {
     const u = points[i],
       v = points[i + 1],
-      id = key(u, v)
+      id = cageKey(u, v)
     const a = inner.get(id),
       b = outer.get(id)
     if (a && b) {

@@ -1663,6 +1663,7 @@ onUnmounted(() => {
                       ? '3D mask'
                       : it.mode === 'body'
                         ? (it.kind === 79 ? 'Head · Neutral pose' : bodyLabels[bodyIndex(it.kind)]) +
+                          (it.body?.assembly ? ' · R15' : '') +
                           ' · 3D · ' +
                           it.id
                         : it.mode === 'layered'

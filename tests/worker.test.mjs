@@ -2818,10 +2818,11 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     const { id: privateFile } = await upload('surface', tiny)
     const invalidWrap = new Uint8Array(96)
     expect((await post('file/' + randomUUID() + '?type=wrap', invalidWrap)).status).toBe(400)
-    expect((await post('file/r6-cage?type=rig', invalidWrap)).status).toBe(403)
-    expect(
-      (await send('file/r6-cage?type=rig', invalidWrap, { 'X-Rayro-Owner': owner }, cookie, server)).status,
-    ).toBe(400)
+    for (const id of ['r6-cage', 'r15-atlas']) {
+      const path = 'file/' + id + '?type=rig'
+      expect((await post(path, invalidWrap)).status).toBe(403)
+      expect((await send(path, invalidWrap, { 'X-Rayro-Owner': owner }, cookie, server)).status).toBe(400)
+    }
     const wrap = new Uint8Array(wrapFile(Array(36).fill(0), new Uint8Array(24)))
     const { id: wrapId } = await upload('wrap', wrap)
     expect((await upload('wrap', wrap)).id).toBe(wrapId)
@@ -2886,6 +2887,23 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     jacket.mount.wrap.file = wrapId
     jacket.mount.maps.normal.file = modelFile
     expect((await post('projects', layers)).status).toBe(404)
+    const body = structuredClone(doc)
+    body.id = randomUUID()
+    const head = body.data.clips[0].items[0]
+    head.kind = 79
+    head.mode = 'body'
+    const { anchor, ...piece } = head.mount
+    Object.assign(piece, { modelFile, privateFile, target: { mesh: '90', file: modelFile, frame } })
+    delete head.mount
+    delete head.privateFile
+    head.body = { mesh: piece.mesh, assembly: { pieces: [piece], sockets: { [anchor]: frame } } }
+    expect((await read('projects', body)).data.clips[0].items[0]).toEqual(head)
+    body.id = randomUUID()
+    piece.target.file = privateFile
+    expect((await post('projects', body)).status).toBe(404)
+    piece.target.file = modelFile
+    piece.privateFile = modelFile
+    expect((await post('projects', body)).status).toBe(404)
     await read('profile', { group: '88', name: 'other' })
     jacket.mount.maps.normal.file = privateFile
     expect((await post('projects?p=88', layers)).status).toBe(404)
@@ -2919,12 +2937,20 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
   <Item class="SurfaceAppearance"><Properties><Content name="ColorMap"><url>rbxassetid://102</url></Content><Content name="NormalMap"><url>rbxassetid://104</url></Content></Properties></Item>
   <Item class="WrapLayer"><Properties><Content name="ReferenceMeshId"><url>rbxassetid://105</url></Content><Content name="CageMeshId"><url>rbxassetid://106</url></Content></Properties></Item>
   </Item></Item></roblox>`
+  const head = `<roblox version="4"><Item class="Folder"><Properties><string name="Name">R15ArtistIntent</string></Properties>
+  <Item class="MeshPart"><Properties><string name="Name">Head</string><Content name="MeshId"><url>rbxassetid://101</url></Content><Content name="TextureID"><url>rbxassetid://102</url></Content></Properties>
+  <Item class="Attachment"><Properties><string name="Name">NeckRigAttachment</string><Vector3 name="Position"><X>0</X><Y>-0.5</Y><Z>0</Z></Vector3></Properties></Item>
+  <Item class="WrapTarget"><Properties><Content name="CageMeshId"><url>rbxassetid://106</url></Content></Properties></Item>
+  </Item></Item><Item class="Folder"><Properties><string name="Name">R15Fixed</string></Properties>
+  <Item class="MeshPart"><Properties><string name="Name">Head</string><Content name="MeshId"><url>rbxassetid://105</url></Content></Properties></Item></Item></roblox>`
   const server = await testServer(async (req) => {
     const url = new URL(req.url)
     const auth = req.headers.get('authorization')
     traces.push({ url: url.href, auth, cookie: req.headers.get('cookie'), key: req.headers.get('x-api-key') })
     if (url.host === 'economy.roblox.com' && url.pathname.endsWith('/777/details'))
       return Reply.json({ Name: 'Jacket', AssetId: 777, AssetTypeId: 67 })
+    if (url.host === 'economy.roblox.com' && url.pathname.endsWith('/888/details'))
+      return Reply.json({ Name: 'Head', AssetId: 888, AssetTypeId: 79 })
     if (url.host === 'apis.roblox.com' && url.pathname.startsWith('/oauth/v1/')) {
       const form = new URLSearchParams(await req.text())
       if (
@@ -2978,6 +3004,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     if (url.host === 't.rbxcdn.com') {
       if (url.pathname === '/333') return new Reply(model)
       if (url.pathname === '/777') return new Reply(layer)
+      if (url.pathname === '/888') return new Reply(head)
       if (url.pathname === '/104') return new Reply(tiny)
       if (['/105', '/106'].includes(url.pathname)) return new Reply('version 2.00\ncage')
       if (url.pathname === '/101') return new Reply('version 7.00\nmeshdata')
@@ -3079,7 +3106,23 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect((await read('105', 'mesh', mobile, '777')).status).toBe(200)
     expect((await read('106', 'mesh', mobile, '777')).status).toBe(200)
     expect((await read('104', 'png', mobile, '777')).status).toBe(200)
+    expect((await read('888', 'rbxm', mobile, '888')).status).toBe(422)
+    const body = await json(
+      'video-original',
+      { item: '888', id: '888', type: 'rbxm', segments: 1 },
+      {},
+      mobile,
+      server,
+    )
+    expect(body).toMatchObject({
+      kind: 79,
+      part: { assembly: { pieces: [{ mesh: '101', texture: '102', target: { mesh: '106' } }] } },
+    })
+    expect((await read('106', 'mesh', mobile, '888')).status).toBe(200)
+    expect((await read('102', 'png', mobile, '888')).status).toBe(200)
     const before = traces.length
+    expect((await read('105', 'mesh', mobile, '888')).status).toBe(403)
+    expect((await read('106', 'png', mobile, '888')).status).toBe(403)
     expect((await read('104', 'mesh', mobile, '777')).status).toBe(403)
     expect((await read('105', 'png', mobile, '777')).status).toBe(403)
     expect((await read('107', 'mesh', mobile, '777')).status).toBe(403)

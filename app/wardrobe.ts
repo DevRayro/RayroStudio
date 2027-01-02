@@ -12,6 +12,9 @@ import {
   bodyMatches,
   bodySlots,
   surfaceMaps,
+  type Assembly,
+  type BodyMesh,
+  type Segment,
   type EditItem,
   type MeshSpec,
   type Maps,
@@ -100,7 +103,11 @@ export async function videoItem(id: string, pid: string): Promise<Original> {
     linked(pid),
     async () => originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid)),
     async () => {
-      const item = await api<Original>('video-original', { item: id, id, type: 'rbxm', wrap: 1 }, pid)
+      const item = await api<Original>(
+        'video-original',
+        { item: id, id, type: 'rbxm', wrap: 1, segments: 1 },
+        pid,
+      )
       if (profile.value?.id === pid) profile.value.videoConnected = true
       return item
     },
@@ -219,9 +226,16 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
     const meshes = new Map<string, ArrayBuffer>()
     const maps = new Map<string, Blob>()
     let binding: ArrayBuffer | undefined
-    const pieces = part ? [part] : [m!, ...(m!.pieces || [])]
+    const pieces: (BodyMesh | (MeshSpec & Pick<Segment, 'target'>))[] = part
+      ? part.assembly?.pieces || [part]
+      : [m!, ...(m!.pieces || [])]
     for (const piece of pieces) {
       const inputs: Promise<unknown>[] = []
+      const target = 'target' in piece ? piece.target : undefined
+      if (target && !meshes.has(target.mesh) && target.mesh !== piece.mesh)
+        inputs.push(
+          meshData(origin.id, target.mesh, pid).then((data) => meshes.set(target.mesh, data.geometry)),
+        )
       if (!meshes.has(piece.mesh))
         inputs.push(
           meshData(origin.id, piece.mesh, pid, m?.wrap).then((data) => {
@@ -270,9 +284,20 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
     entry.image = icon
     if (wrapId && binding) saved.keep(fileUrl(wrapId), binding)
     entry.modelFile = models.get((part || m)!.mesh)
+    const savedPiece = (piece: Segment): Segment => ({
+      ...piece,
+      maps: storedMaps(piece, surfaces),
+      modelFile: models.get(piece.mesh),
+      privateFile: surfaces.get(piece.texture),
+      target: piece.target ? { ...piece.target, file: models.get(piece.target.mesh) } : undefined,
+    })
     if (part)
       entry.body = {
         ...part,
+        assembly: part.assembly && {
+          sockets: part.assembly.sockets,
+          pieces: part.assembly.pieces.map(savedPiece),
+        },
         baseFile: surfaces.get(part.base || ''),
         overlayFile: surfaces.get(part.overlay || ''),
       }
@@ -282,12 +307,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
         ...m,
         maps: storedMaps(m, surfaces),
         wrap: m.wrap ? { ...m.wrap, file: wrapId } : undefined,
-        pieces: m.pieces?.map((piece) => ({
-          ...piece,
-          maps: storedMaps(piece, surfaces),
-          modelFile: models.get(piece.mesh),
-          privateFile: surfaces.get(piece.texture),
-        })),
+        pieces: m.pieces?.map(savedPiece),
       }
     }
   }
@@ -302,9 +322,11 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
       disposeTree(mannequin.root)
     }
   } else if (entry.mode === 'rigid') disposeTree(await mounted(entry))
+  else if (entry.body?.assembly) disposeTree(await bodyChain(entry.body.assembly, '#ffffff'))
 }
 
-async function material(m: MeshSpec, modelFile?: string, privateFile?: string) {
+type BodyLayer = { color: string; clothing?: HTMLCanvasElement }
+async function material(m: MeshSpec, modelFile?: string, privateFile?: string, skin?: BodyLayer) {
   if (modelFile && m.texture && !privateFile) throw Error('Incomplete saved accessory.')
   const [img, ...detail] = await Promise.all([
     modelFile ? (privateFile ? savedImage(privateFile) : null) : m.texture ? image(m.texture) : null,
@@ -321,8 +343,20 @@ async function material(m: MeshSpec, modelFile?: string, privateFile?: string) {
     map.colorSpace = T.NoColorSpace
     return map
   })
+  let paint: HTMLCanvasElement | HTMLImageElement | null = img
+  if (skin) {
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(img?.width || 1, skin.clothing?.width || 1)
+    canvas.height = Math.max(img?.height || 1, skin.clothing?.height || 1)
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = skin.color
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    if (skin.clothing) ctx.drawImage(skin.clothing, 0, 0, canvas.width, canvas.height)
+    paint = canvas
+  }
   return new T.MeshStandardMaterial({
-    map: img ? makeTexture(img) : null,
+    map: paint ? makeTexture(paint) : null,
     color: new T.Color().fromArray(m.tint),
     normalMap,
     roughnessMap,
@@ -366,10 +400,10 @@ export async function dress(parts: Record<Body, T.Group>, item: EditItem, surfac
   }
 }
 
-async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
+async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string, skin?: BodyLayer) {
   const [geo, mat] = await Promise.all([
     modelFile ? bytes(fileUrl(modelFile)).then(fromBinary) : source(m.mesh).then(decodeMesh),
-    material(m, modelFile, privateFile),
+    material(m, modelFile, privateFile, skin),
   ])
   const shape = new T.Mesh(geo, mat)
   const scale = new T.Vector3().fromArray(m.scale)
@@ -385,6 +419,24 @@ async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
   shape.scale.copy(scale)
   shape.position.fromArray(m.offset)
   return shape
+}
+
+export const bodyTarget = (id: string) => bytes(fileUrl(id))
+export async function bodyChain(assembly: Assembly, color: string, clothing?: HTMLCanvasElement) {
+  const chain = new T.Group()
+  try {
+    for (const piece of assembly.pieces) {
+      if (!piece.modelFile) throw Error('Missing original body segment.')
+      const group = new T.Group()
+      group.applyMatrix4(cframe(piece.frame))
+      chain.add(group)
+      group.add(await shapeFor(piece, piece.modelFile, piece.privateFile, { color, clothing }))
+    }
+    return chain
+  } catch (e) {
+    disposeTree(chain)
+    throw e
+  }
 }
 
 export async function mounted(item: EditItem) {

@@ -14,7 +14,10 @@ assert(
 )
 const repo = await realpath(fileURLToPath(new URL('../', import.meta.url)))
 const rel = relative(repo, await realpath(dirname(resolve(destination))))
-assert(rel.startsWith('..') || isAbsolute(rel), 'Save the private cage outside the repository.')
+assert(
+  rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel),
+  'Save the private cage outside the repository.',
+)
 const packed = await build({
   stdin: {
     contents: `

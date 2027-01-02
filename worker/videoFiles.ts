@@ -94,12 +94,31 @@ function item(i: EditItem): EditItem {
       privateFile: i.privateFile,
     }
   if (i.mode === 'body' && i.body) {
-    const { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset } = i.body
+    const { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset, assembly } = i.body
     return {
       ...part,
       kind: i.kind,
       modelFile: i.modelFile,
-      body: { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset },
+      body: {
+        mesh,
+        base,
+        overlay,
+        baseFile,
+        overlayFile,
+        sockets,
+        scale,
+        offset,
+        assembly: assembly && {
+          sockets: assembly.sockets,
+          pieces: assembly.pieces.map((p) => ({
+            ...shape(p),
+            frame: p.frame,
+            modelFile: p.modelFile,
+            privateFile: p.privateFile,
+            target: p.target && { mesh: p.target.mesh, frame: p.target.frame, file: p.target.file },
+          })),
+        },
+      },
     }
   }
   return part
@@ -192,8 +211,15 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
     for (const i of c.items) {
       if (i.mode === 'body' && i.body) {
         file(i.modelFile!)
+        if (i.body.assembly && Object.values(c.clothing || {}).some(Boolean)) file('r15-atlas')
         if (i.body.baseFile) file(i.body.baseFile)
         if (i.body.overlayFile) file(i.body.overlayFile)
+        for (const p of i.body.assembly?.pieces || []) {
+          file(p.modelFile!)
+          if (p.privateFile) file(p.privateFile)
+          if (p.target?.file && c.items.some((it) => it.mode === 'layered')) file(p.target.file)
+          for (const ref of Object.values(p.maps || {})) file(ref.file!)
+        }
       }
       if ((i.mode === 'rigid' || i.mode === 'layered') && i.mount) {
         if (i.modelFile) {
@@ -236,7 +262,7 @@ export async function videoInput(
   check(name, 'Media absent from assembly.', 404)
   if (name.startsWith('/api/file/')) {
     const id = name.slice(10)
-    check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
+    check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio|r15-atlas)$/.test(id))
     return media.serve(id, null)
   }
   const binary = (data: ArrayBuffer, type = 'application/octet-stream') =>

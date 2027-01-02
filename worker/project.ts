@@ -1,6 +1,7 @@
 import {
   bodyIndex,
   headSockets,
+  segmentSockets,
   maxPieces,
   surfaceMaps,
   type MapName,
@@ -92,6 +93,12 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
         need(item.modelFile, ['rigid'])
         need(item.body?.baseFile, ['surface'])
         need(item.body?.overlayFile, ['surface'])
+        for (const piece of item.body?.assembly?.pieces || []) {
+          need(piece.modelFile, ['rigid'])
+          need(piece.privateFile, ['surface'])
+          need(piece.target?.file, ['rigid'])
+          for (const map of Object.values(piece.maps || {})) need(map.file, ['surface'])
+        }
       }
     }
   }
@@ -261,6 +268,40 @@ export function validateFilm(value: unknown): asserts value is Film {
                 Object.entries(b.sockets).every(([key, v]) => headSockets.includes(key) && vector(v)))),
           reason,
         )
+        if (b.assembly !== undefined) {
+          const a = b.assembly
+          check(
+            a &&
+              !b.base &&
+              !b.overlay &&
+              !b.scale &&
+              !b.offset &&
+              !b.sockets &&
+              Array.isArray(a.pieces) &&
+              a.pieces.length === (index === 0 ? 1 : index === 1 ? 2 : 3) &&
+              a.pieces.every(
+                (p) =>
+                  p &&
+                  meshSpec(p) &&
+                  vector(p.frame, 12) &&
+                  file(p.modelFile) &&
+                  (p.texture ? file(p.privateFile) : p.privateFile === undefined) &&
+                  (p.target === undefined ||
+                    (p.target && file(p.target.file) && isId(p.target.mesh) && vector(p.target.frame, 12))),
+              ) &&
+              a.pieces[0].mesh === b.mesh &&
+              a.pieces[0].modelFile === i.modelFile &&
+              a.sockets &&
+              typeof a.sockets === 'object' &&
+              !Array.isArray(a.sockets) &&
+              Object.entries(a.sockets).every(
+                ([name, v]) => segmentSockets[index].includes(name) && vector(v, 12),
+              ) &&
+              (index !== 1 ||
+                segmentSockets[1].every((name) => !name.endsWith('RigAttachment') || a.sockets[name])),
+            reason,
+          )
+        }
         body.add(index)
       }
       if (i.mode === 'rigid' || i.mode === 'layered') {

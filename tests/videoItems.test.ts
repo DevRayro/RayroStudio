@@ -30,6 +30,12 @@ test('item and bundle IDs remain distinct, and only the requested bundle supplie
     { type: 'item', id: '15' },
   ])
   expect(() => sources('https://example.com/bundles/15')).toThrow()
+  expect(() => sources('https://www.roblox.com/share?code=12345&type=AvatarItemDetails')).toThrow(
+    'numeric ID',
+  )
+  expect(sources('https://www.roblox.com/fr/catalog/12345/My-Hat?ref=mobile')).toEqual([
+    { type: 'item', id: '12345' },
+  ])
   const data = {
     id: 15,
     name: 'Test',

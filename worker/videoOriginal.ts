@@ -43,7 +43,10 @@ export class VideoOriginals {
     )
     return { ...item, ...card }
   }
-  async read(group: string, input: { item: string; id: string; type: string; wrap?: number }) {
+  async read(
+    group: string,
+    input: { item: string; id: string; type: string; wrap?: number; segments?: number },
+  ) {
     const item = numeric(input.item),
       id = numeric(input.id)
     const type = input.type
@@ -81,12 +84,20 @@ export class VideoOriginals {
       // Older open editors cannot deform a cage and would treat the raw
       // handle as a rigid item. Only return it to a compatible player.
       check(!model.mount?.wrap || input.wrap === 1, 'Update the video editor to fit layered clothing.', 422)
+      check(!model.part?.assembly || input.segments === 1, 'Update the video editor to fit this body.', 422)
       return Response.json(model)
     }
-    const pieces = model.mount ? [model.mount, ...(model.mount.pieces || [])] : []
+    const body = model.part?.assembly?.pieces || []
+    const pieces = model.mount ? [model.mount, ...(model.mount.pieces || [])] : body
     const allowed =
       type === 'mesh'
-        ? [model.part?.mesh, model.mount?.wrap?.inner, model.mount?.wrap?.outer, ...pieces.map((m) => m.mesh)]
+        ? [
+            model.part?.mesh,
+            model.mount?.wrap?.inner,
+            model.mount?.wrap?.outer,
+            ...body.map((p) => p.target?.mesh),
+            ...pieces.map((m) => m.mesh),
+          ]
         : [
             model.layerId,
             model.part?.base,

@@ -161,7 +161,7 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
       name: r.name,
       assets: r.items
         // A bundled facial expression isn't another item to put on an R6.
-        .filter((x: any) => x.type === 'Asset' && !(r.bundleType === 'DynamicHead' && x.assetType === 78))
+        .filter((x: any) => x.type === 'Asset' && x.assetType !== 78)
         .map((x: any) => ({ id: x.id, name: x.name, assetType: { id: x.assetType } })),
     }
   }

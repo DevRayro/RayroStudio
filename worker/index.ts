@@ -109,6 +109,7 @@ import { VideoOriginals } from './videoOriginal'
 import { namedAvatar, searchItems } from './finder'
 import { texturePng } from './texture'
 import { validTarget, readWrap } from '../shared/wrap'
+import { readAtlas } from '../shared/atlas'
 import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
 
 type Env = {
@@ -665,20 +666,19 @@ export class Studio extends DurableObject<Env> {
     }
     if (path.startsWith('file/')) {
       const id = path.slice(5)
-      check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio|r6-cage)$/.test(id))
+      const rigFile = ['r6-studio', 'r6-cage', 'r15-atlas'].includes(id)
+      check(fileId.test(id) || rigFile || /^(texture-[1-9]\d{0,15}|template-mesh)$/.test(id))
       if (post) {
         const kind = q.get('type') || 'image'
         let data = await smallBody(req, kind === 'surface' ? maxSurfaceBytes : 6_000_000)
         const original = data
         if (!fileId.test(id)) {
           await this.requireOwner(req)
-          check(
-            kind ===
-              (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' || id === 'r6-cage' ? 'rig' : 'image'),
-          )
+          check(kind === (id === 'template-mesh' ? 'mesh' : rigFile ? 'rig' : 'image'))
         }
         const index: TextureCache = { revision: crypto.randomUUID() }
         if (kind === 'rig' && id === 'r6-cage') check(validTarget(data), 'Invalid classic cage.')
+        else if (kind === 'rig' && id === 'r15-atlas') check(readAtlas(data), 'Invalid clothing UV maps.')
         else if (kind === 'rig')
           check(
             id === 'r6-studio' &&

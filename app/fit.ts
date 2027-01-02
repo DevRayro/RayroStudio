@@ -39,7 +39,7 @@ function requireVector(raw: unknown, length: number) {
     throw Error('This item has an invalid attachment transform.')
   return raw as number[]
 }
-function socketFrame(socket: Node) {
+export function socketFrame(socket: Node) {
   const p = socket.props
   if (p.CFrame !== undefined) return requireVector(p.CFrame, 12)
   if (p.Position === undefined && p.Orientation === undefined)
@@ -54,7 +54,7 @@ function dimensions(raw: unknown) {
     return
   return raw as number[]
 }
-function appearance(h: Node, children: Node[]): MeshSpec {
+export function appearance(h: Node, children: Node[]): MeshSpec {
   const special = children.find((x) => x.kind === 'SpecialMesh')
   const p = (special || h).props
   const mesh = contentId(p.MeshContent) || contentId(p.MeshId) || contentId(p.MeshID)
@@ -115,7 +115,7 @@ function layerData(node: Node): Wrap {
   }
 }
 
-function checkedFrame(frame: number[]) {
+export function checkedFrame(frame: number[]) {
   const rotation = cframe(frame)
   const axes = [0, 1, 2].map((i) => new T.Vector3().setFromMatrixColumn(rotation, i))
   if (Math.abs(rotation.determinant() - 1) > 0.003 || axes.some((v) => Math.abs(v.lengthSq() - 1) > 0.003))
@@ -130,6 +130,9 @@ function relativeFrame(handle: T.Matrix4, part: Node) {
     .clone()
     .invert()
     .multiply(checkedFrame(requireVector(part.props.CFrame, 12)))
+  return frameValues(relative)
+}
+export function frameValues(relative: T.Matrix4) {
   const e = relative.elements
   return [e[12], e[13], e[14], e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]]
 }

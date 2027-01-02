@@ -3,10 +3,10 @@ import { showcaseTurn } from '../shared/stage'
 import { cframe } from './skeleton'
 import { gunzipSync } from 'fflate'
 import { fileUrl } from './state'
-import { fromBinary, getBytes, makeTexture, loadImage } from './mesh'
-import { bodyIndex, bodyParts, bodySlots, type Clip, type Layer } from './film'
+import { fromBinary, getBytes, makeTexture, loadImage, disposeTree } from './mesh'
+import { bodyIndex, bodyParts, bodySlots, type Assembly, type Clip, type Layer } from './film'
 import { bakeUV } from './uv'
-import { skeleton, type Rig } from './skeleton'
+import { skeleton, type Body, type Rig } from './skeleton'
 
 type Part =
   | 'girlLeft'
@@ -103,7 +103,7 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
           const spec = item.body
           if (!slot || !spec || !item.modelFile) throw Error('Incomplete R6 body part.')
           const [data, base, overlay] = await Promise.all([
-            getBytes(fileUrl(item.modelFile)),
+            spec.assembly ? undefined : getBytes(fileUrl(item.modelFile)),
             spec.baseFile && loadImage(fileUrl(spec.baseFile)),
             spec.overlayFile && loadImage(fileUrl(spec.overlayFile)),
           ])
@@ -111,7 +111,10 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
         }),
     ),
   ])
-  const { root, body, parts, joints, anchors, parents } = skeleton(pack.rig)
+  const actor = skeleton(pack.rig)
+  const { root, body, parts, joints, anchors, parents } = actor
+  const assemblies = new Map<Body, Assembly>()
+  for (const { slot, spec } of replacements) if (spec.assembly) assemblies.set(slot, spec.assembly)
   const custom = new Map(replacements.map((part) => [part.slot, part]))
   for (const [name, position] of Object.entries(custom.get('head')?.spec.sockets ?? {}))
     anchors.get(name)?.position.fromArray(position)
@@ -127,6 +130,7 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     overlayCanvas = ctx.canvas
   }
   function part(slot: keyof typeof parts, name: Part, base: string) {
+    if (assemblies.has(slot)) return
     const replacement = custom.get(slot)
     const geometry = fromBinary(
       replacement?.data ?? (c.classicArms && name === 'woman' ? pack.parts[name].slice(0) : pack.parts[name]),
@@ -172,8 +176,10 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
   const chest = part('torso', model, images[1] ? skin : top)
   // Mixed bundles have a different waist height. Bring their true lower edge
   // to the top of the original legs without changing the shape or the skeleton.
-  chest.computeBoundingBox()
-  body.position.y = Math.min(0, -1 - chest.boundingBox!.min.y)
+  if (chest) {
+    chest.computeBoundingBox()
+    body.position.y = Math.min(0, -1 - chest.boundingBox!.min.y)
+  }
 
   for (const side of ['left', 'right'] as const) {
     const arm = (side + 'arm') as 'leftarm' | 'rightarm',
@@ -184,6 +190,41 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
   }
   // Keep the real head behind the accessory just as in the Studio fitting room.
   part('head', 'head', skin)
+  const surface = new Map<string, T.Vector3>()
+  if (assemblies.size) {
+    try {
+      const [{ alignBody, alignFloor, putCage }, { bodyChain, bodyTarget }] = await Promise.all([
+        import('./segmentedRig'),
+        import('./wardrobe'),
+      ])
+      alignBody(actor, assemblies)
+      const colors = {
+        head: skin,
+        torso: images[1] ? skin : top,
+        leftarm: images[1] ? skin : c.arms || skin,
+        rightarm: images[1] ? skin : c.arms || skin,
+        leftleg: images[0] ? skin : pants,
+        rightleg: images[0] ? skin : pants,
+      }
+      const layers = c.items.some((i) => i.mode === 'layered')
+      const classic = images.some(Boolean)
+        ? (await import('./r15Layers')).classicLayers(await bodyTarget('r15-atlas'), images)
+        : undefined
+      for (const [slot, assembly] of assemblies) {
+        const group = await bodyChain(assembly, colors[slot], classic?.(slot))
+        parts[slot].add(group)
+        if (layers) {
+          const relative = parts.torso.matrixWorld.clone().invert().multiply(parts[slot].matrixWorld)
+          for (const piece of assembly.pieces)
+            if (piece.target?.file) putCage(surface, await bodyTarget(piece.target.file), piece, relative)
+        }
+      }
+      alignFloor(actor)
+    } catch (error) {
+      disposeTree(root)
+      throw error
+    }
+  }
   if (mask && mesh) {
     const pic = new T.Mesh(
       fromBinary(mesh),
@@ -231,5 +272,5 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     }
     if (c.pose === 'wave') arms[1].rotation.set(-0.3, 0, 2.25 + Math.sin(phase * 1.2) * 0.34)
   }
-  return { root, pose, parents, anchors, waist, parts }
+  return { root, pose, parents, anchors, waist, parts, surface }
 }

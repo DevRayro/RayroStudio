@@ -35,8 +35,35 @@ export const bodyIndex = (kind: number) => (kind === 79 ? 0 : characterKinds.fin
 export const bodyMatches = (catalogueKind: number, modelKind: number) =>
   bodyIndex(catalogueKind) >= 0 && bodyIndex(catalogueKind) === bodyIndex(modelKind)
 export const headSockets = ['FaceCenterAttachment', 'FaceFrontAttachment', 'HatAttachment', 'HairAttachment']
+export const segmentSockets = [
+  headSockets,
+  [
+    'LeftHipRigAttachment',
+    'RightHipRigAttachment',
+    'LeftShoulderRigAttachment',
+    'RightShoulderRigAttachment',
+    'NeckRigAttachment',
+    'WaistCenterAttachment',
+    'WaistBackAttachment',
+    'WaistFrontAttachment',
+    'BodyFrontAttachment',
+    'BodyBackAttachment',
+    'LeftCollarAttachment',
+    'RightCollarAttachment',
+    'NeckAttachment',
+  ],
+  ['LeftShoulderAttachment', 'LeftGripAttachment'],
+  ['RightShoulderAttachment', 'RightGripAttachment'],
+  ['LeftFootAttachment'],
+  ['RightFootAttachment'],
+]
+// One complete chain occupies one body slot. The frame of every segment
+// is relative to that slot's motor, including the wrist or ankle.
+export type Segment = MeshPiece & { target?: { mesh: string; frame: number[]; file?: string } }
+export type Assembly = { pieces: Segment[]; sockets: Record<string, number[]> }
 export type BodyMesh = {
   mesh: string
+  assembly?: Assembly
   base?: string
   overlay?: string
   baseFile?: string

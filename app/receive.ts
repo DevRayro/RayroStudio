@@ -65,7 +65,7 @@ export async function receive(key: string): Promise<Shared> {
   const input = commonLink(media.text)
   if (!input)
     throw Error(
-      'No readable ID. In Roblox, open the form and then copy its address which contains /catalog/ or /users/.',
+      'No readable ID. Open the Roblox page and share its address containing /catalog/, /bundles/ or /users/.',
     )
   return { files: [], input }
 }

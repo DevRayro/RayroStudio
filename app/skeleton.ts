@@ -74,5 +74,5 @@ export function skeleton(rig: Rig) {
     Épaules: body,
     Main: child(parts.rightarm, 'Hand mount', forward),
   }
-  return { root, body, parts, joints, anchors, parents }
+  return { root, hips, body, parts, joints, anchors, parents }
 }

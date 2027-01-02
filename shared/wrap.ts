@@ -1,6 +1,7 @@
 // The six R6 body slots follow bodySlots in app/film.ts. A control on the
 // classic outer cage stores UV, position relative to the torso, and body slot.
 export const targetStride = 6
+export const cageKey = (u: number, v: number) => Math.round(u * 100000) + ',' + Math.round(v * 100000)
 export function validTarget(data: ArrayBuffer) {
   if (data.byteLength % (targetStride * 4) || data.byteLength < 1200 * 24 || data.byteLength > 2600 * 24)
     return false

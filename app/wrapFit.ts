@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { controlStride, readWrap } from '../shared/wrap'
+import { cageKey, controlStride, readWrap } from '../shared/wrap'
 import { cframe } from './skeleton'
 import type { Wrap } from './film'
 
@@ -10,11 +10,33 @@ export type Surface = Map<string, T.Vector3>
 // flat regions well-defined and preserves depth just off the cage surface.
 function fittingField(controls: Float32Array, previous: Surface) {
   const data = controls.slice()
-  const key = (i: number) => data[i + 10] + ',' + data[i + 11]
+  const key = (i: number) => cageKey(data[i + 10], data[i + 11])
   if (previous.size) {
+    let matches = true,
+      slots = 0
+    let delta: T.Vector3 | undefined
+    const change = new T.Vector3()
     for (let i = 0; i < data.length; i += controlStride) {
       const p = previous.get(key(i))
-      if (p) p.toArray(data, i + 6)
+      const slot = data[i + 9]
+      if (p) {
+        p.toArray(data, i + 6)
+        change.fromArray(data, i).sub(p)
+        if (!delta) delta = change.clone()
+        if (delta.distanceToSquared(change) > 1e-8) matches = false
+        slots |= 1 << slot
+      } else if (slot !== 0) matches = false
+    }
+    // A fitted set can share one exact authored cage across the whole
+    // torso, arms and legs, while its head is supplied as a SpecialMesh.
+    // The classic head must not pull the matching neckline out of shape.
+    if (matches && slots === 0b111110 && delta) {
+      for (let i = 0; i < data.length; i += controlStride)
+        if (data[i + 9] === 0)
+          change
+            .fromArray(data, i)
+            .sub(delta)
+            .toArray(data, i + 6)
     }
   }
   const weights = new Float64Array(6)
@@ -134,7 +156,9 @@ function fittingField(controls: Float32Array, previous: Surface) {
       b.fromArray(data, i + 3).sub(a)
       if (b.lengthSq() < 1e-5) continue
       const { linear } = sample(a)
-      const next = b.applyMatrix3(linear).add(new T.Vector3().fromArray(data, i + 6))
+      // The scratch displacement is reused on the next iteration. Each UV
+      // must retain an independent point for the next garment.
+      const next = new T.Vector3().fromArray(data, i + 6).add(b.applyMatrix3(linear))
       previous.set(key(i), next)
     }
   }

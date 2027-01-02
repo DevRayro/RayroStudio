@@ -11,6 +11,7 @@ import {
 import { describe } from './fit'
 import { contentId, imageReference, model, type Node } from './rbxm'
 import { r6Layer } from './imports'
+import { segmentedBody } from './segments'
 
 export type Original = Product & {
   saved?: EditItem
@@ -24,6 +25,14 @@ function complete(item: EditItem) {
   if (!item.modelFile) return false
   if (item.mode === 'body' && item.body) {
     const b = item.body
+    if (b.assembly)
+      return b.assembly.pieces.every(
+        (p) =>
+          p.modelFile &&
+          !!p.texture === !!p.privateFile &&
+          (!p.target || p.target.file) &&
+          Object.values(p.maps || {}).every((m) => m.file),
+      )
     return !!b.base === !!b.baseFile && !!b.overlay === !!b.overlayFile
   }
   if ((item.mode !== 'rigid' && item.mode !== 'layered') || !item.mount) return false
@@ -121,7 +130,7 @@ export function characterMesh(nodes: Node[]) {
       if (value) (part.sockets ??= {})[name] = value
     }
   }
-  return { owner, kind, part }
+  return { owner, kind, part, sources: [owner] }
 }
 
 function accessoryKind(anchor: string) {
@@ -141,14 +150,14 @@ function accessoryKind(anchor: string) {
 export function originalItem(id: string, bytes: ArrayBuffer): Original {
   const nodes = model(bytes)
   const base = { id, price: null, image: '' }
-  const body = characterMesh(nodes)
+  const body = characterMesh(nodes) ?? segmentedBody(nodes)
   const owners = nodes.filter((n) =>
     ['Accessory', 'Hat', 'Tool', 'Shirt', 'ShirtGraphic', 'Pants', 'Decal'].includes(n.kind),
   )
   const wearables = owners.filter((n) => n.kind !== 'Decal')
   if (body) {
     if (wearables.length) throw Error('Roblox did not return a single wearable for this ID.')
-    checkSource(body.owner, id)
+    for (const source of body.sources) checkSource(source, id)
     return {
       ...base,
       name: String(body.owner.props.Name || id).slice(0, 100),

@@ -98,7 +98,7 @@ export class Renderer {
         const layers = c.items.filter((i) => i.mode === 'layered')
         if (layers.length) {
           const { dress } = await import('./wardrobe')
-          const surface = new Map<string, T.Vector3>()
+          const surface = actor.surface
           // Dress inside-out. Keep the order the user chose within a category.
           const ranks: Record<number, number> = {
             64: 1,
