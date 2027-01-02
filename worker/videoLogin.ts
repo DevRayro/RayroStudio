@@ -71,6 +71,9 @@ export class VideoLogin {
       )
       .toArray()[0]
   }
+  private active(session: string) {
+    return !!this.sql.exec('SELECT k FROM sessions WHERE k=? AND expires>?', session, Date.now()).toArray()[0]
+  }
   async start(group: string, session: string) {
     const proof = token(),
       state = token(),
@@ -82,7 +85,7 @@ export class VideoLogin {
       expires: Date.now() + 10 * 60 * 1000,
       proof: await this.vault.seal(proof, key + ':' + state),
     }
-    check(this.canManage(session), 'Connection cancelled.', 409)
+    check(this.active(session), 'Connection cancelled.', 409)
     this.put(this.tag(group) + ':exchange')
     this.put(key, pending)
     const url = new URL(endpoint + 'authorize')
@@ -164,7 +167,7 @@ export class VideoLogin {
         },
         token(),
       )
-      check(this.get(inFlight) === state && this.canManage(session), 'Connection cancelled.', 409)
+      check(this.get(inFlight) === state && this.active(session), 'Connection cancelled.', 409)
       this.put(this.tag(group), grant)
       return { connected: true }
     } finally {

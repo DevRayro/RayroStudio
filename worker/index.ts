@@ -737,11 +737,32 @@ export class Studio extends DurableObject<Env> {
       }
       const canManage = enabled && login.canManage(session)
       if (!post) return reply({ enabled, connected: enabled && !!login.revision(p.group), canManage })
-      check(canManage, 'Connect from the owner’s device using the private code.', 403)
-      const { action, state, code } = await jsonBody(req, 3500)
-      if (action === 'begin') return reply(await login.start(p.group, session))
+      check(enabled, 'Video item access is not configured for this group.', 403)
+      const { action, state, code, ownerCode } = await jsonBody(req, 3500)
+      // The callback can only consume a pending request previously approved
+      // by the owner from this same, still-active session.
       if (action === 'finish') return reply(await login.finish(p.group, session, state, code))
-      check(action === 'disconnect', 'Unknown connection action.')
+      check(action === 'begin' || action === 'disconnect', 'Unknown connection action.')
+      if (!canManage) {
+        // A pre-device-tracking or paired browser may confirm ownership for
+        // this action only. Never change the role of the browser session.
+        check(
+          typeof ownerCode === 'string' && ownerCode.length > 0,
+          'Confirm with your Rayro owner code.',
+          403,
+        )
+        const k = 'attempt:' + (await digest(req.headers.get('CF-Connecting-IP') || 'local'))
+        const ok = await verifyCode(ownerCode, this.env.ACCESS_HASH)
+        const prior = this.get<{ at: number; n: number }>(k)
+        const n = prior && now < prior.at + 300000 ? prior.n : 0
+        check(n < 10, 'Too many attempts. Try again in five minutes.', 429)
+        if (!ok) {
+          this.put(k, { at: n ? prior!.at : now, n: n + 1 })
+          throw new Fault('Confirm with your Rayro owner code.', 403)
+        }
+        check(this.sessionExpiry(session), 'Connection cancelled.', 409)
+      }
+      if (action === 'begin') return reply(await login.start(p.group, session))
       return reply(await login.disconnect(p.group))
     }
     if (path === 'auto-sale') {

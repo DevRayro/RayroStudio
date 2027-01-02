@@ -2936,6 +2936,15 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       send('video-original', { item, id, type }, {}, session, server)
     expect((await read()).status).toBe(403)
     expect((await connect({ action: 'begin' }, mobile)).status).toBe(403)
+    expect((await connect({ action: 'begin', ownerCode: 'not-valid' }, mobile)).status).toBe(403)
+    const confirmed = await (await connect({ action: 'begin', ownerCode: owner }, mobile)).json()
+    expect(confirmed.url).not.toContain(owner)
+    const approvedState = new URL(confirmed.url).searchParams.get('state')
+    const cancel = { action: 'finish', state: approvedState, code: null }
+    expect((await connect(cancel, cookie)).status).toBe(403)
+    expect(await (await connect(cancel, mobile)).json()).toEqual({ connected: false })
+    expect((await connect({ action: 'begin' }, mobile)).status).toBe(403)
+    expect((await connect({ action: 'disconnect', ownerCode: 'not-valid' }, mobile)).status).toBe(403)
     expect((await connect({ action: 'begin' }, cookie, { origin: 'https://other.example' })).status).toBe(403)
     expect((await connect({ action: 'begin' }, '')).status).toBe(401)
     const begin = async () => {
