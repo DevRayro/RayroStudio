@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue'
 import {
   auth,
+  api,
   enter,
   message,
   error,
@@ -33,6 +34,7 @@ import {
   notify,
 } from './state'
 import { receive, registerSharing } from './receive'
+import { JAPAN } from '../shared/model'
 import { alertLink, videoNotice } from '../shared/alerts'
 import Profile from './Profile.vue'
 import Opening from './Opening.vue'
@@ -92,6 +94,28 @@ onMounted(() => {
   if (location.hash.startsWith('#acces=')) {
     key = location.hash.slice(7)
     history.replaceState(null, '', '/')
+  }
+  if (location.hash.startsWith('#video-auth=')) {
+    const reply = new URLSearchParams(location.hash.slice('#video-auth='.length))
+    history.replaceState(null, '', '/#video')
+    route()
+    void enter()
+      .then(async () => {
+        if (!auth.value) throw Error('Connect video items from the same signed-in Rayro device.')
+        const owner = profiles.value.find((p) => p.group === JAPAN)
+        if (!owner) throw Error('The group is no longer available.')
+        const { connected } = await api(
+          'video-login',
+          { action: 'finish', state: reply.get('state'), code: reply.get('code') },
+          owner.id,
+        )
+        notify(
+          connected ? 'Roblox video items connected for ' + owner.name + '.' : 'Video connection cancelled.',
+          !connected,
+        )
+      })
+      .catch(notify)
+    return
   }
   route()
   void enter(key)

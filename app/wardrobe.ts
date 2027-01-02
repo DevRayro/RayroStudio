@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { file, fileUrl, profile } from './state'
+import { api, file, fileUrl, profile } from './state'
 import { fromBinary, makeTexture, loadImage, png, surfacePng, disposeTree } from './mesh'
 import { cframe, skeleton } from './skeleton'
 import { decodeMesh } from './filemesh'
@@ -14,10 +14,11 @@ export async function source(id: string) {
   return bytes('/api/asset?id=' + id + '&p=' + profile.value.id)
 }
 
-async function bytes(key: string) {
+async function bytes(url: string, init?: RequestInit) {
+  const key = init ? url + ':' + init.body : url
   let pending = cache.get(key)
   if (!pending) {
-    pending = fetch(key, { redirect: 'error' }).then(async (r) => {
+    pending = fetch(url, { ...init, redirect: 'error' }).then(async (r) => {
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { error?: string }
         throw Object.assign(Error(body.error || 'Roblox file unavailable.'), { status: r.status })
@@ -43,21 +44,40 @@ async function image(id: string) {
     URL.revokeObjectURL(src)
   }
 }
-// Video imports never use the authenticated workshop APIs.
-async function publicFile(id: string, pid: string, ext: string) {
+// Read public files anonymously. Group access is separate from the workshop
+// and can only resolve files referenced by the original item on Roblox.
+function restricted(e: unknown) {
+  const status = (e as { status?: number }).status
+  if (status !== 403 && status !== 404) throw e
+}
+function missing(e: unknown, id: string, ext: string): never {
+  restricted(e)
+  throw Error((e as Error).message + ' You can also add the original ' + id + '.' + ext + '.')
+}
+async function dependency(item: string, id: string, pid: string, type: 'png' | 'mesh') {
   try {
     return await bytes('/api/video-asset?id=' + id + '&p=' + pid)
   } catch (e) {
-    if ((e as { status?: number }).status === 403)
-      throw Error('Roblox restricts this file. Add the original ' + id + '.' + ext + '.')
-    throw e
+    restricted(e)
+    return bytes('/api/video-original?p=' + encodeURIComponent(pid), {
+      method: 'POST',
+      headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item, id, type }),
+    }).catch((e) => missing(e, id, type))
   }
 }
 
 export async function videoItem(id: string, pid: string, files?: Originals): Promise<Original> {
   const local = files?.models.get(id)
-  const data = local ? await local.arrayBuffer() : await publicFile(id, pid, 'rbxm')
-  return originalItem(id, data)
+  if (local) return originalItem(id, await local.arrayBuffer())
+  try {
+    return originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid))
+  } catch (e) {
+    restricted(e)
+    return api<Original>('video-original', { item: id, id, type: 'rbxm' }, pid).catch((e) =>
+      missing(e, id, 'rbxm'),
+    )
+  }
 }
 
 // Keep catalogue icons private too, so reopening a saved project doesn't
@@ -77,9 +97,9 @@ async function preview(url: string, pid: string) {
   }
 }
 
-async function texture(id: string, pid: string, files?: Originals) {
+async function texture(item: string, id: string, pid: string, files?: Originals) {
   const local = files?.textures.get(id)
-  const raw = local ? await local.arrayBuffer() : await publicFile(id, pid, 'png')
+  const raw = local ? await local.arrayBuffer() : await dependency(item, id, pid, 'png')
   if (raw.byteLength < 12) throw Error('Invalid texture ' + id + '.')
   const view = new DataView(raw)
   const type = view.getUint16(0)
@@ -99,7 +119,7 @@ export async function clothing(p: Original, pid: string, files?: Originals) {
   if (p.garment) return { ...p.garment }
   const origin = p.layerId ? p : await videoItem(p.id, pid, files)
   if (!origin.layerId || origin.kind !== p.kind) throw Error('This file does not match the clothing layer.')
-  const img = await png(await texture(origin.layerId, pid, files))
+  const img = await png(await texture(origin.id, origin.layerId, pid, files))
   return {
     file: await file(img, 'image', pid),
     name: p.name,
@@ -109,7 +129,7 @@ export async function clothing(p: Original, pid: string, files?: Originals) {
   }
 }
 
-async function meshData(id: string, pid: string, files?: Originals) {
+async function meshData(item: string, id: string, pid: string, files?: Originals) {
   const local = files?.meshes.get(id)
   if (local?.name.toLowerCase().endsWith('.obj')) {
     // An original OBJ in mesh-local units needs only the OBJ-to-Roblox UV flip.
@@ -127,7 +147,7 @@ async function meshData(id: string, pid: string, files?: Originals) {
       disposeTree(obj)
     }
   }
-  const data = local ? await local.arrayBuffer() : await publicFile(id, pid, 'mesh')
+  const data = local ? await local.arrayBuffer() : await dependency(item, id, pid, 'mesh')
   const geo = await decodeMesh(data)
   try {
     return geometryData(geo, maxRigidTriangles).buffer
@@ -160,12 +180,12 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
     for (const piece of pieces) {
       const inputs: Promise<unknown>[] = []
       if (!meshes.has(piece.mesh))
-        inputs.push(meshData(piece.mesh, pid, files).then((data) => meshes.set(piece.mesh, data)))
+        inputs.push(meshData(origin.id, piece.mesh, pid, files).then((data) => meshes.set(piece.mesh, data)))
       const textures = 'texture' in piece ? [piece.texture] : [piece.base, piece.overlay]
       for (const id of new Set(textures)) {
         if (id && !maps.has(id))
           inputs.push(
-            texture(id, pid, files)
+            texture(origin.id, id, pid, files)
               .then(surfacePng)
               .then((data) => maps.set(id, data)),
           )
@@ -204,7 +224,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
 }
 
 async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
-  if (modelFile && !!m.texture !== !!privateFile) throw Error('Incomplete saved accessory.')
+  if (modelFile && m.texture && !privateFile) throw Error('Incomplete saved accessory.')
   const [geo, img] = modelFile
     ? await Promise.all([
         bytes(fileUrl(modelFile)).then(fromBinary),

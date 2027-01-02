@@ -19,6 +19,7 @@ const fileHash = (path) => hash(readFileSync(path))
 const history = 5
 const publicFiles = [
   'app.webmanifest',
+  'video-access.html',
   'reception/relay.js',
   'mark.svg',
   'rayro-180.png',
@@ -144,7 +145,8 @@ export async function inspect({ origin, version }, html, targets, get = fetch) {
     await Promise.all(
       targets.slice(i, i + 5).map(async ([name, sum]) => {
         try {
-          const response = await read('/' + name)
+          // Workers Static Assets serves file.html at the canonical /file URL.
+          const response = await read('/' + name.replace(/\.html$/, ''))
           if (!response.ok || hash(Buffer.from(await response.arrayBuffer())) !== sum) errors.push(name)
           if (
             name === 'reception/relay.js' &&

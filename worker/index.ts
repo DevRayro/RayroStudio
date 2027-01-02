@@ -104,6 +104,8 @@ import {
 } from './roblox'
 import { inspectWearable } from './wearable'
 import { readAsset, wardrobe } from './library'
+import { VideoLogin, type VideoOAuth } from './videoLogin'
+import { VideoOriginals } from './videoOriginal'
 import { namedAvatar, searchItems } from './finder'
 import { texturePng } from './texture'
 import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
@@ -116,7 +118,8 @@ type Env = {
   VAULT_KEY: string
   STUDIO_REMOTE?: string
   RENDER_SERVICE?: string
-} & Record<`SALES_${string}`, string>
+} & VideoOAuth &
+  Record<`SALES_${string}`, string>
 type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
 type StoreRow = { v: string }
 type Transfer = { id: string; proof: string; until: number; reads: number }
@@ -200,6 +203,10 @@ export class Studio extends DurableObject<Env> {
   sql = this.ctx.storage.sql
   media = new Media(this.ctx.storage)
   vault = new Vault(this.env.VAULT_KEY)
+  private videoLogin = new VideoLogin(this.sql, this.vault, this.env)
+  private videoOriginals = new VideoOriginals(this.videoLogin, (id) =>
+    this.cached('item:' + id, 3600000, () => product(id)),
+  )
   private alerts: AlertStore
   private videos = new VideoStore(
     this.ctx.storage,
@@ -720,6 +727,23 @@ export class Studio extends DurableObject<Env> {
       return this.media.serve(id, req.headers.get('range'))
     }
     const p = this.profile(q.get('p') || JAPAN)
+    if (path === 'video-login' || path === 'video-original') {
+      const login = this.videoLogin
+      const enabled = p.group === JAPAN && login.enabled(url.origin)
+      if (path === 'video-original') {
+        check(post, 'Denied method.', 405)
+        check(enabled, 'Video item access is not configured for this group.', 403)
+        return this.videoOriginals.read(p.group, await jsonBody(req, 256))
+      }
+      const canManage = enabled && login.canManage(session)
+      if (!post) return reply({ enabled, connected: enabled && !!login.revision(p.group), canManage })
+      check(canManage, 'Connect from the owner’s device using the private code.', 403)
+      const { action, state, code } = await jsonBody(req, 3500)
+      if (action === 'begin') return reply(await login.start(p.group, session))
+      if (action === 'finish') return reply(await login.finish(p.group, session, state, code))
+      check(action === 'disconnect', 'Unknown connection action.')
+      return reply(await login.disconnect(p.group))
+    }
     if (path === 'auto-sale') {
       if (!post && q.has('suggestions')) {
         const owner = await this.cached('payer-suggestion:' + p.group, 600000, async () => {

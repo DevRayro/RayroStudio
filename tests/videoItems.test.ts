@@ -5,7 +5,7 @@ import { describe as fit } from '../app/fit'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
 import { characterMesh, checkSource, originals, savedOriginal } from '../app/originals'
-import type { Node } from '../app/rbxm'
+import { model, type Node } from '../app/rbxm'
 import { wardrobe } from '../worker/library'
 import { validateFilm } from '../worker/project'
 import { videoFiles } from '../worker/videoFiles'
@@ -208,4 +208,29 @@ test('a saved outfit exports with private geometry, shared textures and no Roblo
   film.clips[0].items.pop()
   head.body!.sockets!.Invalid = [0, 0, 0]
   expect(() => validateFilm(film)).toThrow()
+})
+
+test('the same bounded XML reader works in the editor and server without DOM or external entities', () => {
+  const read = (raw: string) => model(new TextEncoder().encode(raw).buffer)
+  const data = `<roblox version="4"><Item class="Accessory"><Properties><string name="Name"><![CDATA[Crown & Snow]]></string>
+  <int64 name="SourceAssetId">111769587084929</int64></Properties>
+  <Item class="MeshPart"><Properties><string name="Name">Handle</string>
+  <Content name="MeshId"><url>rbxassetid://117966279385629</url></Content><Color3uint8 name="Color3uint8">16711935</Color3uint8></Properties>
+  <Item class="Attachment"><Properties><string name="Name">HatAttachment</string>
+  <CoordinateFrame name="CFrame"><X>0</X><Y>-0.1</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame>
+  </Properties></Item></Item></Item></roblox>`
+  const list = read(data)
+  expect(list.map((n) => n.parent)).toEqual([-1, 0, 1])
+  expect(list[0].props.Name).toBe('Crown & Snow')
+  expect(fit(list)).toMatchObject({
+    mesh: '117966279385629',
+    anchor: 'HatAttachment',
+    frame: [0, -0.1, 0, ...rotation],
+    tint: [1, 0, 1],
+  })
+  expect(() => read(data.slice(0, -2))).toThrow('unreadable')
+  expect(() => read('<!DOCTYPE roblox SYSTEM "https://example.com/record">' + data)).toThrow('unreadable')
+  expect(() => read('<roblox>' + '<Item>'.repeat(129) + '</Item>'.repeat(129) + '</roblox>')).toThrow(
+    'unreadable',
+  )
 })

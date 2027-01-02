@@ -21,6 +21,7 @@ import Modal from './Modal.vue'
 import Pair from './Pair.vue'
 import Alerts from './Alerts.vue'
 import PrivateSpace from './PrivateSpace.vue'
+import VideoAccess from './VideoAccess.vue'
 import ZonePicker from './ZonePicker.vue'
 const emit = defineEmits<{ close: [] }>()
 const blank = () => ({
@@ -469,6 +470,7 @@ async function logout() {
             <p v-else>Choose a valid group before adding keys.</p>
           </div>
           <template v-else>
+            <VideoAccess v-if="selected" :key="selected.id" :pid="selected.id" :disabled="busy || changed" />
             <div class="row between wraprow credentials-heading">
               <h3><LockKeyhole /> Open Cloud Keys</h3>
               <a href="https://create.roblox.com/dashboard/credentials" target="_blank" rel="noopener"

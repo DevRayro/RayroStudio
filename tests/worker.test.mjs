@@ -269,6 +269,9 @@ async function testServer(outboundService = fake) {
       compatibilityDate: '2026-09-01',
       durableObjects: { STUDIO: { className: 'Studio', useSQLite: true } },
       bindings: {
+        VIDEO_OAUTH_CLIENT: '9876543210987654321',
+        VIDEO_ORIGIN: site,
+        VIDEO_REDIRECT: 'https://studio.rayro.moe/video/authorize',
         ACCESS_HASH: createHash('sha256').update(owner).digest('base64'),
         VAULT_KEY: randomBytes(32).toString('base64'),
         STUDIO_REMOTE: JSON.stringify({ url: 'https://fake.us-east.modal.run/', secret: remoteSigning }),
@@ -2838,6 +2841,14 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     })
     const doc = { id: randomUUID(), name: 'test', data: { format: '9:16', clips: [shot] } }
     expect((await read('projects', doc)).data.clips[0].items[0].modelFile).toBe(modelFile)
+    const previous = structuredClone(doc)
+    previous.id = randomUUID()
+    const oldItem = previous.data.clips[0].items[0]
+    oldItem.mount.size = [1, 1, 1]
+    oldItem.mount.texture = ''
+    oldItem.modelFile = (await upload('mesh', triangle)).id
+    oldItem.privateFile = (await upload('image', tiny)).id
+    expect((await read('projects', previous)).data.clips[0].items[0]).toMatchObject(oldItem)
     await read('profile', { group: '88', name: 'other' })
     expect((await post('projects?p=88', doc)).status).toBe(404)
     doc.id = randomUUID()
@@ -2846,6 +2857,147 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     shot.items[0].modelFile = modelFile
     shot.items[0].privateFile = undefined
     expect((await post('projects', doc)).status).toBe(400)
+  } finally {
+    await server.dispose()
+  }
+}, 20000)
+
+test('one PKCE grant for the group, exact dependencies only, single refresh and immediate disconnect', async () => {
+  let exchanges = 0,
+    refreshes = 0,
+    revocations = 0,
+    challenge = ''
+  const traces = []
+  const model = `<roblox version="4"><Item class="Accessory"><Properties><string name="Name">Test &amp; hat</string></Properties>
+  <Item class="Part"><Properties><string name="Name">Handle</string></Properties>
+  <Item class="SpecialMesh"><Properties><Content name="MeshId"><url>rbxassetid://101</url></Content><Content name="TextureId"><url>rbxassetid://102</url></Content></Properties></Item>
+  <Item class="Attachment"><Properties><string name="Name">HatAttachment</string><Vector3 name="Position"><X>0</X><Y>-0.1</Y><Z>0</Z></Vector3></Properties></Item>
+  <Item class="Script"><Properties><ProtectedString name="Source"><![CDATA[never-ship-this]]></ProtectedString></Properties></Item>
+  </Item></Item></roblox>`
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    const auth = req.headers.get('authorization')
+    traces.push({ url: url.href, auth, cookie: req.headers.get('cookie'), key: req.headers.get('x-api-key') })
+    if (url.host === 'apis.roblox.com' && url.pathname.startsWith('/oauth/v1/')) {
+      const form = new URLSearchParams(await req.text())
+      if (
+        req.method !== 'POST' ||
+        form.get('client_id') !== '9876543210987654321' ||
+        form.has('client_secret')
+      )
+        return new Reply('', { status: 400 })
+      if (url.pathname.endsWith('/revoke')) {
+        if (form.get('token') === 'rotate-2') revocations++
+        return new Reply(null, { status: 200 })
+      }
+      if (form.get('grant_type') === 'authorization_code') {
+        if (
+          form.get('code') !== 'fake-code' ||
+          form.get('redirect_uri') !== 'https://studio.rayro.moe/video/authorize' ||
+          createHash('sha256').update(form.get('code_verifier')).digest('base64url') !== challenge
+        )
+          return new Reply('', { status: 400 })
+        exchanges++
+      } else if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'rotate-1') {
+        refreshes++
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      } else return new Reply('', { status: 400 })
+      return Reply.json({
+        token_type: 'Bearer',
+        scope: 'legacy-asset:manage',
+        expires_in: 900,
+        access_token: 'authorized-' + (refreshes + 1),
+        refresh_token: 'rotate-' + (refreshes + 1),
+      })
+    }
+    if (url.host === 'apis.roblox.com' && url.pathname.startsWith('/asset-delivery-api/v1/assetId/')) {
+      const id = url.pathname.split('/').pop()
+      if (id !== '333' && auth === 'Bearer authorized-1') return new Reply('', { status: 401 })
+      if (auth !== 'Bearer authorized-2' && auth !== 'Bearer authorized-1')
+        return new Reply('', { status: 403 })
+      return Reply.json({
+        location: id === '444' ? 'https://unrelated.example/test' : 'https://t.rbxcdn.com/' + id,
+      })
+    }
+    if (url.host === 't.rbxcdn.com') {
+      if (url.pathname === '/333') return new Reply(model)
+      if (url.pathname === '/101') return new Reply('version 7.00\nmeshdata')
+      if (url.pathname === '/102') return new Reply(tiny)
+    }
+    return fake(req)
+  })
+  try {
+    const cookie = readCookie(await send('login', { code: owner }, {}, '', server))
+    const { code } = await json('pair', {}, {}, cookie, server)
+    const mobile = readCookie(await send('login', { code }, {}, '', server))
+    const other = readCookie(await send('login', { code: owner }, {}, '', server))
+    const connect = (data, session = cookie, extra = {}) => send('video-login', data, extra, session, server)
+    const read = (id = '333', type = 'rbxm', session = mobile, item = '333') =>
+      send('video-original', { item, id, type }, {}, session, server)
+    expect((await read()).status).toBe(403)
+    expect((await connect({ action: 'begin' }, mobile)).status).toBe(403)
+    expect((await connect({ action: 'begin' }, cookie, { origin: 'https://other.example' })).status).toBe(403)
+    expect((await connect({ action: 'begin' }, '')).status).toBe(401)
+    const begin = async () => {
+      const u = new URL((await (await connect({ action: 'begin' })).json()).url)
+      expect(u.origin + u.pathname).toBe('https://apis.roblox.com/oauth/v1/authorize')
+      expect(u.searchParams.get('scope')).toBe('legacy-asset:manage')
+      expect(u.searchParams.get('code_challenge_method')).toBe('S256')
+      expect(u.searchParams.get('client_id')).toBe('9876543210987654321')
+      expect(u.searchParams.has('client_secret')).toBe(false)
+      challenge = u.searchParams.get('code_challenge')
+      expect(challenge).toMatch(/^[a-zA-Z0-9_-]{43}$/)
+      return { action: 'finish', state: u.searchParams.get('state'), code: 'fake-code' }
+    }
+    const denied = await begin()
+    expect(await (await connect({ ...denied, code: null })).json()).toEqual({ connected: false })
+    expect((await connect(denied)).status).toBe(403)
+    const older = await begin()
+    const finish = await begin()
+    expect((await connect(older)).status).toBe(403)
+    expect((await connect(finish, other)).status).toBe(403)
+    expect(exchanges).toBe(0)
+    expect(await (await connect(finish)).json()).toEqual({ connected: true })
+    expect((await connect(finish)).status).toBe(403)
+    expect(exchanges).toBe(1)
+    expect(await (await connect(undefined, mobile)).json()).toEqual({
+      enabled: true,
+      connected: true,
+      canManage: false,
+    })
+    expect((await read('333', 'rbxm', '')).status).toBe(401)
+    expect((await read('101', 'rbxm')).status).toBe(400)
+    expect((await read('123', 'script')).status).toBe(400)
+    const hat = await read()
+    expect(hat.headers.get('cache-control')).toContain('no-store')
+    const result = await hat.json()
+    expect(result).toMatchObject({
+      id: '333',
+      kind: 8,
+      mount: { anchor: 'HatAttachment', mesh: '101', texture: '102' },
+    })
+    expect(JSON.stringify(result)).not.toMatch(/never-ship-this|authorized-|rotate-|location/)
+    const count = traces.length
+    expect((await read('101', 'png')).status).toBe(403)
+    expect((await read('103', 'mesh')).status).toBe(403)
+    expect(traces.length).toBe(count)
+    const [mesh, img] = await Promise.all([read('101', 'mesh'), read('102', 'png')])
+    expect(await mesh.text()).toContain('version 7.00')
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(new Uint8Array(tiny))
+    expect(refreshes).toBe(1)
+    expect((await read('444', 'rbxm', mobile, '444')).ok).toBe(false)
+    expect(traces.some((t) => t.url.includes('unrelated.example'))).toBe(false)
+    expect(traces.filter((t) => t.url.endsWith('/assetId/333'))).toHaveLength(1)
+    for (const t of traces) {
+      expect(t.cookie).toBe(null)
+      expect(t.key).toBe(null)
+      if (!t.url.startsWith('https://apis.roblox.com/asset-delivery-api/')) expect(t.auth).toBe(null)
+    }
+    expect((await connect({ action: 'disconnect' }, mobile)).status).toBe(403)
+    expect(await (await connect({ action: 'disconnect' })).json()).toEqual({ revoked: true })
+    expect(revocations).toBe(1)
+    expect((await read('101', 'mesh')).status).toBe(403)
+    expect((await read()).status).toBe(403)
   } finally {
     await server.dispose()
   }

@@ -61,8 +61,9 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
         need(item.privateFile)
         need(item.modelFile, ['mesh'])
       } else if (item.mode === 'rigid') {
-        need(item.modelFile, ['rigid'])
-        need(item.privateFile, ['surface'])
+        // The December production editor saved rigid pairs as mesh / image.
+        need(item.modelFile, ['rigid', 'mesh'])
+        need(item.privateFile, ['surface', 'image'])
         for (const piece of item.mount?.pieces || []) {
           need(piece.modelFile, ['rigid'])
           need(piece.privateFile, ['surface'])
@@ -247,7 +248,8 @@ export function validateFilm(value: unknown): asserts value is Film {
         check(
           m &&
             ((i.modelFile === undefined && i.privateFile === undefined) ||
-              (file(i.modelFile) && (m.texture ? file(i.privateFile) : i.privateFile === undefined))) &&
+              (file(i.modelFile) &&
+                (m.texture || i.privateFile !== undefined ? file(i.privateFile) : true))) &&
             meshSpec(m) &&
             text(m.anchor, 90) &&
             vector(m.frame, 12) &&

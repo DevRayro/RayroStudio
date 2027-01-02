@@ -1,6 +1,7 @@
 // Read only the appearance fields of Roblox models. Scripts and other instance data are discarded.
 // Binary structure: https://dom.rojo.space/binary.html
 import { decompress } from 'fzstd'
+import { SaxesParser } from 'saxes'
 import { isId } from '../shared/model'
 type Prop = number | string | number[]
 export type Node = { id: number; parent: number; kind: string; props: Record<string, Prop> }
@@ -281,27 +282,69 @@ function binary(data: Uint8Array) {
   return [...instances.values()]
 }
 
+// Public and authorized items share a single parser, also in Workers
+// where DOMParser is unavailable. Skip unrelated fields and scripts.
 function xml(data: Uint8Array) {
   const src = decoder.decode(data)
   valid(!/<!(?:DOCTYPE|ENTITY)/i.test(src))
-  const doc = new DOMParser().parseFromString(src, 'application/xml')
-  valid(doc.documentElement.tagName === 'roblox' && !doc.querySelector('parsererror'))
-  const list = Array.from(doc.querySelectorAll('Item'))
-  valid(list.length && list.length <= 2500)
-  return list.map((item, id) => {
-    const props: Node['props'] = Object.create(null)
-    for (const field of Array.from(item.querySelector(':scope > Properties')?.children || [])) {
-      const name = field.getAttribute('name') || ''
-      if (!keep.has(name) && !(name === 'Value' && item.getAttribute('class') === 'Vector3Value')) continue
-      if (['Vector3', 'CoordinateFrame', 'CFrame', 'Color3'].includes(field.tagName)) {
-        props[name] = Array.from(field.children, (x) => Number(x.textContent))
-      } else if (name === 'Color3uint8') {
-        const packed = Number(field.textContent)
-        props[name] = [16, 8, 0].map((shift) => ((packed >>> shift) & 255) / 255)
-      } else props[name] = field.textContent?.trim() || ''
+  const list: Node[] = []
+  const stack: { tag: string; item?: Node }[] = []
+  let field: { node: Node; name: string; level: number; text: string; vector?: number[] } | undefined
+  const parser = new SaxesParser({ xmlns: false })
+  parser.on('opentag', ({ name: tag, attributes }) => {
+    const level = stack.length
+    valid(level < 128 && (level || tag === 'roblox'))
+    const parent = stack[level - 1]
+    let item: Node | undefined
+    if (tag === 'Item') {
+      valid(!field && list.length < 2500 && (parent?.tag === 'roblox' || !!parent?.item))
+      item = {
+        id: list.length,
+        parent: parent.item?.id ?? -1,
+        kind: attributes.class || '',
+        props: Object.create(null),
+      }
+      list.push(item)
+    } else if (parent?.tag === 'Properties' && stack[level - 2]?.item) {
+      const node = stack[level - 2].item!
+      const name = attributes.name || ''
+      if (keep.has(name) || (name === 'Value' && node.kind === 'Vector3Value')) {
+        const vector = ['Vector3', 'CoordinateFrame', 'CFrame', 'Color3'].includes(tag) ? [] : undefined
+        field = { node, name, level, text: '', vector }
+      }
+    } else if (field?.vector) {
+      valid(level === field.level + 1 && field.vector.length < 12)
+      field.text = ''
     }
-    return { id, parent: list.indexOf(item.parentElement!), kind: item.getAttribute('class') || '', props }
+    stack.push({ tag, item })
   })
+  const read = (s: string) => {
+    if (!field) return
+    valid(field.text.length + s.length <= 8192)
+    field.text += s
+  }
+  parser.on('text', read)
+  parser.on('cdata', read)
+  parser.on('closetag', () => {
+    stack.pop()
+    if (!field) return
+    const { node, name, level, text, vector } = field
+    if (level === stack.length) {
+      if (vector) node.props[name] = vector
+      else if (name === 'Color3uint8') {
+        const packed = Number(text)
+        node.props[name] = [16, 8, 0].map((shift) => ((packed >>> shift) & 255) / 255)
+      } else node.props[name] = text.trim()
+      field = undefined
+    } else if (vector) vector.push(Number(text))
+  })
+  try {
+    parser.write(src).close()
+  } catch {
+    valid(false)
+  }
+  valid(list.length)
+  return list
 }
 export function model(data: ArrayBuffer) {
   valid(data.byteLength >= 16 && data.byteLength <= 12000000)

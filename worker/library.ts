@@ -63,6 +63,45 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
     response = await retrieve(guardCDN(info.location))
   }
   check(response.ok, 'Roblox hasn’t made this file available to this profile.', 403)
+  return assetBytes(response)
+}
+
+// Only the documented Asset Delivery endpoint receives the access token.
+// The signed file is downloaded independently, with no forwarded headers.
+export async function videoAsset(id: string, access: (rejected?: string) => Promise<string>) {
+  const url = cloud + 'asset-delivery-api/v1/assetId/' + numeric(id)
+  let rejected: string | undefined
+  for (let i = 0; i < 2; i++) {
+    const bearer = await access(rejected)
+    const res = await fetch(url, {
+      headers: { Authorization: 'Bearer ' + bearer },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(18000),
+    }).catch(() => {
+      throw new Fault('Roblox is unavailable. Try again later.', 502)
+    })
+    if (res.status === 401 && !i) {
+      rejected = bearer
+      await res.body?.cancel()
+      continue
+    }
+    if (res.status === 429) throw new Fault('Roblox limits requests, try again in a minute.', 429)
+    if (res.status >= 500) throw new Fault('Roblox is unavailable. Try again later.', 502)
+    if (res.status === 401) throw new Fault('Reconnect video items in Profiles and access → Roblox.', 403)
+    const redirect = [301, 302, 303, 307, 308].includes(res.status)
+    check(res.ok || redirect, 'Roblox denied access to file ' + id + ' for this group.', 403)
+    const location = redirect
+      ? res.headers.get('Location')
+      : (await res.json<{ location?: string }>().catch(() => null))?.location
+    check(location, 'Roblox did not deliver file ' + id + '.', 403)
+    const response = await retrieve(guardCDN(location))
+    check(response.ok, 'Roblox could not deliver file ' + id + '.', 502)
+    return assetBytes(response)
+  }
+  throw new Fault('Reconnect video items in Profiles and access → Roblox.', 403)
+}
+
+async function assetBytes(response: Response) {
   const bytes = await collect(response)
   const sample = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength))
   if (sample[0] === 31 && sample[1] === 139) {

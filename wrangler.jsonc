@@ -5,6 +5,11 @@
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
   "preview_urls": false,
+  "vars": {
+    "VIDEO_OAUTH_CLIENT": "7902842661709594124",
+    "VIDEO_ORIGIN": "https://rayro-atelier.rayanchikh91.workers.dev",
+    "VIDEO_REDIRECT": "https://studio.rayro.moe/video/authorize",
+  },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "observability": { "enabled": false },
   "assets": {

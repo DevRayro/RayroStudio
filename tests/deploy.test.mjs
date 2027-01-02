@@ -20,6 +20,7 @@ function fixture() {
     mkdirSync(join(dir, 'reception'))
     for (const file of [
       'app.webmanifest',
+      'video-access.html',
       'reception/relay.js',
       'mark.svg',
       'rayro-180.png',
@@ -77,7 +78,7 @@ test('overlapping versions can serve both pages including delayed imports, and r
     expect(f.view().files).toHaveLength(7)
     expect(f.view().files).toContain(f.name(4))
     expect(f.view().files).not.toContain(f.name(3))
-    expect(manifest.targets.length).toBe(14)
+    expect(manifest.targets.length).toBe(15)
     expect(existsSync(join(f.cache, 'assets', f.name(2)))).toBe(false)
   } finally {
     f.clean()
@@ -103,7 +104,8 @@ test('an absent chunk, a public API, changed static bytes and a broad service wo
     const plan = f.build(1),
       status = f.status()
     const serve = (bad) => async (url) => {
-      const file = url.slice(origin.length + 1)
+      const path = url.slice(origin.length + 1)
+      const file = path === 'video-access' ? 'video-access.html' : path
       if (file === 'api/session')
         return new Response(null, {
           status: bad === 'session' ? 200 : 401,

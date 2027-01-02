@@ -1642,7 +1642,7 @@ onUnmounted(() => {
             </div>
             <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
           </div>
-          <small>Separate IDs with spaces. No Roblox sign-in or key needed.</small>
+          <small>Separate IDs or links with spaces. Video access is shared across group devices.</small>
           <details class="originals">
             <summary>Use original files</summary>
             <p>
