@@ -4,7 +4,7 @@ import { bodyMatches, clip, type EditItem, type Film } from '../app/film'
 import { describe as fit } from '../app/fit'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
-import { characterMesh, checkSource, originals, savedOriginal } from '../app/originals'
+import { characterMesh, checkSource, savedOriginal } from '../app/originals'
 import { model, type Node } from '../app/rbxm'
 import { wardrobe } from '../worker/library'
 import { validateFilm } from '../worker/project'
@@ -65,14 +65,7 @@ test('item and bundle IDs remain distinct, and only the requested bundle supplie
   }
 })
 
-test('local files are matched by the asset, mesh and image IDs independently', () => {
-  const part = (name: string) => new File(['data'], name)
-  const files = originals(['44.RBXMX', '25.mesh', '27.png'].map(part))
-  expect(files.models.get('44')?.name).toBe('44.RBXMX')
-  expect(files.meshes.get('25')?.name).toBe('25.mesh')
-  expect(files.textures.get('27')?.name).toBe('27.png')
-  expect(() => originals([part('random.obj')])).toThrow('ID')
-  expect(() => originals([part('25.mesh'), part('25.obj')])).toThrow('only one')
+test('the original model must not identify a different catalogue item', () => {
   const owner = tool()[0]
   owner.props.SourceAssetId = '44'
   checkSource(owner, '44')

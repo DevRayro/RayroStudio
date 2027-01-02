@@ -10,26 +10,24 @@ const denied =
 test('a linked group loads the original with no anonymous retry or extra lookup', async () => {
   const anonymous = vi.fn(denied('no public model'))
   const group = vi.fn(async () => 'actual')
-  expect(await videoSource(true, anonymous, group, '15.rbxm')).toBe('actual')
+  expect(await videoSource(true, anonymous, group)).toBe('actual')
   expect(anonymous).not.toHaveBeenCalled()
   expect(group).toHaveBeenCalledTimes(1)
-  expect(await videoSource(false, anonymous, group, '15.rbxm')).toBe('actual')
+  expect(await videoSource(false, anonymous, group)).toBe('actual')
   expect(anonymous).toHaveBeenCalledTimes(1)
   expect(group).toHaveBeenCalledTimes(2)
 })
 test('a stale connection hint still allows public files and keeps the useful error', async () => {
   const publicFile = vi.fn(async () => 'public')
-  expect(await videoSource(true, publicFile, denied('connect'), '10.png')).toBe('public')
-  expect(await videoSource(false, publicFile, denied('connect'), '10.png')).toBe('public')
+  expect(await videoSource(true, publicFile, denied('connect'))).toBe('public')
+  expect(await videoSource(false, publicFile, denied('connect'))).toBe('public')
   for (const linked of [true, false]) {
-    await expect(
-      videoSource(linked, denied('private', 404), denied('access denied'), '12.mesh'),
-    ).rejects.toThrow(/access denied.*12\.mesh/)
+    await expect(videoSource(linked, denied('private', 404), denied('access denied'))).rejects.toThrow(
+      'access denied',
+    )
   }
-  await expect(videoSource(true, publicFile, denied('rate limited', 429), '10.png')).rejects.toThrow(
-    'rate limited',
-  )
-  await expect(videoSource(true, publicFile, denied('log in', 401), '10.png')).rejects.toThrow('log in')
+  await expect(videoSource(true, publicFile, denied('rate limited', 429))).rejects.toThrow('rate limited')
+  await expect(videoSource(true, publicFile, denied('log in', 401))).rejects.toThrow('log in')
   expect(publicFile).toHaveBeenCalledTimes(2)
 })
 test('in-memory playback limits both bytes and file count across uploads', () => {

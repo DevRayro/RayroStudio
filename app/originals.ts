@@ -67,24 +67,6 @@ export function savedOriginal(id: string, films: Film[]): Original | undefined {
   }
 }
 
-export type Originals = ReturnType<typeof originals>
-export function originals(files: File[]) {
-  const models = new Map<string, File>(),
-    meshes = new Map<string, File>(),
-    textures = new Map<string, File>()
-  if (files.length > 120 || files.reduce((total, f) => total + f.size, 0) > 96_000_000)
-    throw Error('Choose up to 120 original files, 96 MB total.')
-  for (const f of files) {
-    const [, id, ext] = f.name.toLowerCase().match(/^(\d+)\.(rbxm|rbxmx|mesh|obj|png|jpe?g|webp)$/) || []
-    if (!isId(id)) throw Error('Name each original file with its own Roblox ID, for example 123.rbxm.')
-    const group = ext.startsWith('rbxm') ? models : ext === 'mesh' || ext === 'obj' ? meshes : textures
-    if (group.has(id)) throw Error('Choose only one ' + ext + ' file for ' + id + '.')
-    if (!f.size || f.size > 12_000_000) throw Error('Check the file size for ' + id + ' (12 MB maximum).')
-    group.set(id, f)
-  }
-  return { models, meshes, textures }
-}
-
 export function checkSource(node: Node, id: string) {
   const source = String(node.props.SourceAssetId)
   if (isId(source) && source !== id) throw Error('This file identifies item ' + source + ', not ' + id + '.')
@@ -158,7 +140,7 @@ export function originalItem(id: string, bytes: ArrayBuffer): Original {
   )
   const wearables = owners.filter((n) => n.kind !== 'Decal')
   if (body) {
-    if (wearables.length) throw Error('Choose the original file for a single item.')
+    if (wearables.length) throw Error('Roblox did not return a single wearable for this ID.')
     checkSource(body.owner, id)
     return {
       ...base,
@@ -168,7 +150,7 @@ export function originalItem(id: string, bytes: ArrayBuffer): Original {
     }
   }
   const candidates = wearables.length ? wearables : owners
-  if (candidates.length !== 1) throw Error('Choose the original file for a single item.')
+  if (candidates.length !== 1) throw Error('Roblox did not return a single wearable for this ID.')
   const owner = candidates[0]
   checkSource(owner, id)
   const name = String(owner.props.Name || id).slice(0, 100)

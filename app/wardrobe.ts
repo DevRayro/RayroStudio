@@ -7,7 +7,7 @@ import { decodeMesh } from './filemesh'
 import { maxRigidTriangles } from '../shared/space'
 import { geometryData } from './geometryData'
 import { ready } from './r6'
-import { originalItem, type Original, type Originals } from './originals'
+import { originalItem, type Original } from './originals'
 import { bodyMatches, type EditItem, type MeshSpec } from './film'
 import { VideoMemory, videoSource } from './videoSource'
 
@@ -82,13 +82,10 @@ async function dependency(item: string, id: string, pid: string, type: 'png' | '
         headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
         body: JSON.stringify({ item, id, type }),
       }),
-    id + '.' + type,
   )
 }
 
-export async function videoItem(id: string, pid: string, files?: Originals): Promise<Original> {
-  const local = files?.models.get(id)
-  if (local) return originalItem(id, await local.arrayBuffer())
+export async function videoItem(id: string, pid: string): Promise<Original> {
   return videoSource(
     linked(pid),
     async () => originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid)),
@@ -97,7 +94,6 @@ export async function videoItem(id: string, pid: string, files?: Originals): Pro
       if (profile.value?.id === pid) profile.value.videoConnected = true
       return item
     },
-    id + '.rbxm',
   )
 }
 
@@ -118,9 +114,8 @@ async function preview(url: string, pid: string) {
   }
 }
 
-async function texture(item: string, id: string, pid: string, files?: Originals) {
-  const local = files?.textures.get(id)
-  const raw = local ? await local.arrayBuffer() : await dependency(item, id, pid, 'png')
+async function texture(item: string, id: string, pid: string) {
+  const raw = await dependency(item, id, pid, 'png')
   if (raw.byteLength < 12) throw Error('Invalid texture ' + id + '.')
   const view = new DataView(raw)
   const type = view.getUint16(0)
@@ -136,11 +131,11 @@ async function texture(item: string, id: string, pid: string, files?: Originals)
   return new File([raw], id, { type: mime })
 }
 
-export async function clothing(p: Original, pid: string, files?: Originals) {
+export async function clothing(p: Original, pid: string) {
   if (p.garment) return { ...p.garment }
-  const origin = p.layerId ? p : await videoItem(p.id, pid, files)
+  const origin = p.layerId ? p : await videoItem(p.id, pid)
   if (!origin.layerId || origin.kind !== p.kind) throw Error('This file does not match the clothing layer.')
-  const img = await png(await texture(origin.id, origin.layerId, pid, files))
+  const img = await png(await texture(origin.id, origin.layerId, pid))
   const [stored, thumb] = await Promise.all([file(img, 'image', pid), preview(p.image, pid)])
   return {
     file: stored,
@@ -151,25 +146,8 @@ export async function clothing(p: Original, pid: string, files?: Originals) {
   }
 }
 
-async function meshData(item: string, id: string, pid: string, files?: Originals) {
-  const local = files?.meshes.get(id)
-  if (local?.name.toLowerCase().endsWith('.obj')) {
-    // An original OBJ in mesh-local units needs only the OBJ-to-Roblox UV flip.
-    // OBJLoader.parse never loads libraries or external files.
-    const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
-    const obj = new OBJLoader().parse(await local.text())
-    try {
-      const part = obj.children[0]
-      if (obj.children.length !== 1 || !(part instanceof T.Mesh))
-        throw Error('Choose a single mesh in its original local coordinates.')
-      const data = geometryData(part.geometry, maxRigidTriangles)
-      for (let i = 4; i < data.length; i += 8) data[i] = 1 - data[i]
-      return data.buffer
-    } finally {
-      disposeTree(obj)
-    }
-  }
-  const data = local ? await local.arrayBuffer() : await dependency(item, id, pid, 'mesh')
+async function meshData(item: string, id: string, pid: string) {
+  const data = await dependency(item, id, pid, 'mesh')
   const geo = await decodeMesh(data)
   try {
     return geometryData(geo, maxRigidTriangles).buffer
@@ -178,7 +156,7 @@ async function meshData(item: string, id: string, pid: string, files?: Originals
   }
 }
 
-export async function fitItem(entry: EditItem, p: Original, pid: string, files?: Originals) {
+export async function fitItem(entry: EditItem, p: Original, pid: string) {
   const { rig } = await ready()
   function checkAnchor(anchor: string) {
     if (!skeleton(rig).anchors.has(anchor)) throw Error('This attachment does not exist on the R6.')
@@ -188,7 +166,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
     if (mount) checkAnchor(mount.anchor)
     Object.assign(entry, { mount, modelFile, privateFile, body })
   } else {
-    const origin = p.part || p.mount ? p : await videoItem(p.id, pid, files)
+    const origin = p.part || p.mount ? p : await videoItem(p.id, pid)
     const part = origin.part
     const m = origin.mount
     if (entry.mode === 'body' ? !part || !bodyMatches(p.kind, origin.kind) : !m)
@@ -202,12 +180,12 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
     for (const piece of pieces) {
       const inputs: Promise<unknown>[] = []
       if (!meshes.has(piece.mesh))
-        inputs.push(meshData(origin.id, piece.mesh, pid, files).then((data) => meshes.set(piece.mesh, data)))
+        inputs.push(meshData(origin.id, piece.mesh, pid).then((data) => meshes.set(piece.mesh, data)))
       const textures = 'texture' in piece ? [piece.texture] : [piece.base, piece.overlay]
       for (const id of new Set(textures)) {
         if (id && !maps.has(id))
           inputs.push(
-            texture(origin.id, id, pid, files)
+            texture(origin.id, id, pid)
               .then(surfacePng)
               .then((data) => maps.set(id, data)),
           )

@@ -1,11 +1,6 @@
 // The session flag is only a hint. The server verifies the group grant and
 // the model's actual child references on every authenticated request.
-export async function videoSource<T>(
-  linked: boolean,
-  anonymous: () => Promise<T>,
-  group: () => Promise<T>,
-  filename: string,
-) {
+export async function videoSource<T>(linked: boolean, anonymous: () => Promise<T>, group: () => Promise<T>) {
   function restricted(e: unknown) {
     const status = (e as { status?: number }).status
     if (status !== 403 && status !== 404) throw e
@@ -19,7 +14,7 @@ export async function videoSource<T>(
       return await (linked ? anonymous : group)()
     } catch (second) {
       const other = restricted(second)
-      throw Error((linked ? reason : other) + ' You can also add the original ' + filename + '.')
+      throw Error(linked ? reason : other)
     }
   }
 }
