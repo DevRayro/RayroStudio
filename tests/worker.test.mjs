@@ -270,6 +270,7 @@ async function testServer(outboundService = fake) {
       durableObjects: { STUDIO: { className: 'Studio', useSQLite: true } },
       bindings: {
         VIDEO_OAUTH_CLIENT: '9876543210987654321',
+        VIDEO_OAUTH_SECRET: 'test-secret-server-only',
         VIDEO_ORIGIN: site,
         VIDEO_REDIRECT: 'https://studio.rayro.moe/video/authorize',
         ACCESS_HASH: createHash('sha256').update(owner).digest('base64'),
@@ -2883,7 +2884,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       if (
         req.method !== 'POST' ||
         form.get('client_id') !== '9876543210987654321' ||
-        form.has('client_secret')
+        form.get('client_secret') !== 'test-secret-server-only'
       )
         return new Reply('', { status: 400 })
       if (url.pathname.endsWith('/revoke')) {
@@ -2954,6 +2955,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       expect(u.searchParams.get('code_challenge_method')).toBe('S256')
       expect(u.searchParams.get('client_id')).toBe('9876543210987654321')
       expect(u.searchParams.has('client_secret')).toBe(false)
+      expect(u.href).not.toContain('test-secret-server-only')
       challenge = u.searchParams.get('code_challenge')
       expect(challenge).toMatch(/^[a-zA-Z0-9_-]{43}$/)
       return { action: 'finish', state: u.searchParams.get('state'), code: 'fake-code' }
@@ -2985,7 +2987,9 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       kind: 8,
       mount: { anchor: 'HatAttachment', mesh: '101', texture: '102' },
     })
-    expect(JSON.stringify(result)).not.toMatch(/never-ship-this|authorized-|rotate-|location/)
+    expect(JSON.stringify(result)).not.toMatch(
+      /never-ship-this|authorized-|rotate-|location|test-secret-server-only/,
+    )
     const count = traces.length
     expect((await read('101', 'png')).status).toBe(403)
     expect((await read('103', 'mesh')).status).toBe(403)

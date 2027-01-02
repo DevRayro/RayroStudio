@@ -1,10 +1,11 @@
 import { check, Fault } from './roblox'
 import { digest, token, type Vault } from './vault'
 
-// Public PKCE client. The private credentials of the workshop never enter
-// this flow. Both the verifier and the rotating grant stay in the vault.
+// Confidential server client with PKCE. The app secret is a Worker secret,
+// never a Vite variable. The verifier and the rotating grant stay in the vault.
 export type VideoOAuth = {
   VIDEO_OAUTH_CLIENT?: string
+  VIDEO_OAUTH_SECRET?: string
   VIDEO_ORIGIN?: string
   VIDEO_REDIRECT?: string
 }
@@ -49,6 +50,7 @@ export class VideoLogin {
     return (
       origin === this.config.VIDEO_ORIGIN &&
       /^\d{8,30}$/.test(this.config.VIDEO_OAUTH_CLIENT || '') &&
+      !!this.config.VIDEO_OAUTH_SECRET &&
       !!this.config.VIDEO_REDIRECT?.startsWith('https://')
     )
   }
@@ -105,12 +107,23 @@ export class VideoLogin {
     params: Record<string, string>,
     revision: string,
   ): Promise<{ grant: Grant; access: string }> {
-    const response = await request('token', { client_id: this.config.VIDEO_OAUTH_CLIENT!, ...params })
+    const response = await request('token', {
+      client_id: this.config.VIDEO_OAUTH_CLIENT!,
+      client_secret: this.config.VIDEO_OAUTH_SECRET!,
+      ...params,
+    })
     const data = await response.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
     if (response.status === 429)
       throw new Fault('Roblox is limiting authorization requests. Try again later.', 429)
     if (!response.ok) {
-      if (data.error === 'invalid_grant') throw new Fault(reconnect, 403)
+      if (data.error === 'invalid_grant') {
+        if (params.grant_type === 'authorization_code')
+          throw new Fault(
+            'Roblox refused the authorization code. Start again in Profiles and access → Roblox.',
+            403,
+          )
+        throw new Fault(reconnect, 403)
+      }
       if (data.error === 'invalid_client')
         throw new Fault('Roblox did not recognize the video OAuth client.', 502)
       throw new Fault('Roblox could not authorize video items. Try again.', 502)
@@ -188,6 +201,7 @@ export class VideoLogin {
       const secrets = await this.open(group, link)
       const res = await request('token/revoke', {
         client_id: this.config.VIDEO_OAUTH_CLIENT!,
+        client_secret: this.config.VIDEO_OAUTH_SECRET!,
         token: secrets.refresh,
         token_type_hint: 'refresh_token',
       })
