@@ -44,12 +44,31 @@ async function retrieve(url: string) {
   if (res.status === 429) throw new Fault('Roblox limits requests, try again in a minute.', 429)
   return res
 }
+const redirects = [301, 302, 303, 307, 308]
+// Roblox alternates between signed contentdelivery links and rbxcdn. Only
+// follow addresses returned by Roblox, checking each hop independently.
+async function delivered(location: unknown) {
+  for (let n = 0; n < 3; n++) {
+    check(
+      typeof location === 'string' && location.length < 5000 && URL.canParse(location),
+      'Media address not available.',
+    )
+    const url = new URL(location)
+    if (url.protocol!=='https:' || url.host !== 'contentdelivery.roblox.com' || url.username || url.password)
+      guardCDN(location)
+    const result = await retrieve(url.href)
+    if (!redirects.includes(result.status)) return result
+    await result.body?.cancel()
+    location = result.headers.get('Location')
+  }
+  throw new Fault('Too many Roblox media redirects.', 502)
+}
 export async function readAsset(id: string, credentials?: () => Promise<string>) {
   numeric(id)
   // Free assets may be readable without any key. Only the authenticated assets API receives credentials.
   let response = await retrieve('https://assetdelivery.roblox.com/v1/asset/?id=' + id)
-  if ([301, 302, 303, 307, 308].includes(response.status)) {
-    response = await retrieve(guardCDN(response.headers.get('location')))
+  if (redirects.includes(response.status)) {
+    response = await delivered(response.headers.get('location'))
   }
   if (!credentials && response.status >= 500) throw new Fault('Roblox is unavailable. Try again later.', 502)
   if (!credentials && response.status === 404) throw new Fault('Roblox file ' + id + ' not found.', 404)
@@ -60,7 +79,7 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
       { headers: { 'x-api-key': key } },
       'Roblox file',
     )
-    response = await retrieve(guardCDN(info.location))
+    response = await delivered(info.location)
   }
   check(response.ok, 'Roblox hasn’t made this file available to this profile.', 403)
   return assetBytes(response)
@@ -88,13 +107,13 @@ export async function videoAsset(id: string, access: (rejected?: string) => Prom
     if (res.status === 429) throw new Fault('Roblox limits requests, try again in a minute.', 429)
     if (res.status >= 500) throw new Fault('Roblox is unavailable. Try again later.', 502)
     if (res.status === 401) throw new Fault('Reconnect video items in Profiles and access → Roblox.', 403)
-    const redirect = [301, 302, 303, 307, 308].includes(res.status)
+    const redirect = redirects.includes(res.status)
     check(res.ok || redirect, 'Roblox denied access to file ' + id + ' for this group.', 403)
     const location = redirect
       ? res.headers.get('Location')
       : (await res.json<{ location?: string }>().catch(() => null))?.location
     check(location, 'Roblox did not deliver file ' + id + '.', 403)
-    const response = await retrieve(guardCDN(location))
+    const response = await delivered(location)
     check(response.ok, 'Roblox could not deliver file ' + id + '.', 502)
     return assetBytes(response)
   }

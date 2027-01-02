@@ -2917,8 +2917,17 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
       if (auth !== 'Bearer authorized-2' && auth !== 'Bearer authorized-1')
         return new Reply('', { status: 403 })
       return Reply.json({
-        location: id === '444' ? 'https://unrelated.example/test' : 'https://t.rbxcdn.com/' + id,
+        location:
+          id === '444' ? 'https://unrelated.example/test' : 'https://contentdelivery.roblox.com/' + id,
       })
+    }
+    if (url.host === 'contentdelivery.roblox.com') {
+      if (url.pathname === '/102') return new Reply(tiny)
+      const location =
+        url.pathname === '/445'
+          ? 'https://contentdelivery.roblox.com.unrelated.example/abc'
+          : 'https://t.rbxcdn.com' + url.pathname
+      return new Reply(null, { status: 302, headers: { Location: location } })
     }
     if (url.host === 't.rbxcdn.com') {
       if (url.pathname === '/333') return new Reply(model)
@@ -2999,6 +3008,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect(new Uint8Array(await img.arrayBuffer())).toEqual(new Uint8Array(tiny))
     expect(refreshes).toBe(1)
     expect((await read('444', 'rbxm', mobile, '444')).ok).toBe(false)
+    expect((await read('445', 'rbxm', mobile, '445')).ok).toBe(false)
     expect(traces.some((t) => t.url.includes('unrelated.example'))).toBe(false)
     expect(traces.filter((t) => t.url.endsWith('/assetId/333'))).toHaveLength(1)
     for (const t of traces) {
