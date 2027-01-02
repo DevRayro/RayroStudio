@@ -8,7 +8,7 @@ import { maxRigidTriangles } from '../shared/space'
 import { geometryData } from './geometryData'
 import { ready } from './r6'
 import { originalItem, type Original, type Originals } from './originals'
-import type { EditItem, MeshSpec } from './film'
+import { bodyMatches, type EditItem, type MeshSpec } from './film'
 import { VideoMemory, videoSource } from './videoSource'
 
 let memory = new VideoMemory()
@@ -191,7 +191,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
     const origin = p.part || p.mount ? p : await videoItem(p.id, pid, files)
     const part = origin.part
     const m = origin.mount
-    if (entry.mode === 'body' ? !part || origin.kind !== p.kind : !m)
+    if (entry.mode === 'body' ? !part || !bodyMatches(p.kind, origin.kind) : !m)
       throw Error('This model does not match the requested R6 item.')
     if (m) checkAnchor(m.anchor)
     // Resolve every dependency before uploading. A restricted texture must

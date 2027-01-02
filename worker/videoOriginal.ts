@@ -1,5 +1,5 @@
 import { originalItem, type Original } from '../app/originals'
-import { bodyIndex } from '../app/film'
+import { bodyIndex, bodyMatches } from '../app/film'
 import { rigidKinds, r6Layer } from '../app/imports'
 import type { Product } from '../shared/model'
 import { check, Fault, numeric } from './roblox'
@@ -32,7 +32,7 @@ export class VideoOriginals {
       throw new Fault(e instanceof Error ? e.message : 'Invalid Roblox model.', 422)
     }
     check(
-      item.mount ? rigid : card.kind === item.kind,
+      item.mount ? rigid : item.part ? bodyMatches(card.kind, item.kind) : card.kind === item.kind,
       'The model and the catalogue entry do not match.',
       422,
     )

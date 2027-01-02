@@ -54,7 +54,12 @@ async function delivered(location: unknown) {
       'Media address not available.',
     )
     const url = new URL(location)
-    if (url.protocol!=='https:' || url.host !== 'contentdelivery.roblox.com' || url.username || url.password)
+    if (
+      url.protocol !== 'https:' ||
+      url.host !== 'contentdelivery.roblox.com' ||
+      url.username ||
+      url.password
+    )
       guardCDN(location)
     const result = await retrieve(url.href)
     if (!redirects.includes(result.status)) return result
@@ -155,7 +160,8 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
     model = {
       name: r.name,
       assets: r.items
-        .filter((x: any) => x.type === 'Asset')
+        // A bundled facial expression isn't another item to put on an R6.
+        .filter((x: any) => x.type === 'Asset' && !(r.bundleType === 'DynamicHead' && x.assetType === 78))
         .map((x: any) => ({ id: x.id, name: x.name, assetType: { id: x.assetType } })),
     }
   }
@@ -174,9 +180,9 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
     .filter(
       (v: any) =>
         isId(String(v.id)) &&
-        [2, 8, 11, 12, 17, 18, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77].includes(
-          v.assetType?.id,
-        ),
+        [
+          2, 8, 11, 12, 17, 18, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77, 79,
+        ].includes(v.assetType?.id),
     )
     .slice(0, 24)
   const thumbs = await images(picked.map((x: any) => String(x.id))).catch(

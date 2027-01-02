@@ -219,28 +219,29 @@ export function validateFilm(value: unknown): asserts value is Film {
       if (i.mode === 'object' || i.mode === 'rigid') check(isId(i.id), reason)
       if (i.mode === 'body') {
         const b = i.body
+        const index = bodyIndex(i.kind)
         check(
           b &&
             isId(i.id) &&
-            bodyIndex(i.kind) >= 0 &&
-            !body.has(i.kind) &&
+            index >= 0 &&
+            !body.has(index) &&
             isId(b.mesh) &&
             file(i.modelFile) &&
             (b.base === undefined ? b.baseFile === undefined : isId(b.base) && file(b.baseFile)) &&
             (b.overlay === undefined
               ? b.overlayFile === undefined
               : isId(b.overlay) && file(b.overlayFile)) &&
-            (b.scale === undefined || (i.kind === 17 && vector(b.scale) && b.scale.every((v) => v > 0))) &&
-            (b.offset === undefined || (i.kind === 17 && vector(b.offset))) &&
+            (b.scale === undefined || (index === 0 && vector(b.scale) && b.scale.every((v) => v > 0))) &&
+            (b.offset === undefined || (index === 0 && vector(b.offset))) &&
             (b.sockets === undefined ||
-              (i.kind === 17 &&
+              (index === 0 &&
                 b.sockets &&
                 typeof b.sockets === 'object' &&
                 !Array.isArray(b.sockets) &&
                 Object.entries(b.sockets).every(([key, v]) => headSockets.includes(key) && vector(v)))),
           reason,
         )
-        body.add(i.kind)
+        body.add(index)
       }
       if (i.mode === 'rigid') {
         const m = i.mount

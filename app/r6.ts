@@ -107,7 +107,7 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
             spec.baseFile && loadImage(fileUrl(spec.baseFile)),
             spec.overlayFile && loadImage(fileUrl(spec.overlayFile)),
           ])
-          return { slot, spec, data, base, overlay }
+          return { slot, spec, data, base, overlay, dynamicHead: item.kind === 79 }
         }),
     ),
   ])
@@ -141,13 +141,12 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     if (!mat) {
       let color = base,
         map: T.Texture | undefined
-      if (name === 'head' || overlayCanvas || replacement?.base || replacement?.overlay) {
-        const face = name === 'head'
-        const layers = [
-          replacement?.base,
-          face ? faceImage || pack.face : overlayCanvas,
-          replacement?.overlay,
-        ]
+      // The neutral pose of a DynamicHead includes its own face (or none).
+      // Never paint the default smile or the shirt over that original.
+      const middle =
+        name !== 'head' ? overlayCanvas : replacement?.dynamicHead ? undefined : faceImage || pack.face
+      if (middle || replacement?.base || replacement?.overlay) {
+        const layers = [replacement?.base, middle, replacement?.overlay]
         const ctx = canvas(
           Math.max(...layers.map((layer) => (layer ? layer.width : 0))),
           Math.max(...layers.map((layer) => (layer ? layer.height : 0))),

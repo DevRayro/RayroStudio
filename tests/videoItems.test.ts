@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import * as T from 'three'
-import { clip, type EditItem, type Film } from '../app/film'
+import { bodyMatches, clip, type EditItem, type Film } from '../app/film'
 import { describe as fit } from '../app/fit'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
@@ -36,6 +36,7 @@ test('item and bundle IDs remain distinct, and only the requested bundle supplie
     items: [
       { id: 42, type: 'UserOutfit', name: 'Preview', assetType: 8 },
       { id: 29, type: 'Asset', name: 'Left arm', assetType: 29 },
+      { id: 14488197116, type: 'Asset', name: 'Faceless', assetType: 79 },
       { id: 99, type: 'Asset', name: 'Animation', assetType: 24 },
     ],
   }
@@ -46,8 +47,18 @@ test('item and bundle IDs remain distinct, and only the requested bundle supplie
   try {
     const bundle = await wardrobe('bundle', '15')
     expect(fetcher.mock.calls[0][0]).toBe('https://catalog.roblox.com/v1/bundles/15/details')
-    expect(bundle.assets).toEqual([{ id: '29', kind: 29, name: 'Left arm', image: '', price: null }])
+    expect(bundle.assets).toEqual([
+      { id: '29', kind: 29, name: 'Left arm', image: '', price: null },
+      { id: '14488197116', kind: 79, name: 'Faceless', image: '', price: null },
+    ])
     expect(bundle.skipped).toBe(1)
+    Object.assign(data, {
+      bundleType: 'DynamicHead',
+      items: [data.items[2], { id: 100, type: 'Asset', name: 'Mood', assetType: 78 }],
+    })
+    const head = await wardrobe('bundle', '15')
+    expect(head.skipped).toBe(0)
+    expect(head.assets.map((x) => x.kind)).toEqual([79])
     await expect(wardrobe('bundle', '16')).rejects.toThrow('bundle')
   } finally {
     vi.unstubAllGlobals()
@@ -183,6 +194,28 @@ test('reusing an ID requires a saved original instead of a thumbnail or an unrel
   expect(savedOriginal('27', [film])).toBeUndefined()
   film.clips[0].clothing = { shirt: { id: '72', name: 'shirt', file: crypto.randomUUID() } }
   expect(savedOriginal('72', [film])?.garment?.file).toBe(film.clips[0].clothing.shirt?.file)
+})
+
+test('a dynamic head uses its exact R6 mesh and sockets and replaces the classic head slot', async () => {
+  expect(bodyMatches(79, 17)).toBe(true)
+  expect(bodyMatches(79, 27)).toBe(false)
+  expect(bodyMatches(79, 8)).toBe(false)
+  expect(bodyMatches(8, 42)).toBe(false)
+  const film = outfit()
+  const head = film.clips[0].items[1]
+  head.kind = 79
+  head.body!.scale = [1, 1, 1]
+  const job = await videoFiles(
+    { film, quality: 720, fps: 24 },
+    vi.fn(async () => 'unused'),
+  )
+  expect(job.ticket.film.clips[0].items[1]).toMatchObject({
+    kind: 79,
+    body: head.body,
+    modelFile: head.modelFile,
+  })
+  film.clips[0].items.push({ ...head, kind: 17, id: '46' })
+  expect(() => validateFilm(film)).toThrow()
 })
 
 test('a saved outfit exports with private geometry, shared textures and no Roblox dependency', async () => {

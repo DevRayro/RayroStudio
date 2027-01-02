@@ -17,7 +17,11 @@ export type Garment = { file: string; name: string; id?: string; price?: number 
 export const characterKinds = [17, 27, 29, 28, 30, 31] as const
 export const bodySlots = ['head', 'torso', 'leftarm', 'rightarm', 'leftleg', 'rightleg'] as const
 export const bodyLabels = ['Head', 'Torso', 'Left arm', 'Right arm', 'Left leg', 'Right leg']
-export const bodyIndex = (kind: number) => characterKinds.findIndex((v) => v === kind)
+// Roblox ships a static SpecialMesh for compatible DynamicHead assets on R6.
+// The catalogue ID/type stays intact. A classic and dynamic head share one slot.
+export const bodyIndex = (kind: number) => (kind === 79 ? 0 : characterKinds.findIndex((v) => v === kind))
+export const bodyMatches = (catalogueKind: number, modelKind: number) =>
+  bodyIndex(catalogueKind) >= 0 && bodyIndex(catalogueKind) === bodyIndex(modelKind)
 export const headSockets = ['FaceCenterAttachment', 'FaceFrontAttachment', 'HatAttachment', 'HairAttachment']
 export type BodyMesh = {
   mesh: string

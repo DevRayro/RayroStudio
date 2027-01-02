@@ -844,7 +844,7 @@ async function applyTo(c: Clip, p: Picked, files?: Originals) {
     (it) =>
       it.id !== entry.id &&
       (!['poster', 'mask'].includes(entry.mode) || it.mode !== entry.mode) &&
-      !(entry.mode === 'body' && it.mode === 'body' && entry.kind === it.kind),
+      !(entry.mode === 'body' && it.mode === 'body' && bodyIndex(entry.kind) === bodyIndex(it.kind)),
   )
   if (items.length >= 24) throw Error('There are already 24 items on this outfit.')
   c.items = [...items, entry]
@@ -988,7 +988,12 @@ async function importItem(chosen?: Picked | Picked[], files?: Originals) {
         document.querySelector('.monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
       notify(count === 1 ? 'Outfit updated.' : count + ' items added.')
     }
-    if (skipped) problems.push(skipped + ' items are not supported on this R6.')
+    if (skipped)
+      problems.push(
+        skipped === 1
+          ? 'One item is not supported on this R6.'
+          : skipped + ' items are not supported on this R6.',
+      )
     failures.value = problems
     if (problems.length) editorErr.value = count ? 'Partial import' : 'Could not add item'
   } catch (e) {
@@ -1702,7 +1707,9 @@ onUnmounted(() => {
                     : it.mode === 'mask'
                       ? '3D mask'
                       : it.mode === 'body'
-                        ? bodyLabels[bodyIndex(it.kind)] + ' · 3D · ' + it.id
+                        ? (it.kind === 79 ? 'Head · Neutral pose' : bodyLabels[bodyIndex(it.kind)]) +
+                          ' · 3D · ' +
+                          it.id
                         : slotNames[it.slot] + (it.mode === 'rigid' && it.modelFile ? ' · 3D · ' + it.id : '')
                 }}</small></span
               >
