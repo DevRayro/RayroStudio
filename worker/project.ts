@@ -26,6 +26,10 @@ const meshSpec = (m: MeshSpec) =>
   vector(m.scale) &&
   (!m.size || vector(m.size)) &&
   vector(m.tint) &&
+  (m.alphaMode === undefined || [0, 1, 2, 3].includes(m.alphaMode)) &&
+  (m.partColor === undefined ||
+    (m.alphaMode === 0 && vector(m.partColor) && m.partColor.every((v) => point(v, 0, 1)))) &&
+  (m.opacity === undefined || point(m.opacity, 0, 1)) &&
   (m.maps === undefined ||
     (!!m.maps &&
       typeof m.maps === 'object' &&

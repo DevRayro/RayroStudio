@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import * as T from 'three'
 import { bodyMatches, clip, type EditItem, type Film } from '../app/film'
-import { describe as fit } from '../app/fit'
+import { appearance, describe as fit, necklaceDepth } from '../app/fit'
+import { surfaceAlpha } from '../app/surfaceAlpha'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
 import { characterMesh, originalItem, savedOriginal } from '../app/originals'
@@ -24,6 +25,40 @@ const tool = (): Node[] => [
   { id: 4, parent: 3, kind: 'SpecialMesh', props: { MeshId: '26', TextureId: '27', Offset: [0, 1, 0] } },
 ]
 
+test('only a buried necklace gets a reversible depth adjustment on the classic chest', () => {
+  const mount = {
+    anchor: 'NeckAttachment',
+    mesh: '42',
+    texture: '43',
+    frame: identity.slice(),
+    scale: [1, 1, 1],
+    offset: [0, 0, 0],
+    tint: [1, 1, 1],
+  }
+  const record = { kind: 43, mount }
+  const model = new T.Group()
+  const shape = new T.BoxGeometry(0.5, 0.2, 0.04)
+  const paint = new T.MeshBasicMaterial()
+  const pendant = new T.Mesh(shape, paint)
+  model.position.set(0, -0.25, -0.1)
+  pendant.position.z = -0.25
+  model.add(pendant)
+  const before = shape.attributes.position.array.slice()
+  expect(necklaceDepth(record, model)).toBe(0.2)
+  expect(shape.attributes.position.array).toEqual(before)
+  expect(mount.frame).toEqual(identity)
+  expect(pendant.position.z).toBe(-0.25)
+  expect(necklaceDepth({ ...record, kind: 44 }, model)).toBe(0)
+  expect(necklaceDepth({ ...record, mount: { ...mount, anchor: 'BodyFrontAttachment' } }, model)).toBe(0)
+  pendant.position.x = 0.85
+  expect(necklaceDepth(record, model)).toBe(0)
+  pendant.position.set(0, 0, -0.45)
+  expect(necklaceDepth(record, model)).toBe(0)
+  pendant.position.set(0, 0, 0)
+  expect(necklaceDepth(record, model)).toBe(0)
+  shape.dispose()
+  paint.dispose()
+})
 test('item and bundle IDs remain distinct, and only the requested bundle supplies assets', async () => {
   expect(sources('https://www.roblox.com/fr/bundles/15/test bundle:15 15')).toEqual([
     { type: 'bundle', id: '15' },
@@ -173,6 +208,54 @@ test('only the author-provided inner and outer cages and material maps are used'
   })
   nodes[3].props.CageMeshId = 'https://invalid.example/501'
   expect(() => fit(nodes)).toThrow('cages')
+})
+
+test('opaque parts keep RGB under zero alpha while authored cutouts and overlays stay distinct', () => {
+  const part = tool()[1]
+  part.props.Color3uint8 = [0.2, 0.3, 0.9]
+  const surface: Node = { id: 4, parent: 2, kind: 'SurfaceAppearance', props: { ColorMap: '123' } }
+  const make = (spec: ReturnType<typeof appearance>) =>
+    surfaceAlpha(new T.MeshStandardMaterial({ map: new T.Texture() }), spec)
+  const original = make(appearance(part, []))
+  expect(original.alphaTest).toBe(0)
+  expect(original.transparent).toBe(false)
+  expect(original.map!.premultiplyAlpha).toBe(false)
+  const overlay = appearance(part, [surface])
+  expect(overlay).toMatchObject({ alphaMode: 0, partColor: [0.2, 0.3, 0.9] })
+  const first = make(overlay)
+  surface.props.AlphaMode = '2'
+  const second = make(appearance(part, [surface]))
+  expect(first.customProgramCacheKey()).not.toBe(second.customProgramCacheKey())
+  surface.props.AlphaMode = 3
+  expect(make(appearance(part, [surface])).alphaTest).toBe(0)
+  surface.props.AlphaMode = 1
+  const cutout = make(appearance(part, [surface]))
+  expect(cutout.alphaTest).toBeGreaterThan(0)
+  expect(cutout.transparent).toBe(false)
+  part.props.Transparency = '0.25'
+  const translucent = make(appearance(part, [surface]))
+  expect(translucent.transparent).toBe(true)
+  expect(translucent.opacity).toBe(0.75)
+  surface.props.AlphaMode = 4
+  expect(() => appearance(part, [surface])).toThrow('alpha')
+  part.props.Transparency = -0.1
+  expect(() => appearance(part, [])).toThrow('transparency')
+})
+
+test('project validation preserves valid surface modes and rejects invalid alpha controls', () => {
+  const film = outfit()
+  const m = film.clips[0].items[0].mount!
+  Object.assign(m, { alphaMode: 0, partColor: [0.6, 0.1, 0.9], opacity: 0.65 })
+  validateFilm(film)
+  m.opacity = NaN
+  expect(() => validateFilm(film)).toThrow()
+  m.opacity = 1
+  m.alphaMode = 2
+  expect(() => validateFilm(film)).toThrow()
+  delete m.partColor
+  validateFilm(film)
+  Object.assign(m, { alphaMode: 99 })
+  expect(() => validateFilm(film)).toThrow()
 })
 
 test('the stored triangles keep absolute coordinates, UVs and normals and exclude lower LODs', () => {

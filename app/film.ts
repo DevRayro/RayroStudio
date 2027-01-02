@@ -20,6 +20,10 @@ export type MeshSpec = {
   size?: number[]
   tint: number[]
   maps?: Maps
+  // Roblox SurfaceAppearance.AlphaMode. A plain mesh has no SurfaceAppearance.
+  alphaMode?: 0 | 1 | 2 | 3
+  partColor?: number[]
+  opacity?: number
 }
 export const maxPieces = 12
 export type MeshPiece = MeshSpec & { frame: number[]; modelFile?: string; privateFile?: string }

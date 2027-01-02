@@ -36,6 +36,8 @@ const keep = new Set([
   'size',
   'Color',
   'Color3uint8',
+  'Transparency',
+  'AlphaMode',
   'BaseTextureContent',
   'OverlayTextureContent',
   'BaseTextureId',
@@ -159,6 +161,8 @@ class Reader {
         return Array.from({ length: n }, () => this.str())
       case 3:
         return this.signed(n)
+      case 4:
+        return this.floats(n)
       case 12:
       case 14:
         return this.vectors(n)

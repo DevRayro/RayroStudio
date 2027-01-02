@@ -3,6 +3,8 @@ import { watch } from 'vue'
 import { api, auth, file, fileUrl, profile } from './state'
 import { fromBinary, makeTexture, loadImage, png, surfacePng, disposeTree } from './mesh'
 import { cframe, skeleton } from './skeleton'
+import { necklaceDepth } from './fit'
+import { surfaceAlpha } from './surfaceAlpha'
 import { decodeMesh } from './filemesh'
 import { maxRigidTriangles } from '../shared/space'
 import { geometryData } from './geometryData'
@@ -314,8 +316,15 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
     } finally {
       disposeTree(mannequin.root)
     }
-  } else if (entry.mode === 'rigid') disposeTree(await mounted(entry))
-  else if (entry.body?.assembly) disposeTree(await bodyChain(entry.body.assembly, '#ffffff'))
+  } else if (entry.mode === 'rigid') {
+    const model = await mounted(entry)
+    try {
+      const depth = necklaceDepth(entry, model)
+      if (depth) return { entry, depth }
+    } finally {
+      disposeTree(model)
+    }
+  } else if (entry.body?.assembly) disposeTree(await bodyChain(entry.body.assembly, '#ffffff'))
 }
 
 type BodyLayer = {
@@ -352,7 +361,7 @@ async function material(m: MeshSpec, modelFile?: string, privateFile?: string, s
     if (skin.clothing) ctx.drawImage(skin.clothing, 0, 0, canvas.width, canvas.height)
     paint = canvas
   }
-  return new T.MeshStandardMaterial({
+  const mat = new T.MeshStandardMaterial({
     map: paint ? makeTexture(paint) : null,
     color: new T.Color().fromArray(m.tint),
     normalMap,
@@ -362,9 +371,9 @@ async function material(m: MeshSpec, modelFile?: string, privateFile?: string, s
     emissive: emissiveMap ? 0xffffff : 0,
     roughness: roughnessMap ? 1 : 0.83,
     metalness: metalnessMap ? 1 : 0,
-    alphaTest: 0.16,
     side: T.DoubleSide,
   })
+  return surfaceAlpha(mat, m, !!skin)
 }
 
 export async function dress(
@@ -407,7 +416,7 @@ export async function dress(
 async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string, skin?: BodyLayer) {
   // A hand, forearm and upper arm often share one texture. Keep only one
   // composited canvas and GPU material within that body slot.
-  const key = skin && JSON.stringify([privateFile, m.tint, m.maps])
+  const key = skin && JSON.stringify([privateFile, m.tint, m.maps, m.alphaMode, m.partColor, m.opacity])
   const paint = (key ? skin?.materials.get(key) : undefined) ?? material(m, modelFile, privateFile, skin)
   if (key) skin?.materials.set(key, paint)
   const [geo, mat] = await Promise.all([
