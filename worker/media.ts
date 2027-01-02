@@ -48,7 +48,7 @@ export class Media {
   serve(id: string, range: string | null) {
     const { kind, data } = this.read(id)
     const type =
-      kind === 'image' || kind === 'backdrop'
+      kind === 'image' || kind === 'backdrop' || kind === 'surface'
         ? 'image/png'
         : kind === 'audio'
           ? audioType(data)

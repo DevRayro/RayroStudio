@@ -1,0 +1,211 @@
+import { expect, test, vi } from 'vitest'
+import * as T from 'three'
+import { clip, type EditItem, type Film } from '../app/film'
+import { describe as fit } from '../app/fit'
+import { geometryData } from '../app/geometryData'
+import { sources } from '../app/imports'
+import { characterMesh, checkSource, originals, savedOriginal } from '../app/originals'
+import type { Node } from '../app/rbxm'
+import { wardrobe } from '../worker/library'
+import { validateFilm } from '../worker/project'
+import { videoFiles } from '../worker/videoFiles'
+
+const rotation = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+const identity = [0, 0, 0, ...rotation]
+const tool = (): Node[] => [
+  { id: 1, parent: -1, kind: 'Tool', props: { Name: 'Tool', Grip: identity } },
+  {
+    id: 2,
+    parent: 1,
+    kind: 'MeshPart',
+    props: { Name: 'Handle', MeshId: 'rbxassetid://25', TextureID: '27', CFrame: [8, 2, 3, ...rotation] },
+  },
+  { id: 3, parent: 1, kind: 'Part', props: { Name: 'Blade', CFrame: [9, 5, 3, ...rotation] } },
+  { id: 4, parent: 3, kind: 'SpecialMesh', props: { MeshId: '26', TextureId: '27', Offset: [0, 1, 0] } },
+]
+
+test('item and bundle IDs remain distinct, and only the requested bundle supplies assets', async () => {
+  expect(sources('https://www.roblox.com/fr/bundles/15/test bundle:15 15')).toEqual([
+    { type: 'bundle', id: '15' },
+    { type: 'item', id: '15' },
+  ])
+  expect(() => sources('https://example.com/bundles/15')).toThrow()
+  const data = {
+    id: 15,
+    name: 'Test',
+    items: [
+      { id: 42, type: 'UserOutfit', name: 'Preview', assetType: 8 },
+      { id: 29, type: 'Asset', name: 'Left arm', assetType: 29 },
+      { id: 99, type: 'Asset', name: 'Animation', assetType: 24 },
+    ],
+  }
+  const fetcher = vi.fn(async (url: string) =>
+    Response.json(url.startsWith('https://catalog.roblox.com/') ? data : { data: [] }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    const bundle = await wardrobe('bundle', '15')
+    expect(fetcher.mock.calls[0][0]).toBe('https://catalog.roblox.com/v1/bundles/15/details')
+    expect(bundle.assets).toEqual([{ id: '29', kind: 29, name: 'Left arm', image: '', price: null }])
+    expect(bundle.skipped).toBe(1)
+    await expect(wardrobe('bundle', '16')).rejects.toThrow('bundle')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('local files are matched by the asset, mesh and image IDs independently', () => {
+  const part = (name: string) => new File(['data'], name)
+  const files = originals(['44.RBXMX', '25.mesh', '27.png'].map(part))
+  expect(files.models.get('44')?.name).toBe('44.RBXMX')
+  expect(files.meshes.get('25')?.name).toBe('25.mesh')
+  expect(files.textures.get('27')?.name).toBe('27.png')
+  expect(() => originals([part('random.obj')])).toThrow('ID')
+  expect(() => originals([part('25.mesh'), part('25.obj')])).toThrow('only one')
+  const owner = tool()[0]
+  owner.props.SourceAssetId = '44'
+  checkSource(owner, '44')
+  expect(() => checkSource(owner, '43')).toThrow('44')
+})
+
+test('R6 body part enums map to the right catalogue limbs and keep both clothing layers', () => {
+  const left = {
+    id: 1,
+    parent: -1,
+    kind: 'CharacterMesh',
+    props: { BodyPart: 2, MeshId: 11, BaseTextureId: 12, OverlayTextureId: 13 },
+  }
+  expect(characterMesh([left])).toMatchObject({ kind: 29, part: { mesh: '11', base: '12', overlay: '13' } })
+  left.props.BodyPart = 3
+  expect(characterMesh([left])?.kind).toBe(28)
+  expect(() => characterMesh([left, left])).toThrow('single')
+  const head = characterMesh([
+    {
+      id: 1,
+      parent: -1,
+      kind: 'SpecialMesh',
+      props: { MeshId: '11', Scale: [1, 1.1, 1], TextureId: 'rbxassetid://0' },
+    },
+    { id: 2, parent: 1, kind: 'Vector3Value', props: { Name: 'HatAttachment', Value: [0, 0.75, 0] } },
+    { id: 3, parent: 9, kind: 'Vector3Value', props: { Name: 'HatAttachment', Value: [1, 0, 0] } },
+  ])
+  expect(head).toMatchObject({
+    kind: 17,
+    part: { scale: [1, 1.1, 1], sockets: { HatAttachment: [0, 0.75, 0] } },
+  })
+  expect(head?.part.base).toBeUndefined()
+})
+
+test('tools keep every original part relative to the handle and reject ambiguous or layered files', () => {
+  expect(fit(tool())).toMatchObject({
+    anchor: 'RightGripAttachment',
+    mesh: '25',
+    texture: '27',
+    pieces: [{ mesh: '26', texture: '27', offset: [0, 1, 0], frame: [1, 3, 0, ...rotation] }],
+  })
+  const nodes = tool()
+  delete nodes[2].props.CFrame
+  expect(() => fit(nodes)).toThrow('transform')
+  nodes[2].parent = 99
+  expect(() => fit(nodes)).toThrow('hierarchy')
+  expect(() => fit([...tool(), tool()[0]])).toThrow('single')
+  expect(() => fit([...tool(), { id: 5, parent: 2, kind: 'WrapLayer', props: {} }])).toThrow('R15')
+  const bad = tool()
+  bad[1].props.TextureID = 'https://example.com/texture'
+  expect(() => fit(bad)).toThrow('texture')
+})
+
+test('the stored triangles keep absolute coordinates, UVs and normals and exclude lower LODs', () => {
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute([8, 1, 3, 10, 1, 3, 8, 4, 3], 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2))
+  geo.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3))
+  geo.setIndex([1, 2, 0, 0, 1, 2])
+  geo.setDrawRange(0, 3)
+  expect(Array.from(geometryData(geo, 1))).toEqual([
+    10, 1, 3, 1, 0, 0, 0, 1, 8, 4, 3, 0, 1, 0, 0, 1, 8, 1, 3, 0, 0, 0, 0, 1,
+  ])
+  geo.setIndex([0, 0, 0])
+  expect(() => geometryData(geo, 1)).toThrow('triangles')
+  geo.deleteAttribute('uv')
+  expect(() => geometryData(geo, 1)).toThrow('UV')
+})
+
+const outfit = (): Film => {
+  const texture = crypto.randomUUID()
+  const mount = fit(tool())
+  mount.pieces![0].modelFile = crypto.randomUUID()
+  mount.pieces![0].privateFile = texture
+  const accessory: EditItem = {
+    id: '44',
+    name: 'Private tool',
+    image: '',
+    kind: 19,
+    mode: 'rigid',
+    slot: 'Main',
+    scale: 1,
+    y: 0,
+    z: 0,
+    angle: 0,
+    mount,
+    modelFile: crypto.randomUUID(),
+    privateFile: texture,
+  }
+  const body: EditItem = {
+    id: '45',
+    name: 'Private head',
+    image: '',
+    kind: 17,
+    mode: 'body',
+    slot: 'Tête',
+    scale: 1,
+    y: 0,
+    z: 0,
+    angle: 0,
+    body: { mesh: '31', base: '27', baseFile: texture, sockets: { HatAttachment: [0, 1, 0] } },
+    modelFile: crypto.randomUUID(),
+  }
+  return { format: '9:16', clips: [{ ...clip(), items: [accessory, body] }] }
+}
+
+test('reusing an ID requires a saved original instead of a thumbnail or an unrelated item', () => {
+  const film = outfit()
+  const [tool, body] = film.clips[0].items
+  const old = outfit()
+  const [partial, head] = old.clips[0].items
+  partial.mount!.pieces![0].privateFile = undefined
+  head.body!.baseFile = undefined
+  old.clips[0].items.push({ ...tool, mode: 'poster' }, { ...tool, modelFile: undefined })
+  expect(savedOriginal('44', [old])).toBeUndefined()
+  expect(savedOriginal('45', [old])).toBeUndefined()
+  expect(savedOriginal('44', [old, film])?.saved).toBe(tool)
+  expect(savedOriginal('45', [film])?.saved).toBe(body)
+  expect(savedOriginal('27', [film])).toBeUndefined()
+  film.clips[0].clothing = { shirt: { id: '72', name: 'shirt', file: crypto.randomUUID() } }
+  expect(savedOriginal('72', [film])?.garment?.file).toBe(film.clips[0].clothing.shirt?.file)
+})
+
+test('a saved outfit exports with private geometry, shared textures and no Roblox dependency', async () => {
+  const film = outfit()
+  const [item, head] = film.clips[0].items
+  const piece = item.mount!.pieces![0]
+  const key = vi.fn(async () => 'unused')
+  const job = await videoFiles({ film, quality: 720, fps: 24 }, key)
+  expect(key).not.toHaveBeenCalled()
+  expect(job.inputs.sort()).toEqual(
+    ['r6-studio', item.modelFile, piece.modelFile, item.privateFile, head.modelFile]
+      .map((x) => '/api/file/' + x)
+      .sort(),
+  )
+  expect(job.ticket.film.clips[0].items[0].mount?.pieces?.[0]).toEqual(piece)
+  expect(job.ticket.film.clips[0].items[1].body).toEqual(head.body)
+  expect(JSON.stringify(job)).not.toContain('Private')
+  piece.privateFile = undefined
+  expect(() => validateFilm(film)).toThrow()
+  piece.privateFile = item.privateFile
+  film.clips[0].items.push(head)
+  expect(() => validateFilm(film)).toThrow()
+  film.clips[0].items.pop()
+  head.body!.sockets!.Invalid = [0, 0, 0]
+  expect(() => validateFilm(film)).toThrow()
+})

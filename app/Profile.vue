@@ -50,7 +50,7 @@ const fields = [
   {
     key: 'catalog',
     label: 'Protected 3D objects',
-    hint: 'Optional for public assets. For restricted files, use a separate key with thumbnail:read or legacy-asset:manage, depending on the asset.',
+    hint: 'Optional for the workshop and older projects. New video imports use public files or your originals. For other protected files, use a separate key with thumbnail:read or legacy-asset:manage.',
   },
   {
     key: 'mesh',

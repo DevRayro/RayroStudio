@@ -1,4 +1,4 @@
-import type { Clip, EditItem, Garment, Mount } from '../app/film'
+import type { Clip, EditItem, Garment, Mount, MeshSpec } from '../app/film'
 import type { ExportPlan } from '../shared/renders'
 import { collect, guardCDN, readAsset } from './library'
 import { fileId, validateFilm } from './project'
@@ -18,16 +18,27 @@ export type VideoFiles = {
 function garment(g: Garment): Garment {
   return { file: g.file, name: '', price: g.price }
 }
-function mount(m: Mount): Mount {
+function shape(m: MeshSpec): MeshSpec {
   return {
     mesh: m.mesh,
     texture: m.texture || '',
-    anchor: m.anchor,
-    frame: m.frame,
     offset: m.offset,
     scale: m.scale,
     size: m.size,
     tint: m.tint,
+  }
+}
+function mount(m: Mount): Mount {
+  return {
+    ...shape(m),
+    anchor: m.anchor,
+    frame: m.frame,
+    pieces: m.pieces?.map((p) => ({
+      ...shape(p),
+      frame: p.frame,
+      modelFile: p.modelFile,
+      privateFile: p.privateFile,
+    })),
   }
 }
 function displayURL(url: string) {
@@ -57,7 +68,17 @@ function item(i: EditItem): EditItem {
       modelFile: i.modelFile || undefined,
       texture: i.texture || undefined,
     }
-  if (i.mode === 'rigid' && i.mount) return { ...part, mount: mount(i.mount) }
+  if (i.mode === 'rigid' && i.mount)
+    return { ...part, mount: mount(i.mount), modelFile: i.modelFile, privateFile: i.privateFile }
+  if (i.mode === 'body' && i.body) {
+    const { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset } = i.body
+    return {
+      ...part,
+      kind: i.kind,
+      modelFile: i.modelFile,
+      body: { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset },
+    }
+  }
   return part
 }
 function clip(c: Clip): Clip {
@@ -146,9 +167,23 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
       file(mask.privateFile || 'texture-' + numeric(mask.texture!))
     }
     for (const i of c.items) {
+      if (i.mode === 'body' && i.body) {
+        file(i.modelFile!)
+        if (i.body.baseFile) file(i.body.baseFile)
+        if (i.body.overlayFile) file(i.body.overlayFile)
+      }
       if (i.mode === 'rigid' && i.mount) {
-        asset(i.mount.mesh)
-        if (i.mount.texture) asset(i.mount.texture)
+        if (i.modelFile) {
+          file(i.modelFile)
+          if (i.privateFile) file(i.privateFile)
+          for (const piece of i.mount.pieces || []) {
+            file(piece.modelFile!)
+            if (piece.privateFile) file(piece.privateFile)
+          }
+        } else {
+          asset(i.mount.mesh)
+          if (i.mount.texture) asset(i.mount.texture)
+        }
       }
       if (i.mode === 'object' && !models[i.id]) {
         check(Object.keys(models).length < 10, 'Limit assembly to ten 3D views of the catalogue.')

@@ -1,5 +1,6 @@
 import { scanlineKey } from './rgba'
 import { check } from './roblox'
+import { maxSurfaceBytes, maxSurfaceSize } from '../shared/space'
 
 // Canvas exports non-interlaced, 8-bit PNGs. Keep pixel data and colour information only.
 // Do this again at dispatch for old drafts saved before the strict checks were introduced.
@@ -17,12 +18,13 @@ function crc32(bytes: Uint8Array) {
 export async function texturePng(
   data: ArrayBuffer,
   index?: { key?: string },
-  purpose: 'texture' | 'backdrop' = 'texture',
+  purpose: 'texture' | 'backdrop' | 'surface' = 'texture',
 ) {
   const view = new DataView(data)
+  const surface = purpose === 'surface'
   check(
     data.byteLength >= 57 &&
-      data.byteLength <= 6000000 &&
+      data.byteLength <= (surface ? maxSurfaceBytes : 6_000_000) &&
       view.getUint32(0) === 0x89504e47 &&
       view.getUint32(4) === 0x0d0a1a0a &&
       view.getUint32(8) === 13 &&
@@ -37,6 +39,11 @@ export async function texturePng(
     check(
       width && width <= 1920 && height && height <= 1920 && width * height <= 1920 * 1080,
       'The background image is too big.',
+    )
+  else if (surface)
+    check(
+      width && width <= maxSurfaceSize && height && height <= maxSurfaceSize,
+      'Accessory texture too large.',
     )
   else
     check(

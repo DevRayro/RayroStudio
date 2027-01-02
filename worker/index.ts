@@ -19,6 +19,7 @@ import { makePlan, planKey, planState, planWake, presentStudio, type StudioPlan 
 import { isZone } from '../shared/time'
 import { costLedger } from './costLedger'
 import { mediaSpace, contentKey, reuseMedia } from './space'
+import { maxRigidTriangles, maxSurfaceBytes } from '../shared/space'
 import { collectKnown, references, type TextureCache } from './textureIndex'
 import { batchLimit, type MaskBatch, type BatchPlan } from '../shared/batches'
 import { AlertStore } from './alerts'
@@ -656,7 +657,7 @@ export class Studio extends DurableObject<Env> {
       check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
       if (post) {
         const kind = q.get('type') || 'image'
-        let data = await smallBody(req, 6_000_000)
+        let data = await smallBody(req, kind === 'surface' ? maxSurfaceBytes : 6_000_000)
         const original = data
         if (!fileId.test(id)) {
           await this.requireOwner(req)
@@ -672,6 +673,18 @@ export class Studio extends DurableObject<Env> {
             'Invalid R6 pack.',
           )
         else if (kind === 'mesh') geometry(data)
+        else if (kind === 'rigid') {
+          // Three vertices per triangle, eight floats per vertex. No scripts,
+          // model containers, external paths or compressed streams are stored.
+          check(
+            data.byteLength >= 96 && data.byteLength % 96 === 0 && data.byteLength <= 96 * maxRigidTriangles,
+            'Invalid R6 triangle count.',
+          )
+          check(
+            new Float32Array(data).every((n) => Number.isFinite(n) && Math.abs(n) < 100000),
+            'Invalid R6 vertex.',
+          )
+        } else if (kind === 'surface') data = await texturePng(data, undefined, 'surface')
         else if (kind === 'audio') check(data.byteLength > 16, 'Empty audio track.')
         else if (kind === 'backdrop') data = await texturePng(data, undefined, 'backdrop')
         else {
@@ -857,8 +870,20 @@ export class Studio extends DurableObject<Env> {
       }
       const id = numeric(q.get('id') || ''),
         type = q.get('type') || 'avatar'
-      check(type === 'avatar' || type === 'outfit')
+      check(type === 'avatar' || type === 'outfit' || type === 'bundle')
       return reply(await this.cached('wardrobe:' + type + ':' + id, 90000, () => wardrobe(type, id)))
+    }
+    // Keep anonymous video reads separate from the workshop and legacy
+    // fitting room. Even a profile with configured keys must stay anonymous.
+    if (path === 'video-asset' && !post) {
+      const id = numeric(q.get('id') || '')
+      try {
+        return binary(await readAsset(id), 'application/octet-stream')
+      } catch (e) {
+        if (e instanceof Fault && e.status === 403)
+          throw new Fault('Roblox does not share file ' + id + ' publicly.', 403)
+        throw e
+      }
     }
     if (path === 'wearable' && post) {
       const id = numeric((await jsonBody(req, 160)).id)

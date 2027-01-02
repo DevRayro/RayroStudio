@@ -51,6 +51,8 @@ export async function readAsset(id: string, credentials?: () => Promise<string>)
   if ([301, 302, 303, 307, 308].includes(response.status)) {
     response = await retrieve(guardCDN(response.headers.get('location')))
   }
+  if (!credentials && response.status >= 500) throw new Fault('Roblox is unavailable. Try again later.', 502)
+  if (!credentials && response.status === 404) throw new Fault('Roblox file ' + id + ' not found.', 404)
   if (!response.ok && credentials) {
     const key = await credentials()
     const info = await remote(
@@ -77,15 +79,28 @@ export type Wardrobe = {
   skipped: number
 }
 export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
-  check(type === 'avatar' || type === 'outfit')
+  check(type === 'avatar' || type === 'outfit' || type === 'bundle')
   const endpoint =
     type === 'avatar'
       ? 'avatar/users/' +
         numeric(id) +
         '?selectionTypes=0&selectionTypes=1&selectionTypes=2&selectionTypes=3&selectionTypes=4&selectionTypes=5&selectionTypes=6'
       : 'outfits/' + numeric(id) + '/details'
-  const r = await remote('https://avatar.roblox.com/v4/' + endpoint, {}, 'Roblox outfit')
-  const model = r.avatarModel || r.outfitModel
+  const r =
+    type === 'bundle'
+      ? await remote('https://catalog.roblox.com/v1/bundles/' + numeric(id) + '/details', {}, 'Roblox bundle')
+      : await remote('https://avatar.roblox.com/v4/' + endpoint, {}, 'Roblox outfit')
+  let model = r.avatarModel || r.outfitModel
+  if (type === 'bundle') {
+    check(String(r.id) === id && Array.isArray(r.items), 'This bundle is not available.')
+    // UserOutfit entries are previews, not additional wearable assets.
+    model = {
+      name: r.name,
+      assets: r.items
+        .filter((x: any) => x.type === 'Asset')
+        .map((x: any) => ({ id: x.id, name: x.name, assetType: { id: x.assetType } })),
+    }
+  }
   check(Array.isArray(model?.assets), 'This outfit is not public.')
   const colors: Wardrobe['colors'] = {}
   for (const [k, origin] of [
@@ -101,7 +116,9 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
     .filter(
       (v: any) =>
         isId(String(v.id)) &&
-        [2, 8, 11, 12, 17, 18, 19, 27, 41, 42, 43, 44, 45, 46, 47].includes(v.assetType?.id),
+        [2, 8, 11, 12, 17, 18, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77].includes(
+          v.assetType?.id,
+        ),
     )
     .slice(0, 24)
   const thumbs = await images(picked.map((x: any) => String(x.id))).catch(

@@ -1,4 +1,4 @@
-import type { Film } from '../app/film'
+import { bodyIndex, headSockets, maxPieces, type MeshSpec, type Film } from '../app/film'
 import { isId } from '../shared/model'
 import { check } from './roblox'
 import { attachmentKinds } from './fileScope'
@@ -9,6 +9,13 @@ const point = (x: unknown, a: number, b: number) =>
   typeof x === 'number' && Number.isFinite(x) && x >= a && x <= b
 const vector = (v: unknown, n = 3) =>
   Array.isArray(v) && v.length === n && v.every((x) => point(x, -500, 500))
+const meshSpec = (m: MeshSpec) =>
+  isId(m.mesh) &&
+  (m.texture === undefined || m.texture === '' || isId(m.texture)) &&
+  vector(m.offset) &&
+  vector(m.scale) &&
+  (!m.size || vector(m.size)) &&
+  vector(m.tint)
 const text = (value: unknown, max = 256) => typeof value === 'string' && value.length <= max
 const link = (v: unknown) => {
   if (!v) return true
@@ -53,6 +60,17 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
       if (item.mode === 'mask') {
         need(item.privateFile)
         need(item.modelFile, ['mesh'])
+      } else if (item.mode === 'rigid') {
+        need(item.modelFile, ['rigid'])
+        need(item.privateFile, ['surface'])
+        for (const piece of item.mount?.pieces || []) {
+          need(piece.modelFile, ['rigid'])
+          need(piece.privateFile, ['surface'])
+        }
+      } else if (item.mode === 'body') {
+        need(item.modelFile, ['rigid'])
+        need(item.body?.baseFile, ['surface'])
+        need(item.body?.overlayFile, ['surface'])
       }
     }
   }
@@ -170,13 +188,14 @@ export function validateFilm(value: unknown): asserts value is Film {
     for (const g of [...Object.values(c.clothing || {}), ...(c.face ? [c.face] : [])]) {
       check(g && file(g.file) && text(g.name, 512) && link(g.thumb) && price(g.price), reason)
     }
+    const body = new Set<number>()
     for (const i of c.items) {
       check(
         i &&
           text(i.name, 512) &&
           link(i.image) &&
           price(i.price) &&
-          ['mask', 'object', 'poster', 'rigid'].includes(i.mode),
+          ['mask', 'object', 'poster', 'rigid', 'body'].includes(i.mode),
         reason,
       )
       check(isId(i.id) || file(i.id) || /^mask-[1-9]\d{0,15}$/.test(i.id), reason)
@@ -197,18 +216,53 @@ export function validateFilm(value: unknown): asserts value is Film {
           reason,
         )
       if (i.mode === 'object' || i.mode === 'rigid') check(isId(i.id), reason)
+      if (i.mode === 'body') {
+        const b = i.body
+        check(
+          b &&
+            isId(i.id) &&
+            bodyIndex(i.kind) >= 0 &&
+            !body.has(i.kind) &&
+            isId(b.mesh) &&
+            file(i.modelFile) &&
+            (b.base === undefined ? b.baseFile === undefined : isId(b.base) && file(b.baseFile)) &&
+            (b.overlay === undefined
+              ? b.overlayFile === undefined
+              : isId(b.overlay) && file(b.overlayFile)) &&
+            (b.scale === undefined || (i.kind === 17 && vector(b.scale) && b.scale.every((v) => v > 0))) &&
+            (b.offset === undefined || (i.kind === 17 && vector(b.offset))) &&
+            (b.sockets === undefined ||
+              (i.kind === 17 &&
+                b.sockets &&
+                typeof b.sockets === 'object' &&
+                !Array.isArray(b.sockets) &&
+                Object.entries(b.sockets).every(([key, v]) => headSockets.includes(key) && vector(v)))),
+          reason,
+        )
+        body.add(i.kind)
+      }
       if (i.mode === 'rigid') {
         const m = i.mount
+        // Old projects only have Roblox IDs. A saved copy must be complete.
         check(
           m &&
-            isId(m.mesh) &&
-            (!m.texture || isId(m.texture)) &&
+            ((i.modelFile === undefined && i.privateFile === undefined) ||
+              (file(i.modelFile) && (m.texture ? file(i.privateFile) : i.privateFile === undefined))) &&
+            meshSpec(m) &&
             text(m.anchor, 90) &&
             vector(m.frame, 12) &&
-            vector(m.offset) &&
-            vector(m.scale) &&
-            (!m.size || vector(m.size)) &&
-            vector(m.tint),
+            (m.pieces === undefined ||
+              (file(i.modelFile) &&
+                Array.isArray(m.pieces) &&
+                m.pieces.length < maxPieces &&
+                m.pieces.every(
+                  (part) =>
+                    part &&
+                    meshSpec(part) &&
+                    vector(part.frame, 12) &&
+                    file(part.modelFile) &&
+                    (part.texture ? file(part.privateFile) : part.privateFile === undefined),
+                ))),
           reason,
         )
       }

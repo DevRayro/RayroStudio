@@ -1,23 +1,41 @@
 export type Format = '9:16' | '1:1' | '16:9'
 export type Layer = 'shirt' | 'pants' | 'graphic'
 export type Pose = 'static' | 'idle' | 'walk' | 'wave' | 'spin' | 'float'
-export type Mount = {
+export type MeshSpec = {
   mesh: string
   texture: string
-  anchor: string
-  frame: number[]
   offset: number[]
   scale: number[]
   size?: number[]
   tint: number[]
 }
+export const maxPieces = 12
+export type MeshPiece = MeshSpec & { frame: number[]; modelFile?: string; privateFile?: string }
+export type Mount = MeshSpec & { anchor: string; frame: number[]; pieces?: MeshPiece[] }
 export type Garment = { file: string; name: string; id?: string; price?: number | null; thumb?: string }
+// Catalogue AssetType numbers differ from the BodyPart enum in a CharacterMesh.
+export const characterKinds = [17, 27, 29, 28, 30, 31] as const
+export const bodySlots = ['head', 'torso', 'leftarm', 'rightarm', 'leftleg', 'rightleg'] as const
+export const bodyLabels = ['Head', 'Torso', 'Left arm', 'Right arm', 'Left leg', 'Right leg']
+export const bodyIndex = (kind: number) => characterKinds.findIndex((v) => v === kind)
+export const headSockets = ['FaceCenterAttachment', 'FaceFrontAttachment', 'HatAttachment', 'HairAttachment']
+export type BodyMesh = {
+  mesh: string
+  base?: string
+  overlay?: string
+  baseFile?: string
+  overlayFile?: string
+  sockets?: Record<string, number[]>
+  scale?: number[]
+  offset?: number[]
+}
 export type EditItem = {
   id: string
   name: string
   image: string
   kind: number
-  mode: 'mask' | 'object' | 'poster' | 'rigid'
+  mode: 'mask' | 'object' | 'poster' | 'rigid' | 'body'
+  body?: BodyMesh
   price?: number | null
   mount?: Mount
   privateFile?: string
@@ -131,8 +149,8 @@ export function bodyParts(c: Pick<Clip, 'torso' | 'classicArms'>) {
   } as const
 }
 export function attach(kind: number): EditItem['slot'] {
-  if (kind === 42 || kind === 18) return 'Visage'
-  if (kind === 45) return 'Torse'
+  if (kind === 42 || kind === 18 || kind === 76 || kind === 77) return 'Visage'
+  if (kind === 43 || kind === 45) return 'Torse'
   if (kind === 46) return 'Dos'
   if (kind === 47) return 'Taille'
   if (kind === 44) return 'Épaules'

@@ -2742,3 +2742,111 @@ test('cloud Studio release needs no browser calls after scheduling once Roblox r
     await server.dispose()
   }
 }, 175000)
+
+test('video asset reads never contact Open Cloud or forward any credentials, even when keys exist', async () => {
+  const calls = []
+  const server = await testServer(async (req) => {
+    const url = new URL(req.url)
+    calls.push({
+      host: url.host,
+      key: req.headers.get('x-api-key'),
+      cookie: req.headers.get('cookie'),
+      auth: req.headers.get('authorization'),
+    })
+    if (url.host === 'assetdelivery.roblox.com') {
+      const id = url.searchParams.get('id')
+      if (id === '51') return new Reply('Restricted', { status: 401 })
+      return new Reply(null, {
+        status: 302,
+        headers: { Location: id === '52' ? 'https://test.rbxcdn.com/abc' : 'https://example.com/abc' },
+      })
+    }
+    if (url.host === 'test.rbxcdn.com') return new Reply('mesh')
+    return fake(req)
+  })
+  try {
+    const cookie = readCookie(await send('login', { code: owner }, {}, '', server))
+    await json(
+      'profile',
+      { ...ugcProfile, credentials: { ...ugcProfile.credentials, catalog } },
+      {},
+      cookie,
+      server,
+    )
+    const get = (id) => send('video-asset?id=' + id, undefined, {}, cookie, server)
+    calls.length = 0
+    expect((await send('video-asset?id=52', undefined, {}, '', server)).status).toBe(401)
+    expect((await get('bad')).status).toBe(400)
+    expect(calls).toHaveLength(0)
+    expect((await get('51')).status).toBe(403)
+    expect(await (await get('52')).text()).toBe('mesh')
+    expect((await get('53')).ok).toBe(false)
+    expect(calls.map((x) => x.host)).toEqual([
+      'assetdelivery.roblox.com',
+      'assetdelivery.roblox.com',
+      'test.rbxcdn.com',
+      'assetdelivery.roblox.com',
+    ])
+    for (const call of calls) expect(call).toMatchObject({ key: null, cookie: null, auth: null })
+  } finally {
+    await server.dispose()
+  }
+}, 20000)
+
+test('private R6 model files are validated, deduplicated and scoped to their group and media type', async () => {
+  const server = await testServer()
+  try {
+    const cookie = readCookie(await send('login', { code: owner }, {}, '', server))
+    const post = (path, data) => send(path, data, {}, cookie, server)
+    const read = (path, data) => json(path, data, {}, cookie, server)
+    const upload = (kind, data) => read('file/' + randomUUID() + '?type=' + kind + '&reuse=1', data)
+    const invalid = new Float32Array(24)
+    invalid[1] = NaN
+    expect((await post('file/' + randomUUID() + '?type=rigid', new Uint8Array(invalid.buffer))).status).toBe(
+      400,
+    )
+    expect((await post('file/' + randomUUID() + '?type=surface', new Uint8Array(96))).status).toBe(400)
+    const triangle = new Uint8Array(
+      new Float32Array([0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1]).buffer,
+    )
+    const { id: modelFile } = await upload('rigid', triangle)
+    const { id: privateFile } = await upload('surface', tiny)
+    expect((await upload('rigid', triangle)).id).toBe(modelFile)
+    const shot = clip()
+    shot.items.push({
+      id: '125',
+      kind: 8,
+      mode: 'rigid',
+      name: 'hat',
+      image: '',
+      slot: 'Tête',
+      scale: 1,
+      y: 0,
+      z: 0,
+      angle: 0,
+      modelFile,
+      privateFile,
+      mount: {
+        mesh: '100',
+        texture: '101',
+        anchor: 'HatAttachment',
+        frame: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+        offset: [0, 0, 0],
+        scale: [1, 1, 1],
+        tint: [1, 1, 1],
+      },
+    })
+    const doc = { id: randomUUID(), name: 'test', data: { format: '9:16', clips: [shot] } }
+    expect((await read('projects', doc)).data.clips[0].items[0].modelFile).toBe(modelFile)
+    await read('profile', { group: '88', name: 'other' })
+    expect((await post('projects?p=88', doc)).status).toBe(404)
+    doc.id = randomUUID()
+    shot.items[0].modelFile = privateFile
+    expect((await post('projects', doc)).status).toBe(404)
+    shot.items[0].modelFile = modelFile
+    shot.items[0].privateFile = undefined
+    expect((await post('projects', doc)).status).toBe(400)
+  } finally {
+    await server.dispose()
+  }
+}, 20000)

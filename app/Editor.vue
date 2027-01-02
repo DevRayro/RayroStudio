@@ -84,6 +84,8 @@ import {
   leadOutfit,
   card,
   priceFor,
+  bodyIndex,
+  bodyLabels,
   attach,
   slotNames,
   size,
@@ -96,8 +98,9 @@ import {
   type EditItem,
   type Layer,
 } from './film'
-import { png, disposeTree } from './mesh'
+import { png } from './mesh'
 import { sources, torsoById, rigidKinds, r6Layer } from './imports'
+import { originals, savedOriginal, type Original, type Originals } from './originals'
 import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
@@ -139,6 +142,7 @@ const index = ref(0),
   current = computed(() => project.value.clips[index.value] || project.value.clips[0])
 const length = computed(() => total(project.value))
 const linkField = ref<HTMLInputElement>()
+const originalInput = ref<HTMLInputElement>()
 const stage = ref<HTMLCanvasElement>(),
   playing = ref(false),
   failure = ref(''),
@@ -255,6 +259,7 @@ function undress(layer: Layer) {
 }
 function changeTorso(value: Clip['torso']) {
   remember()
+  current.value.items = current.value.items.filter((i) => i.mode !== 'body' || i.kind !== 27)
   current.value.torso = value
   current.value.classicArms = false
   remember()
@@ -686,7 +691,7 @@ function openPanel(p: string) {
       document.querySelector('.editgrid .isMobile')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
     )
 }
-type Picked = Product & { texture?: string; privateFile?: string; modelFile?: string }
+type Picked = Original & { texture?: string; privateFile?: string; modelFile?: string }
 function displayItem(c: Clip) {
   return c.card
     ? c.picture
@@ -800,45 +805,70 @@ function baseItem(p: Picked, kind: EditItem['mode']): EditItem {
     angle: 0,
   }
 }
-async function applyTo(c: Clip, p: Picked) {
+async function applyTo(c: Clip, p: Picked, files?: Originals) {
   const torso = torsoById.get(p.id)
-  if (torso) {
+  if (torso && !p.part && !p.saved) {
+    c.items = c.items.filter((i) => i.mode !== 'body' || i.kind !== 27)
     c.torso = torso
     c.classicArms = false
     return
   }
-  if (p.kind === 27) throw Error('This torso is not one of the available R6 rigs.')
   const layer = r6Layer[p.kind]
   if (layer) {
     const { clothing } = await import('./wardrobe')
-    const entry = await clothing(p, group.id)
+    const entry = await clothing(p, group.id, files)
     if (layer === 'face') {
       c.face = entry
       c.items = c.items.filter((i) => i.mode !== 'mask')
     } else c.clothing = { ...c.clothing, [layer]: entry }
     return
   }
-  const texture = p.texture || masks.value.find((m) => m.id === p.id)?.texture
+  const texture =
+    p.texture ||
+    (!p.mount && !p.part && !p.saved ? masks.value.find((m) => m.id === p.id)?.texture : undefined)
   let entry: EditItem
   if (texture || p.privateFile) {
     entry = baseItem({ ...p, texture }, 'mask')
     if (!entry.image) entry.image = texture ? textureUrl(texture) : fileUrl(p.privateFile!)
     c.face = undefined
   } else {
-    if (!rigidKinds.has(p.kind)) throw Error('This item cannot be worn on an R6 avatar.')
-    // Never infer an attachment or size from a catalogue thumbnail.
-    const { inspect, mounted } = await import('./wardrobe')
-    entry = { ...baseItem(p, 'rigid'), mount: await inspect(p.id) }
-    const test = await mounted(entry)
-    disposeTree(test)
+    if (p.kind >= 64 && p.kind <= 72)
+      throw Error('This layered item needs a body with clothing cages. The R6 rig has none.')
+    const body = bodyIndex(p.kind) >= 0
+    if (!body && !rigidKinds.has(p.kind)) throw Error('This item cannot be worn on an R6 avatar.')
+    const { fitItem } = await import('./wardrobe')
+    entry = baseItem(p, body ? 'body' : 'rigid')
+    await fitItem(entry, p, group.id, files)
   }
   const items = c.items.filter(
-    (it) => it.id !== entry.id && (!['poster', 'mask'].includes(entry.mode) || it.mode !== entry.mode),
+    (it) =>
+      it.id !== entry.id &&
+      (!['poster', 'mask'].includes(entry.mode) || it.mode !== entry.mode) &&
+      !(entry.mode === 'body' && it.mode === 'body' && entry.kind === it.kind),
   )
   if (items.length >= 24) throw Error('There are already 24 items on this outfit.')
   c.items = [...items, entry]
 }
-async function importItem(chosen?: Picked | Picked[]) {
+async function importFiles(input: HTMLInputElement) {
+  const selected = Array.from(input.files || [])
+  input.value = ''
+  if (!selected.length) return
+  try {
+    const files = originals(selected)
+    if (!link.value.trim()) link.value = [...files.models.keys()].join(' ')
+    const ids = sources(link.value)
+    if (
+      ids.some((s) => s.type !== 'item') ||
+      [...files.models.keys()].some((id) => !ids.some((s) => s.id === id))
+    )
+      throw Error('Each original model must match an item ID in the field.')
+    await importItem(undefined, files)
+  } catch (e) {
+    failures.value = []
+    editorErr.value = (e as Error).message
+  }
+}
+async function importItem(chosen?: Picked | Picked[], files?: Originals) {
   if (adding.value) return
   if (current.value.card) {
     notify('Choose an outfit in the timeline to wear an item.', true)
@@ -853,12 +883,14 @@ async function importItem(chosen?: Picked | Picked[]) {
   const next = JSON.parse(JSON.stringify(target)) as Clip
   const original = JSON.stringify(target)
   const problems: string[] = []
+  const films = [project.value, ...projects.value.map((d) => d.data as Film)]
+  const saved = (id: string) => (files ? undefined : savedOriginal(id, films))
   let count = 0,
     skipped = 0
   async function addItem(p: Picked) {
     try {
       progressImport.value = p.name
-      await applyTo(next, p)
+      await applyTo(next, p, files)
       count++
     } catch (e) {
       problems.push(p.name + ' · ' + (e as Error).message)
@@ -868,7 +900,7 @@ async function importItem(chosen?: Picked | Picked[]) {
     if (Array.isArray(chosen)) {
       for (const piece of chosen) {
         if (!editing || profile.value.id !== group.id) throw Error('Adding interrupted after page change.')
-        await addItem(allItems.value.find((x) => x.id === piece.id) || piece)
+        await addItem(saved(piece.id) || allItems.value.find((x) => x.id === piece.id) || piece)
       }
     } else if (chosen) await addItem(chosen)
     else
@@ -889,11 +921,21 @@ async function importItem(chosen?: Picked | Picked[]) {
             skipped += outfit.skipped
             for (const piece of outfit.assets) {
               if (!editing || profile.value.id !== group.id) break
-              await addItem(catalog.value.find((x) => x.id === piece.id) || piece)
+              await addItem(saved(piece.id) || allItems.value.find((x) => x.id === piece.id) || piece)
             }
             if (!ids.length) count++
           } else {
             const id = input.id
+            const existing = saved(id)
+            if (existing) {
+              await addItem(existing)
+              continue
+            }
+            if (files?.models.has(id)) {
+              const { videoItem } = await import('./wardrobe')
+              await addItem(await videoItem(id, group.id, files))
+              continue
+            }
             const design = designs.value.find((j) => j.marketId === id)
             if (
               design &&
@@ -915,7 +957,16 @@ async function importItem(chosen?: Picked | Picked[]) {
             }
             const local = allItems.value.find((x) => x.id === id)
             if (torsoById.has(id)) await addItem({ id, name: 'R6 torso', kind: 27, price: null, image: '' })
-            else await addItem(local || (await api<Product>('item?id=' + id, undefined, group.id)))
+            else if (local) await addItem(local)
+            else {
+              const item = await api<Product>('item?id=' + id, undefined, group.id).catch(async (err) => {
+                if (err.status === 401 || err.status === 429) throw err
+                // A missing catalogue card need not block an accessible model.
+                const { videoItem } = await import('./wardrobe')
+                return videoItem(id, group.id, files)
+              })
+              await addItem(item)
+            }
           }
         } catch (e) {
           problems.push(input.id + ' · ' + (e as Error).message)
@@ -937,7 +988,7 @@ async function importItem(chosen?: Picked | Picked[]) {
         document.querySelector('.monitor')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
       notify(count === 1 ? 'Outfit updated.' : count + ' items added.')
     }
-    if (skipped) problems.push(skipped + ' elements of the profile are not included in this R6.')
+    if (skipped) problems.push(skipped + ' items are not supported on this R6.')
     failures.value = problems
     if (problems.length) editorErr.value = count ? 'Partial import' : 'Could not add item'
   } catch (e) {
@@ -1591,7 +1642,26 @@ onUnmounted(() => {
             </div>
             <div v-for="(fail, i) in failures" :key="i">{{ fail }}</div>
           </div>
-          <small>Separate multiple IDs or links with spaces.</small>
+          <small>Separate IDs with spaces. No Roblox sign-in or key needed.</small>
+          <details class="originals">
+            <summary>Use original files</summary>
+            <p>
+              For restricted items, select the original RBXM or RBXMX and its mesh and texture together. Name
+              each file with its own Roblox ID.
+            </p>
+            <small>Item ID.rbxm · Mesh ID.mesh or .obj · Texture ID.png</small>
+            <button type="button" class="plain" :disabled="adding" @click="originalInput?.click()">
+              <CloudUpload /> Choose files
+            </button>
+            <input
+              ref="originalInput"
+              type="file"
+              hidden
+              multiple
+              accept=".rbxm,.rbxmx,.mesh,.obj,.png,.jpg,.jpeg,.webp"
+              @change="importFiles($event.target as HTMLInputElement)"
+            />
+          </details>
           <div class="worn-list stack tight">
             <h3>Wearing</h3>
             <div
@@ -1627,7 +1697,13 @@ onUnmounted(() => {
               <img v-if="it.image" :src="it.image" class="thumb" /><Box v-else /><span class="grow truncate"
                 >{{ it.name
                 }}<small>{{
-                  it.mode === 'poster' ? 'Thumbnail' : it.mode === 'mask' ? '3D mask' : slotNames[it.slot]
+                  it.mode === 'poster'
+                    ? 'Thumbnail'
+                    : it.mode === 'mask'
+                      ? '3D mask'
+                      : it.mode === 'body'
+                        ? bodyLabels[bodyIndex(it.kind)] + ' · 3D · ' + it.id
+                        : slotNames[it.slot] + (it.mode === 'rigid' && it.modelFile ? ' · 3D · ' + it.id : '')
                 }}</small></span
               >
               <button
@@ -2474,6 +2550,23 @@ onUnmounted(() => {
   .return-outfit {
     display: none;
   }
+}
+.originals {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.originals summary {
+  cursor: pointer;
+  color: var(--purple);
+  font-weight: 650;
+}
+.originals p,
+.originals button {
+  margin-top: 8px;
+}
+.originals input[hidden] {
+  display: none;
 }
 .panel-rule {
   border: 0;

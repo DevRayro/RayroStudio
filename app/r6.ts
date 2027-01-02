@@ -4,7 +4,7 @@ import { cframe } from './skeleton'
 import { gunzipSync } from 'fflate'
 import { fileUrl } from './state'
 import { fromBinary, getBytes, makeTexture, loadImage } from './mesh'
-import { bodyParts, type Clip, type Layer } from './film'
+import { bodyIndex, bodyParts, bodySlots, type Clip, type Layer } from './film'
 import { bakeUV } from './uv'
 import { skeleton, type Rig } from './skeleton'
 
@@ -86,7 +86,7 @@ function overlay(pack: Pack, layer: Layer, image: HTMLImageElement) {
 export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElement) {
   const { skin, top, pants } = c
   const layers = ['pants', 'shirt', 'graphic'] as const
-  const [pack, faceImage, images] = await Promise.all([
+  const [pack, faceImage, images, replacements] = await Promise.all([
     ready(),
     c.face ? loadImage(fileUrl(c.face.file)) : undefined,
     Promise.all(
@@ -95,8 +95,26 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
         return ref ? loadImage(fileUrl(ref.file)) : undefined
       }),
     ),
+    Promise.all(
+      c.items
+        .filter((item) => item.mode === 'body')
+        .map(async (item) => {
+          const slot = bodySlots[bodyIndex(item.kind)]
+          const spec = item.body
+          if (!slot || !spec || !item.modelFile) throw Error('Incomplete R6 body part.')
+          const [data, base, overlay] = await Promise.all([
+            getBytes(fileUrl(item.modelFile)),
+            spec.baseFile && loadImage(fileUrl(spec.baseFile)),
+            spec.overlayFile && loadImage(fileUrl(spec.overlayFile)),
+          ])
+          return { slot, spec, data, base, overlay }
+        }),
+    ),
   ])
   const { root, body, parts, joints, anchors, parents } = skeleton(pack.rig)
+  const custom = new Map(replacements.map((part) => [part.slot, part]))
+  for (const [name, position] of Object.entries(custom.get('head')?.spec.sockets ?? {}))
+    anchors.get(name)?.position.fromArray(position)
   const arms = [joints.rightarm, joints.leftarm],
     legs = [joints.rightleg, joints.leftleg]
   const mats = new Map<string, T.MeshStandardMaterial>()
@@ -108,32 +126,35 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     })
     overlayCanvas = ctx.canvas
   }
-  function part(parent: T.Group, name: Part, base: string) {
+  function part(slot: keyof typeof parts, name: Part, base: string) {
+    const replacement = custom.get(slot)
     const geometry = fromBinary(
-      c.classicArms && name === 'woman' ? pack.parts[name].slice(0) : pack.parts[name],
+      replacement?.data ?? (c.classicArms && name === 'woman' ? pack.parts[name].slice(0) : pack.parts[name]),
     )
-    if (name === 'woman' && c.classicArms) {
+    if (!replacement && name === 'woman' && c.classicArms) {
       geometry.computeBoundingBox()
       const size = geometry.boundingBox!.getSize(new T.Vector3())
       geometry.center().scale(2 / size.x, 2 / size.y, 1 / size.z)
     }
-    const key = name === 'head' ? 'head' : base
+    const key = replacement ? slot : name === 'head' ? 'head' : base
     let mat = mats.get(key)
     if (!mat) {
       let color = base,
         map: T.Texture | undefined
-      if (name === 'head' || overlayCanvas) {
-        const face = name === 'head',
-          ctx = canvas(face ? 256 : 1024, face ? 256 : 512)
+      if (name === 'head' || overlayCanvas || replacement?.base || replacement?.overlay) {
+        const face = name === 'head'
+        const layers = [
+          replacement?.base,
+          face ? faceImage || pack.face : overlayCanvas,
+          replacement?.overlay,
+        ]
+        const ctx = canvas(
+          Math.max(...layers.map((layer) => (layer ? layer.width : 0))),
+          Math.max(...layers.map((layer) => (layer ? layer.height : 0))),
+        )
         ctx.fillStyle = base
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-        ctx.drawImage(
-          face ? faceImage || pack.face : overlayCanvas!,
-          0,
-          0,
-          ctx.canvas.width,
-          ctx.canvas.height,
-        )
+        for (const layer of layers) if (layer) ctx.drawImage(layer, 0, 0, ctx.canvas.width, ctx.canvas.height)
         color = '#ffffff'
         map = makeTexture(ctx.canvas)
       }
@@ -142,12 +163,14 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     }
     const piece = new T.Mesh(geometry, mat)
     piece.name = name
-    parent.add(piece)
+    if (replacement?.spec.scale) piece.scale.fromArray(replacement.spec.scale)
+    if (replacement?.spec.offset) piece.position.fromArray(replacement.spec.offset)
+    parts[slot].add(piece)
     return geometry
   }
   const meshes = bodyParts(c),
     model = meshes.torso
-  const chest = part(parts.torso, model, images[1] ? skin : top)
+  const chest = part('torso', model, images[1] ? skin : top)
   // Mixed bundles have a different waist height. Bring their true lower edge
   // to the top of the original legs without changing the shape or the skeleton.
   chest.computeBoundingBox()
@@ -157,11 +180,11 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     const arm = (side + 'arm') as 'leftarm' | 'rightarm',
       leg = (side + 'leg') as 'leftleg' | 'rightleg'
     const meshName = meshes[arm]
-    part(parts[arm], meshName, images[1] ? skin : c.arms || skin)
-    part(parts[leg], meshes[leg], images[0] ? skin : pants)
+    part(arm, meshName, images[1] ? skin : c.arms || skin)
+    part(leg, meshes[leg], images[0] ? skin : pants)
   }
   // Keep the real head behind the accessory just as in the Studio fitting room.
-  part(parts.head, 'head', skin)
+  part('head', 'head', skin)
   if (mask && mesh) {
     const pic = new T.Mesh(
       fromBinary(mesh),

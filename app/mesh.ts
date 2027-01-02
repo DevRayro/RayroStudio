@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { fileUrl } from './state'
+import { maxSurfaceBytes, maxSurfaceSize } from '../shared/space'
 export async function getBytes(url: string) {
   const res = await fetch(url)
   if (!res.ok) throw Error('Inaccessible 3D file. Check your connection.')
@@ -153,7 +154,10 @@ export async function png(f: File) {
 export async function backdropPng(f: File) {
   return raster(f, true)
 }
-async function raster(f: File, backdrop: boolean) {
+export async function surfacePng(f: File) {
+  return raster(f, false, true)
+}
+async function raster(f: File, backdrop: boolean, surface = false) {
   if (f.size > 16000000) throw Error('Maximum 16MB image.')
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) throw Error('Choose a PNG, JPG or WebP image.')
   const src = URL.createObjectURL(f)
@@ -161,13 +165,17 @@ async function raster(f: File, backdrop: boolean) {
   try {
     const img = await loadImage(src)
     if (img.width * img.height > 22000000) throw Error('Choose a smaller image.')
+    if (surface && Math.max(img.width, img.height) > maxSurfaceSize)
+      throw Error('Maximum accessory texture size is 2048 × 2048.')
     let s = backdrop
       ? Math.min(
           1,
           1920 / Math.max(img.width, img.height),
           Math.sqrt((1920 * 1080) / (img.width * img.height)),
         )
-      : Math.min(1, 1024 / Math.max(img.width, img.height))
+      : surface
+        ? 1
+        : Math.min(1, 1024 / Math.max(img.width, img.height))
     for (let i = 0; i < 3; i++) {
       const dimension = backdrop ? Math.floor : Math.round
       canvas.width = Math.max(1, dimension(img.width * s))
@@ -178,6 +186,7 @@ async function raster(f: File, backdrop: boolean) {
       const blob = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob((b) => (b ? resolve(b) : reject(Error('PNG conversion failed.'))), 'image/png'),
       )
+      if (surface && blob.size > maxSurfaceBytes) throw Error('Maximum accessory texture size is 12 MB.')
       if (!backdrop || blob.size <= 6000000) return blob
       s *= Math.sqrt(5250000 / blob.size)
     }

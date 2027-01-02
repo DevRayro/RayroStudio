@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { source } from './wardrobe'
+import { geometryData } from './geometryData'
 import { decodeMesh } from './filemesh'
 import { imageReference, model } from './rbxm'
 import { loadImage } from './mesh'
@@ -40,27 +41,11 @@ export async function resolveTexture(id: string) {
 export async function resolveGeometry(id: string, originalSize = false) {
   const geo = await decodeMesh(await source(id))
   try {
-    const { position, uv } = geo.attributes
-    if (!uv || !position || uv.count !== position.count)
-      throw Error('The UV coordinates of this mesh are missing.')
-    const first = geo.drawRange.start
-    const count = Math.min(geo.drawRange.count, (geo.index?.count || position.count) - first)
-    if (count <= 0 || count % 3 !== 0 || count > 12000)
-      throw Error('A mask must contain 1 to 4,000 triangles.')
-    if (!geo.attributes.normal) geo.computeVertexNormals()
-    const { normal } = geo.attributes
-    const out = new Float32Array(count * 8)
+    const out = geometryData(geo, 4000)
+    const count = out.length / 8
     const bounds = new T.Box3()
     const point = new T.Vector3()
-    for (let i = 0; i < count; i++) {
-      const v = geo.index?.getX(i + first) ?? i + first
-      point.fromBufferAttribute(position, v)
-      bounds.expandByPoint(point)
-      out.set(
-        [point.x, point.y, point.z, uv.getX(v), uv.getY(v), normal.getX(v), normal.getY(v), normal.getZ(v)],
-        i * 8,
-      )
-    }
+    for (let i = 0; i < count; i++) bounds.expandByPoint(point.fromArray(out, i * 8))
     const size = bounds.getSize(new T.Vector3()),
       center = bounds.getCenter(new T.Vector3())
     const zoom = 1.21037 / Math.max(size.x, size.y, size.z)

@@ -1,27 +1,29 @@
 import * as T from 'three'
-import { imageReference, model, type Node } from './rbxm'
-import { describe } from './fit'
-import { file, profile } from './state'
-import { makeTexture, loadImage, png } from './mesh'
-import { cframe } from './skeleton'
+import { file, fileUrl, profile } from './state'
+import { fromBinary, makeTexture, loadImage, png, surfacePng, disposeTree } from './mesh'
+import { cframe, skeleton } from './skeleton'
 import { decodeMesh } from './filemesh'
-import type { Product } from '../shared/model'
-import type { EditItem } from './film'
+import { maxRigidTriangles } from '../shared/space'
+import { geometryData } from './geometryData'
+import { ready } from './r6'
+import { originalItem, type Original, type Originals } from './originals'
+import type { EditItem, MeshSpec } from './film'
 
 const cache = new Map<string, Promise<ArrayBuffer>>()
 export async function source(id: string) {
-  const key = id + '?p=' + profile.value.id
+  return bytes('/api/asset?id=' + id + '&p=' + profile.value.id)
+}
+
+async function bytes(key: string) {
   let pending = cache.get(key)
   if (!pending) {
-    pending = fetch('/api/asset?id=' + id + '&p=' + profile.value.id, { redirect: 'error' }).then(
-      async (r) => {
-        if (!r.ok) {
-          const body = (await r.json().catch(() => ({}))) as { error?: string }
-          throw Error(body.error || 'Roblox file unavailable.')
-        }
-        return r.arrayBuffer()
-      },
-    )
+    pending = fetch(key, { redirect: 'error' }).then(async (r) => {
+      if (!r.ok) {
+        const body = (await r.json().catch(() => ({}))) as { error?: string }
+        throw Object.assign(Error(body.error || 'Roblox file unavailable.'), { status: r.status })
+      }
+      return r.arrayBuffer()
+    })
     cache.set(key, pending)
     pending.catch(() => {
       if (cache.get(key) === pending) cache.delete(key)
@@ -41,55 +43,174 @@ async function image(id: string) {
     URL.revokeObjectURL(src)
   }
 }
-// The server returns either a readable catalogue model, or just its validated
-// fitting data from the Roblox engine. Meshes and images use normal asset reads.
-const wearables = new Map<string, Promise<Node[]>>()
-async function wearable(id: string) {
-  const pid = profile.value.id
-  const key = pid + ':' + id
-  const cached = wearables.get(key)
-  if (cached) return cached
-  const pending = fetch('/api/wearable?p=' + pid, {
-    method: 'POST',
-    headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
-    redirect: 'error',
-  }).then(async (r) => {
-    if (!r.ok) {
-      const body = (await r.json().catch(() => ({}))) as { error?: string }
-      throw Error(body.error || 'Roblox could not load this item.')
+// Video imports never use the authenticated workshop APIs.
+async function publicFile(id: string, pid: string, ext: string) {
+  try {
+    return await bytes('/api/video-asset?id=' + id + '&p=' + pid)
+  } catch (e) {
+    if ((e as { status?: number }).status === 403)
+      throw Error('Roblox restricts this file. Add the original ' + id + '.' + ext + '.')
+    throw e
+  }
+}
+
+export async function videoItem(id: string, pid: string, files?: Originals): Promise<Original> {
+  const local = files?.models.get(id)
+  const data = local ? await local.arrayBuffer() : await publicFile(id, pid, 'rbxm')
+  return originalItem(id, data)
+}
+
+// Keep catalogue icons private too, so reopening a saved project doesn't
+// contact Roblox. These previews are never an input to the 3D renderer.
+async function preview(url: string, pid: string) {
+  if (url.startsWith('/api/file/')) return url
+  if (!/^https:\/\/tr\.rbxcdn\.com\//i.test(url)) return ''
+  try {
+    const r = await fetch(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(3000) })
+    if (!r.ok) return ''
+    const image = await r.blob()
+    if (image.size > 2_000_000) return ''
+    const data = await png(new File([image], 'preview', { type: image.type }))
+    return fileUrl(await file(data, 'image', pid))
+  } catch {
+    return ''
+  }
+}
+
+async function texture(id: string, pid: string, files?: Originals) {
+  const local = files?.textures.get(id)
+  const raw = local ? await local.arrayBuffer() : await publicFile(id, pid, 'png')
+  if (raw.byteLength < 12) throw Error('Invalid texture ' + id + '.')
+  const view = new DataView(raw)
+  const type = view.getUint16(0)
+  const mime =
+    type === 0x8950
+      ? 'image/png'
+      : type === 0xffd8
+        ? 'image/jpeg'
+        : view.getUint32(0) === 0x52494646 && view.getUint32(8) === 0x57454250
+          ? 'image/webp'
+          : ''
+  if (!mime) throw Error('Unsupported texture ' + id + '.')
+  return new File([raw], id, { type: mime })
+}
+
+export async function clothing(p: Original, pid: string, files?: Originals) {
+  if (p.garment) return { ...p.garment }
+  const origin = p.layerId ? p : await videoItem(p.id, pid, files)
+  if (!origin.layerId || origin.kind !== p.kind) throw Error('This file does not match the clothing layer.')
+  const img = await png(await texture(origin.layerId, pid, files))
+  return {
+    file: await file(img, 'image', pid),
+    name: p.name,
+    id: p.id,
+    price: p.price,
+    thumb: await preview(p.image, pid),
+  }
+}
+
+async function meshData(id: string, pid: string, files?: Originals) {
+  const local = files?.meshes.get(id)
+  if (local?.name.toLowerCase().endsWith('.obj')) {
+    // An original OBJ in mesh-local units needs only the OBJ-to-Roblox UV flip.
+    // OBJLoader.parse never loads libraries or external files.
+    const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
+    const obj = new OBJLoader().parse(await local.text())
+    try {
+      const part = obj.children[0]
+      if (obj.children.length !== 1 || !(part instanceof T.Mesh))
+        throw Error('Choose a single mesh in its original local coordinates.')
+      const data = geometryData(part.geometry, maxRigidTriangles)
+      for (let i = 4; i < data.length; i += 8) data[i] = 1 - data[i]
+      return data.buffer
+    } finally {
+      disposeTree(obj)
     }
-    if (r.headers.get('Content-Type')?.startsWith('application/json')) return (await r.json()) as Node[]
-    return model(await r.arrayBuffer())
-  })
-  wearables.set(key, pending)
-  pending.catch(() => {
-    if (wearables.get(key) === pending) wearables.delete(key)
-  })
-  if (wearables.size > 40) wearables.delete(wearables.keys().next().value!)
-  return pending
-}
-export async function clothingPng(p: Product) {
-  const id = imageReference(await wearable(p.id), p.kind)
-  const raw = await source(id)
-  const type = new DataView(raw).getUint16(0)
-  const fileType = type === 0x8950 ? 'image/png' : type === 0xffd8 ? 'image/jpeg' : 'image/webp'
-  return png(new File([raw], 'Roblox', { type: fileType }))
-}
-export async function clothing(p: Product, pid: string) {
-  const img = await clothingPng(p)
-  return { file: await file(img, 'image', pid), name: p.name, id: p.id, price: p.price, thumb: p.image }
+  }
+  const data = local ? await local.arrayBuffer() : await publicFile(id, pid, 'mesh')
+  const geo = await decodeMesh(data)
+  try {
+    return geometryData(geo, maxRigidTriangles).buffer
+  } finally {
+    geo.dispose()
+  }
 }
 
-export { describe } from './fit'
-export async function inspect(id: string) {
-  return describe(await wearable(id))
+export async function fitItem(entry: EditItem, p: Original, pid: string, files?: Originals) {
+  const { rig } = await ready()
+  function checkAnchor(anchor: string) {
+    if (!skeleton(rig).anchors.has(anchor)) throw Error('This attachment does not exist on the R6.')
+  }
+  if (p.saved) {
+    const { mount, modelFile, privateFile, body } = p.saved
+    if (mount) checkAnchor(mount.anchor)
+    Object.assign(entry, { mount, modelFile, privateFile, body })
+  } else {
+    const origin = p.part || p.mount ? p : await videoItem(p.id, pid, files)
+    const part = origin.part
+    const m = origin.mount
+    if (entry.mode === 'body' ? !part || origin.kind !== p.kind : !m)
+      throw Error('This model does not match the requested R6 item.')
+    if (m) checkAnchor(m.anchor)
+    // Resolve every dependency before uploading. A restricted texture must
+    // neither leave an orphan model nor produce a white substitute.
+    const meshes = new Map<string, ArrayBuffer>()
+    const maps = new Map<string, Blob>()
+    const pieces = part ? [part] : [m!, ...(m!.pieces || [])]
+    for (const piece of pieces) {
+      const inputs: Promise<unknown>[] = []
+      if (!meshes.has(piece.mesh))
+        inputs.push(meshData(piece.mesh, pid, files).then((data) => meshes.set(piece.mesh, data)))
+      const textures = 'texture' in piece ? [piece.texture] : [piece.base, piece.overlay]
+      for (const id of new Set(textures)) {
+        if (id && !maps.has(id))
+          inputs.push(
+            texture(id, pid, files)
+              .then(surfacePng)
+              .then((data) => maps.set(id, data)),
+          )
+      }
+      const results = await Promise.allSettled(inputs)
+      const errors = results.flatMap((r) => (r.status === 'rejected' ? [r.reason.message] : []))
+      if (errors.length) throw Error(errors.join(' '))
+    }
+    const models = new Map<string, string>()
+    const surfaces = new Map<string, string>()
+    for (const [id, data] of meshes) models.set(id, await file(data, 'rigid', pid))
+    for (const [id, data] of maps) surfaces.set(id, await file(data, 'surface', pid))
+    entry.modelFile = models.get((part || m)!.mesh)
+    if (part)
+      entry.body = {
+        ...part,
+        baseFile: surfaces.get(part.base || ''),
+        overlayFile: surfaces.get(part.overlay || ''),
+      }
+    else if (m) {
+      entry.privateFile = surfaces.get(m.texture)
+      entry.mount = {
+        ...m,
+        pieces: m.pieces?.map((piece) => ({
+          ...piece,
+          modelFile: models.get(piece.mesh),
+          privateFile: surfaces.get(piece.texture),
+        })),
+      }
+    }
+  }
+  // Exercise the same private resources and transform used for playback before
+  // changing the outfit. Never insert an image when geometry is missing.
+  if (entry.mode === 'rigid') disposeTree(await mounted(entry))
+  if (!p.saved) entry.image = await preview(p.image, pid)
 }
 
-export async function mounted(item: EditItem) {
-  const m = item.mount!
-  const [geo, img] = await Promise.all([source(m.mesh).then(decodeMesh), m.texture ? image(m.texture) : null])
-  const base = new T.Group()
+async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
+  if (modelFile && !!m.texture !== !!privateFile) throw Error('Incomplete saved accessory.')
+  const [geo, img] = modelFile
+    ? await Promise.all([
+        bytes(fileUrl(modelFile)).then(fromBinary),
+        privateFile ? loadImage(fileUrl(privateFile)) : null,
+      ])
+    : await Promise.all([source(m.mesh).then(decodeMesh), m.texture ? image(m.texture) : null])
   const rgb = new T.Color().fromArray(m.tint)
   const mat = new T.MeshStandardMaterial({
     map: img ? makeTexture(img) : null,
@@ -113,10 +234,28 @@ export async function mounted(item: EditItem) {
   }
   shape.scale.copy(scale)
   shape.position.fromArray(m.offset)
+  return shape
+}
+
+export async function mounted(item: EditItem) {
+  const m = item.mount!
+  const base = new T.Group()
   const mount = new T.Group()
   mount.applyMatrix4(cframe(m.frame).invert())
-  mount.add(shape)
   base.add(mount)
+  try {
+    mount.add(await shapeFor(m, item.modelFile, item.privateFile))
+    for (const piece of m.pieces || []) {
+      if (!piece.modelFile) throw Error('Incomplete saved accessory.')
+      const node = new T.Group()
+      node.applyMatrix4(cframe(piece.frame))
+      node.add(await shapeFor(piece, piece.modelFile, piece.privateFile))
+      mount.add(node)
+    }
+  } catch (e) {
+    disposeTree(base)
+    throw e
+  }
   base.position.set(0, item.y, -item.z)
   base.rotation.y = T.MathUtils.degToRad(item.angle)
   base.scale.setScalar(item.scale)

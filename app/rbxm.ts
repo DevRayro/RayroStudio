@@ -7,6 +7,7 @@ export type Node = { id: number; parent: number; kind: string; props: Record<str
 const decoder = new TextDecoder()
 const keep = new Set([
   'Name',
+  'SourceAssetId',
   'Torso',
   'ShirtTemplate',
   'PantsTemplate',
@@ -35,6 +36,8 @@ const keep = new Set([
   'size',
   'Color',
   'Color3uint8',
+  'BaseTextureContent',
+  'OverlayTextureContent',
   'BaseTextureId',
   'OverlayTextureId',
   'ColorMapContent',
@@ -257,7 +260,8 @@ function binary(data: Uint8Array) {
         name = read.str()
       if (
         !group ||
-        (!keep.has(name) && !(name === 'Value' && ['CFrameValue', 'ObjectValue'].includes(group[0]?.kind)))
+        (!keep.has(name) &&
+          !(name === 'Value' && ['CFrameValue', 'ObjectValue', 'Vector3Value'].includes(group[0]?.kind)))
       )
         continue
       const values = read.values(group.length, read.byte())
@@ -288,7 +292,7 @@ function xml(data: Uint8Array) {
     const props: Node['props'] = Object.create(null)
     for (const field of Array.from(item.querySelector(':scope > Properties')?.children || [])) {
       const name = field.getAttribute('name') || ''
-      if (!keep.has(name)) continue
+      if (!keep.has(name) && !(name === 'Value' && item.getAttribute('class') === 'Vector3Value')) continue
       if (['Vector3', 'CoordinateFrame', 'CFrame', 'Color3'].includes(field.tagName)) {
         props[name] = Array.from(field.children, (x) => Number(x.textContent))
       } else if (name === 'Color3uint8') {

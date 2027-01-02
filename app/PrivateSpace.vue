@@ -173,7 +173,7 @@ function toggle(id: string) {
               @click="toggle(f.id)"
             >
               <img
-                v-if="f.kind === 'backdrop' || f.kind === 'image'"
+                v-if="f.kind === 'backdrop' || f.kind === 'image' || f.kind === 'surface'"
                 class="thumb"
                 :src="fileUrl(f.id)"
                 alt=""
@@ -189,7 +189,9 @@ function toggle(id: string) {
             <a
               :href="fileUrl(f.id)"
               :download="
-                'Rayro-' + f.id.slice(0, 6) + (f.kind === 'audio' ? '' : f.kind === 'mesh' ? '.bin' : '.png')
+                'Rayro-' +
+                f.id.slice(0, 6) +
+                (f.kind === 'audio' ? '' : f.kind === 'mesh' || f.kind === 'rigid' ? '.bin' : '.png')
               "
               :aria-label="'Download ' + f.id.slice(0, 6)"
               ><Download

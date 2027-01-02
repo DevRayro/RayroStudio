@@ -48,6 +48,18 @@ export function skeleton(rig: Rig) {
     for (const [anchor, cf] of Object.entries(rig[name].attachments))
       anchors.set(anchor, child(parts[name], anchor, cframe(cf)))
   }
+  // Studio's binary R6 mannequin includes these sockets at the bottom of
+  // each two-stud limb. Older R6.rbxmx packs omit them.
+  for (const side of ['left', 'right'] as const) {
+    for (const [limb, socket] of [
+      ['arm', 'Grip'],
+      ['leg', 'Foot'],
+    ] as const) {
+      const name = (side === 'left' ? 'Left' : 'Right') + socket + 'Attachment'
+      if (!anchors.has(name))
+        anchors.set(name, child(parts[`${side}${limb}`], name, new T.Matrix4().makeTranslation(0, -1, 0)))
+    }
+  }
   // A legacy Hat weld uses the top of the one-stud R6 Head part.
   anchors.set(
     'LegacyHatAttachment',
