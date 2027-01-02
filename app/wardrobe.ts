@@ -3,7 +3,7 @@ import { watch } from 'vue'
 import { api, auth, file, fileUrl, profile } from './state'
 import { fromBinary, makeTexture, loadImage, png, surfacePng, disposeTree } from './mesh'
 import { cframe, skeleton } from './skeleton'
-import { necklaceDepth } from './fit'
+import { initialFit } from './classicFit'
 import { surfaceAlpha } from './surfaceAlpha'
 import { decodeMesh } from './filemesh'
 import { maxRigidTriangles } from '../shared/space'
@@ -319,8 +319,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
   } else if (entry.mode === 'rigid') {
     const model = await mounted(entry)
     try {
-      const depth = necklaceDepth(entry, model)
-      if (depth) return { entry, depth }
+      return initialFit(entry, model, rig.head)
     } finally {
       disposeTree(model)
     }

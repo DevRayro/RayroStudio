@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { contentId, type Node } from './rbxm'
 import { cframe } from './skeleton'
-import { maxPieces, type MeshSpec, type Mount, type Maps, type Wrap, type EditItem } from './film'
+import { maxPieces, type MeshSpec, type Mount, type Maps, type Wrap } from './film'
 
 const identity = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
 const sockets = new Set(
@@ -144,36 +144,6 @@ function relativeFrame(handle: T.Matrix4, part: Node) {
 export function frameValues(relative: T.Matrix4) {
   const e = relative.elements
   return [e[12], e[13], e[14], e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]]
-}
-
-// Some necklaces made for narrow bodies disappear inside a blocky R6 torso.
-// Measure the mounted mesh in NeckAttachment space, where the chest is at
-// z = -0.5. Suggest the smallest editable depth step that exposes most of
-// the necklace. Keep the creator's frame, scale and vertex data unchanged.
-export function necklaceDepth(item: Pick<EditItem, 'kind' | 'mount'>, model: T.Object3D) {
-  if (item.kind !== 43 || item.mount?.anchor !== 'NeckAttachment' || item.mount.pieces?.length) return 0
-  model.updateMatrixWorld(true)
-  const point = new T.Vector3()
-  const visible = [0, 0, 0, 0, 0, 0]
-  let total = 0,
-    loose = false
-  model.traverse((node) => {
-    if (!(node instanceof T.Mesh) || loose) return
-    const positions = node.geometry.getAttribute('position')
-    for (let i = 0; i < positions.count; i++) {
-      const { x, y, z } = point.fromBufferAttribute(positions, i).applyMatrix4(node.matrixWorld)
-      // Exclude scarves and large pieces that clear another side of the torso.
-      if (Math.abs(x) > 0.96 || y > 0.05 || y < -1.96 || z > 0.49 || z < -0.6) {
-        loose = true
-        return
-      }
-      total++
-      for (let step = 0; step < visible.length; step++) if (z - step / 20 <= -0.51) visible[step]++
-    }
-  })
-  if (loose || !total || visible[0] >= total * 0.1) return 0
-  const step = visible.findIndex((v) => v >= total * 0.6)
-  return step > 0 ? step / 20 : 0
 }
 
 export function describe(list: Node[]): Mount {

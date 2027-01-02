@@ -101,6 +101,7 @@ import {
 import { png } from './mesh'
 import { sources, torsoById, rigidKinds, layeredKinds, r6Layer } from './imports'
 import { savedOriginal, type Original } from './originals'
+import type { InitialFit } from './classicFit'
 import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
 import Modal from './Modal.vue'
@@ -826,7 +827,7 @@ async function applyTo(c: Clip, p: Picked) {
     p.texture ||
     (!p.mount && !p.part && !p.saved ? masks.value.find((m) => m.id === p.id)?.texture : undefined)
   let entry: EditItem
-  let alignment: { entry: EditItem; depth: number } | undefined
+  let alignment: InitialFit | undefined
   if (texture || p.privateFile) {
     entry = baseItem({ ...p, texture }, 'mask')
     if (!entry.image) entry.image = texture ? textureUrl(texture) : fileUrl(p.privateFile!)
@@ -864,7 +865,7 @@ async function importItem(chosen?: Picked | Picked[]) {
   const next = JSON.parse(JSON.stringify(target)) as Clip
   const original = JSON.stringify(target)
   const problems: string[] = []
-  const alignments: { entry: EditItem; depth: number }[] = []
+  const alignments: InitialFit[] = []
   const films = [project.value, ...projects.value.map((d) => d.data as Film)]
   const saved = (id: string) => savedOriginal(id, films)
   let count = 0,
@@ -958,10 +959,8 @@ async function importItem(chosen?: Picked | Picked[]) {
     )
       throw Error('The outfit changed. Add the item again.')
     if (count) {
-      // A bundle can replace the torso after adding the necklace. Only
-      // adjust new entries once the final body for this batch is known.
-      if (next.torso === 'classic' && !next.items.some((i) => i.mode === 'body' && i.kind === 27))
-        for (const { entry, depth } of alignments) entry.z = depth
+      // The final head or torso may have arrived after its accessories.
+      for (const apply of alignments) apply(next)
       Object.assign(target, next)
       selectedObject.value = ''
       if (!chosen && !problems.length) link.value = ''

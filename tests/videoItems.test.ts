@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import * as T from 'three'
 import { bodyMatches, clip, type EditItem, type Film } from '../app/film'
-import { appearance, describe as fit, necklaceDepth } from '../app/fit'
+import { appearance, describe as fit } from '../app/fit'
+import { glassesHeight, initialFit, necklaceDepth } from '../app/classicFit'
 import { surfaceAlpha } from '../app/surfaceAlpha'
 import { geometryData } from '../app/geometryData'
 import { sources } from '../app/imports'
@@ -310,6 +311,97 @@ const outfit = (): Film => {
   }
   return { format: '9:16', clips: [{ ...clip(), items: [accessory, body] }] }
 }
+
+function spectacleFrame() {
+  const shot = outfit().clips[0]
+  const [entry, head] = shot.items
+  const mount = entry.mount!
+  delete mount.pieces
+  mount.anchor = 'FaceFrontAttachment'
+  entry.kind = 42
+  entry.slot = 'Visage'
+  const standards = {
+    frame: identity,
+    attachments: { FaceFrontAttachment: [0, 0, -0.6, ...rotation], FaceCenterAttachment: identity },
+  }
+  const model = new T.Group()
+  const mat = new T.MeshBasicMaterial()
+  const pieces: T.Mesh[] = []
+  function add(w: number, h: number, d: number, x: number, y: number, z: number) {
+    const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), mat)
+    mesh.position.set(x, y, z)
+    model.add(mesh)
+    pieces.push(mesh)
+    return mesh
+  }
+  for (const sign of [-1, 1]) add(0.18, 0.25, 0.03, sign * 0.2, -0.065, -0.04)
+  const bridge = add(0.06, 0.06, 0.03, 0, 0, -0.04)
+  const temples = [-1, 1].map((sign) => add(0.04, 0.06, 0.86, sign * 0.59, 0.05, 0.47))
+  const dispose = () => {
+    pieces.forEach((mesh) => mesh.geometry.dispose())
+    mat.dispose()
+  }
+  return { shot, entry, head, mount, standards, model, bridge, temples, dispose }
+}
+
+test('aligns a low pair of glasses in real head space and preserves the creator frame', () => {
+  const { entry, mount, standards, model, bridge, temples, dispose } = spectacleFrame()
+  const original = JSON.stringify(entry)
+  const suggest = () => glassesHeight(entry, model, standards)
+  expect(suggest()).toBe(0.35)
+  expect(JSON.stringify(entry)).toBe(original)
+  model.position.y = 0.3
+  expect(suggest()).toBe(0)
+  model.position.y = 0
+  model.remove(bridge)
+  expect(suggest()).toBe(0)
+  model.add(bridge)
+  bridge.scale.y = 4
+  expect(suggest()).toBe(0)
+  bridge.scale.y = 1
+  model.remove(temples[1])
+  expect(suggest()).toBe(0)
+  model.add(temples[1])
+  mount.anchor = 'FaceCenterAttachment'
+  expect(suggest()).toBe(0)
+  model.position.z = -0.6
+  expect(suggest()).toBe(0.35)
+  temples.forEach((side) => (side.position.y += 0.08))
+  expect(suggest()).toBe(0.3)
+  mount.anchor = 'HatAttachment'
+  expect(suggest()).toBe(0)
+  dispose()
+})
+
+test('applies new glasses height only after the final default head and face are known', () => {
+  const { shot, entry, head, model, standards, dispose } = spectacleFrame()
+  const adjust = initialFit(entry, model, standards)!
+  dispose()
+  expect(entry.y).toBe(0)
+  adjust(shot)
+  expect(entry.y).toBe(0)
+  head.kind = 79
+  adjust(shot)
+  expect(entry.y).toBe(0)
+  shot.items = [entry]
+  shot.face = { file: crypto.randomUUID(), name: 'Custom face' }
+  adjust(shot)
+  expect(entry.y).toBe(0)
+  delete shot.face
+  for (const layer of [
+    { ...entry, mode: 'mask' as const, kind: 8 },
+    { ...entry, kind: 76 },
+    { ...entry, kind: 42 },
+  ]) {
+    shot.items = [entry, layer]
+    adjust(shot)
+    expect(entry.y).toBe(0)
+  }
+  shot.items = [entry]
+  adjust(shot)
+  expect(entry.y).toBe(0.35)
+  expect([entry.scale, entry.z, entry.angle]).toEqual([1, 0, 0])
+})
 
 test('reusing an ID requires a saved original instead of a thumbnail or an unrelated item', () => {
   const film = outfit()
