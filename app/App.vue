@@ -109,6 +109,7 @@ onMounted(() => {
           { action: 'finish', state: reply.get('state'), code: reply.get('code') },
           owner.id,
         )
+        if (connected) owner.videoConnected = true
         notify(
           connected ? 'Roblox video items connected for ' + owner.name + '.' : 'Video connection cancelled.',
           !connected,

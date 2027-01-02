@@ -37,6 +37,7 @@ export function robloxId(
 }
 export type Credential = 'assets' | 'catalog' | 'place' | 'market' | 'sales' | 'mesh'
 export type Profile = {
+  videoConnected?: boolean
   settingsVersion?: number
   timeZone?: string
   id: string

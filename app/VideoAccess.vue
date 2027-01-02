@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, computed, shallowRef } from 'vue'
 import { Clapperboard, CheckCircle2 } from '@lucide/vue'
-import { api, notify } from './state'
+import { api, notify, profiles } from './state'
 
 const props = defineProps<{ pid: string; disabled: boolean }>()
 const access = ref<{ enabled: boolean; connected: boolean; canManage: boolean }>()
@@ -59,6 +59,8 @@ async function change(action: 'begin' | 'disconnect') {
       return
     }
     access.value.connected = false
+    const profile = profiles.value.find((p) => p.id === props.pid)
+    if (profile) profile.videoConnected = false
     agreed.value = false
     closing.value = false
     if (reply.revoked) notify('Video items disconnected. Saved projects are still available.')

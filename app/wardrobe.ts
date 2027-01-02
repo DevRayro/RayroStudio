@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { api, file, fileUrl, profile } from './state'
+import { watch } from 'vue'
+import { api, auth, file, fileUrl, profile } from './state'
 import { fromBinary, makeTexture, loadImage, png, surfacePng, disposeTree } from './mesh'
 import { cframe, skeleton } from './skeleton'
 import { decodeMesh } from './filemesh'
@@ -8,34 +9,46 @@ import { geometryData } from './geometryData'
 import { ready } from './r6'
 import { originalItem, type Original, type Originals } from './originals'
 import type { EditItem, MeshSpec } from './film'
+import { VideoMemory, videoSource } from './videoSource'
 
-const cache = new Map<string, Promise<ArrayBuffer>>()
+let memory = new VideoMemory()
+const pending = new Map<string, Promise<ArrayBuffer>>()
+watch([auth, () => profile.value?.id], () => {
+  memory = new VideoMemory()
+  pending.clear()
+})
+
 export async function source(id: string) {
   return bytes('/api/asset?id=' + id + '&p=' + profile.value.id)
 }
 
 async function bytes(url: string, init?: RequestInit) {
   const key = init ? url + ':' + init.body : url
-  let pending = cache.get(key)
-  if (!pending) {
-    pending = fetch(url, { ...init, redirect: 'error' }).then(async (r) => {
-      if (!r.ok) {
-        const body = (await r.json().catch(() => ({}))) as { error?: string }
-        throw Object.assign(Error(body.error || 'Roblox file unavailable.'), { status: r.status })
-      }
-      return r.arrayBuffer()
-    })
-    cache.set(key, pending)
-    pending.catch(() => {
-      if (cache.get(key) === pending) cache.delete(key)
-    })
-    if (cache.size > 36) cache.delete(cache.keys().next().value!)
+  const previous = memory.get(key)
+  if (previous instanceof ArrayBuffer) return previous
+  const running = pending.get(key)
+  if (running) return running
+  const saved = memory
+  const request = fetch(url, { ...init, redirect: 'error' }).then(async (r) => {
+    if (!r.ok) {
+      const body = (await r.json().catch(() => ({}))) as { error?: string }
+      throw Object.assign(Error(body.error || 'Roblox file unavailable.'), { status: r.status })
+    }
+    const data = await r.arrayBuffer()
+    // Never replay a protected download from before a group disconnect.
+    if (!init) saved.keep(key, data)
+    return data
+  })
+  pending.set(key, request)
+  try {
+    return await request
+  } finally {
+    if (pending.get(key) === request) pending.delete(key)
   }
-  return pending
 }
-async function image(id: string) {
-  const data = await source(id)
-  const src = URL.createObjectURL(new Blob([data]))
+
+async function blobImage(data: Blob) {
+  const src = URL.createObjectURL(data)
   try {
     const img = await loadImage(src)
     if (img.width * img.height > 16000000) throw Error('Texture too large.')
@@ -44,40 +57,48 @@ async function image(id: string) {
     URL.revokeObjectURL(src)
   }
 }
-// Read public files anonymously. Group access is separate from the workshop
-// and can only resolve files referenced by the original item on Roblox.
-function restricted(e: unknown) {
-  const status = (e as { status?: number }).status
-  if (status !== 403 && status !== 404) throw e
+
+async function image(id: string) {
+  return blobImage(new Blob([await source(id)]))
 }
-function missing(e: unknown, id: string, ext: string): never {
-  restricted(e)
-  throw Error((e as Error).message + ' You can also add the original ' + id + '.' + ext + '.')
+
+async function savedImage(id: string) {
+  const key = fileUrl(id)
+  const saved = memory.get(key)
+  if (saved instanceof Blob) return blobImage(saved)
+  return blobImage(new Blob([await bytes(key)], { type: 'image/png' }))
+}
+
+function linked(pid: string) {
+  return profile.value?.id === pid && !!profile.value.videoConnected
 }
 async function dependency(item: string, id: string, pid: string, type: 'png' | 'mesh') {
-  try {
-    return await bytes('/api/video-asset?id=' + id + '&p=' + pid)
-  } catch (e) {
-    restricted(e)
-    return bytes('/api/video-original?p=' + encodeURIComponent(pid), {
-      method: 'POST',
-      headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item, id, type }),
-    }).catch((e) => missing(e, id, type))
-  }
+  return videoSource(
+    linked(pid),
+    () => bytes('/api/video-asset?id=' + id + '&p=' + pid),
+    () =>
+      bytes('/api/video-original?p=' + encodeURIComponent(pid), {
+        method: 'POST',
+        headers: { 'X-Rayro': 'studio', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item, id, type }),
+      }),
+    id + '.' + type,
+  )
 }
 
 export async function videoItem(id: string, pid: string, files?: Originals): Promise<Original> {
   const local = files?.models.get(id)
   if (local) return originalItem(id, await local.arrayBuffer())
-  try {
-    return originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid))
-  } catch (e) {
-    restricted(e)
-    return api<Original>('video-original', { item: id, id, type: 'rbxm' }, pid).catch((e) =>
-      missing(e, id, 'rbxm'),
-    )
-  }
+  return videoSource(
+    linked(pid),
+    async () => originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid)),
+    async () => {
+      const item = await api<Original>('video-original', { item: id, id, type: 'rbxm' }, pid)
+      if (profile.value?.id === pid) profile.value.videoConnected = true
+      return item
+    },
+    id + '.rbxm',
+  )
 }
 
 // Keep catalogue icons private too, so reopening a saved project doesn't
@@ -120,12 +141,13 @@ export async function clothing(p: Original, pid: string, files?: Originals) {
   const origin = p.layerId ? p : await videoItem(p.id, pid, files)
   if (!origin.layerId || origin.kind !== p.kind) throw Error('This file does not match the clothing layer.')
   const img = await png(await texture(origin.id, origin.layerId, pid, files))
+  const [stored, thumb] = await Promise.all([file(img, 'image', pid), preview(p.image, pid)])
   return {
-    file: await file(img, 'image', pid),
+    file: stored,
     name: p.name,
     id: p.id,
     price: p.price,
-    thumb: await preview(p.image, pid),
+    thumb,
   }
 }
 
@@ -196,8 +218,26 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
     }
     const models = new Map<string, string>()
     const surfaces = new Map<string, string>()
-    for (const [id, data] of meshes) models.set(id, await file(data, 'rigid', pid))
-    for (const [id, data] of maps) surfaces.set(id, await file(data, 'surface', pid))
+    // At most one geometry and one texture upload at once, even for
+    // multipart tools. A missing preview never blocks the 3D import.
+    const saved = memory
+    async function store(
+      inputs: Map<string, Blob | ArrayBuffer>,
+      target: Map<string, string>,
+      type: 'surface' | 'rigid',
+    ) {
+      for (const [id, data] of inputs) {
+        const key = await file(data, type, pid)
+        saved.keep(fileUrl(key), data)
+        target.set(id, key)
+      }
+    }
+    const [icon] = await Promise.all([
+      preview(p.image, pid),
+      store(meshes, models, 'rigid'),
+      store(maps, surfaces, 'surface'),
+    ])
+    entry.image = icon
     entry.modelFile = models.get((part || m)!.mesh)
     if (part)
       entry.body = {
@@ -220,7 +260,6 @@ export async function fitItem(entry: EditItem, p: Original, pid: string, files?:
   // Exercise the same private resources and transform used for playback before
   // changing the outfit. Never insert an image when geometry is missing.
   if (entry.mode === 'rigid') disposeTree(await mounted(entry))
-  if (!p.saved) entry.image = await preview(p.image, pid)
 }
 
 async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
@@ -228,7 +267,7 @@ async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
   const [geo, img] = modelFile
     ? await Promise.all([
         bytes(fileUrl(modelFile)).then(fromBinary),
-        privateFile ? loadImage(fileUrl(privateFile)) : null,
+        privateFile ? savedImage(privateFile) : null,
       ])
     : await Promise.all([source(m.mesh).then(decodeMesh), m.texture ? image(m.texture) : null])
   const rgb = new T.Color().fromArray(m.tint)

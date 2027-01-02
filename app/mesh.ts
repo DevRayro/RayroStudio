@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { fileUrl } from './state'
 import { maxSurfaceBytes, maxSurfaceSize } from '../shared/space'
+import { plainPng } from './videoSource'
 export async function getBytes(url: string) {
   const res = await fetch(url)
   if (!res.ok) throw Error('Inaccessible 3D file. Check your connection.')
@@ -167,6 +168,8 @@ async function raster(f: File, backdrop: boolean, surface = false) {
     if (img.width * img.height > 22000000) throw Error('Choose a smaller image.')
     if (surface && Math.max(img.width, img.height) > maxSurfaceSize)
       throw Error('Maximum accessory texture size is 2048 × 2048.')
+    if (surface && f.type === 'image/png' && f.size <= maxSurfaceBytes && plainPng(await f.arrayBuffer()))
+      return f
     let s = backdrop
       ? Math.min(
           1,

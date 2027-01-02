@@ -320,6 +320,7 @@ export class Studio extends DurableObject<Env> {
     const { secrets, cursor, ...info } = p
     return {
       ...info,
+      videoConnected: (p.group === JAPAN && !!this.videoLogin.revision(p.group)) || undefined,
       settingsVersion: p.settingsVersion ?? 1,
       keys: {
         assets: !!secrets.assets,

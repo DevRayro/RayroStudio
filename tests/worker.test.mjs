@@ -2980,6 +2980,9 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect(await (await connect(finish)).json()).toEqual({ connected: true })
     expect((await connect(finish)).status).toBe(403)
     expect(exchanges).toBe(1)
+    const connected = async () =>
+      (await (await send('session', undefined, {}, mobile, server)).json()).profiles[0].videoConnected
+    expect(await connected()).toBe(true)
     expect(await (await connect(undefined, mobile)).json()).toEqual({
       enabled: true,
       connected: true,
@@ -3019,6 +3022,7 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect((await connect({ action: 'disconnect' }, mobile)).status).toBe(403)
     expect(await (await connect({ action: 'disconnect' })).json()).toEqual({ revoked: true })
     expect(revocations).toBe(1)
+    expect(await connected()).toBeUndefined()
     expect((await read('101', 'mesh')).status).toBe(403)
     expect((await read()).status).toBe(403)
   } finally {
