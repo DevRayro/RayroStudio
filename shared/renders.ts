@@ -20,6 +20,7 @@ export type VideoJob = {
 }
 export type VideoList = {
   available: boolean
+  originals?: boolean
   busy: boolean
   entries: VideoJob[]
   limit: number
@@ -67,7 +68,16 @@ export function workload({ film, quality, fps }: ExportPlan) {
   return cost * (quality === 1080 ? 2.15 : quality === 540 ? 0.66 : 1) * (film.format === '1:1' ? 0.72 : 1)
 }
 
-export function videoProblem(plan: ExportPlan) {
+// An earlier isolated player understands public, single-mesh accessories only.
+// Never hand it a film whose saved originals it could silently omit.
+export function videoProblem(plan: ExportPlan, originals = true) {
+  if (
+    !originals &&
+    plan.film.clips.some((c) =>
+      c.items.some((i) => i.mode === 'body' || i.mode === 'layered' || (i.mode === 'rigid' && i.modelFile)),
+    )
+  )
+    return 'The background player needs an update for these 3D items. Choose This device to export the full outfit.'
   if (![24, 30, 60].includes(plan.fps) || ![540, 720, 1080].includes(plan.quality))
     return 'Choose a valid resolution and pace.'
   const seconds = plan.film.clips.reduce((s, c) => s + c.duration, 0)

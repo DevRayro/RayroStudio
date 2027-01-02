@@ -6,9 +6,9 @@ import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 const [action, host, folder, flag] = process.argv.slice(2)
-if (!['backup', 'verify', 'install'].includes(action) || !folder || process.stdin.isTTY)
+if (!['backup', 'verify', 'install', 'install-cage'].includes(action) || !folder || process.stdin.isTTY)
   throw Error(
-    'node scripts/library.mjs backup|verify|install <origin> <private directory outside the repo> [--replace] < /path/to/owner.code',
+    'node scripts/library.mjs backup|verify|install|install-cage <origin> <private directory outside the repo> [--replace] < /path/to/owner.code',
   )
 const worker = new URL(host)
 const local = ['127.0.0.1', 'localhost', '[::1]'].includes(worker.hostname)
@@ -83,6 +83,18 @@ function checkFile(kind, buf) {
   assert(buf?.length > 20 && buf.length <= 6_000_000, 'Invalid media')
   if (kind === 'image') assert(buf.readUInt32BE(0) === 0x89504e47, 'Not PNG')
   if (kind === 'mesh') assert(buf.length % 96 === 0 && buf.length <= 384000, 'Not a mask')
+  if (kind === 'cage') {
+    assert(buf.length % 24 === 0 && buf.length >= 1200 * 24 && buf.length <= 2600 * 24, 'Invalid cage size')
+    const slots = new Set()
+    for (let i = 0; i < buf.length; i += 24) {
+      for (let j = 0; j < 20; j += 4)
+        assert(Math.abs(buf.readFloatLE(i + j)) <= 12, 'Invalid cage coordinate')
+      const part = buf.readFloatLE(i + 20)
+      assert(Number.isInteger(part) && part >= 0 && part < 6, 'Invalid body slot')
+      slots.add(part)
+    }
+    assert(slots.size === 6, 'Missing body slots')
+  }
   if (kind === 'rig') {
     const raw = gunzipSync(buf, { maxOutputLength: 600000 })
     const meta = JSON.parse(raw.subarray(0, raw.indexOf(10)).toString())
@@ -132,13 +144,18 @@ async function each(entries, fn) {
 }
 try {
   const { masks, template } = await request('login', { code })
-  const data = action === 'backup' ? { masks, template } : JSON.parse(read('library.json'))
-  const media = files(data)
+  const cageOnly = action === 'install-cage'
+  const install = action === 'install' || cageOnly
+  const data = action === 'backup' || cageOnly ? { masks, template } : JSON.parse(read('library.json'))
+  const media = cageOnly ? [] : files(data)
+  const cage = { id: 'r6-cage', kind: 'cage', name: 'target.r6' }
+  const existing = action === 'backup' ? await request('file/' + cage.id) : null
+  if (cageOnly || (action === 'backup' ? existing : existsSync(join(folderPath, cage.name)))) media.push(cage)
   const hashes = {}
   if (action === 'backup') {
     mkdirSync(join(folderPath, 'store'), { mode: 0o700 })
     await each(media, async (f) => {
-      const bytes = await request('file/' + f.id)
+      const bytes = f === cage ? existing : await request('file/' + f.id)
       checkFile(f.kind, bytes)
       hashes[f.name] = hash(bytes)
       write(f.name, bytes)
@@ -146,9 +163,8 @@ try {
     write('library.json', JSON.stringify(data))
     write('checksums.json', JSON.stringify(hashes, null, 2))
   } else {
-    const expected = existsSync(join(folderPath, 'checksums.json'))
-      ? JSON.parse(read('checksums.json'))
-      : null
+    const expected =
+      !cageOnly && existsSync(join(folderPath, 'checksums.json')) ? JSON.parse(read('checksums.json')) : null
     for (const f of media) {
       const bytes = read(f.name)
       checkFile(f.kind, bytes)
@@ -162,13 +178,13 @@ try {
     await each(media, async (f) => {
       const buf = await request('file/' + f.id)
       if (buf && hash(buf) === hashes[f.name]) return
-      if (action !== 'install' || (buf && flag !== '--replace'))
+      if (!install || (buf && flag !== '--replace'))
         throw Error('Media differs. Existing media will not be overwritten without --replace.')
       changes.push(f)
     })
-    if (action === 'install') {
+    if (install) {
       await each(changes, async (f) => {
-        await request('file/' + f.id + '?type=' + f.kind, read(f.name), true)
+        await request('file/' + f.id + '?type=' + (f === cage ? 'rig' : f.kind), read(f.name), true)
         const uploaded = await request('file/' + f.id)
         assert(uploaded && hash(uploaded) === hashes[f.name], 'Remote integrity check failed.')
       })

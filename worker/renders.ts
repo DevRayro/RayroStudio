@@ -92,6 +92,7 @@ export class VideoStore {
     config: string | undefined,
     private catalog: (group: string) => Promise<string> | undefined,
     private finished?: (group: string, sid: string, outcome: 'ready' | 'remove' | 'error') => void,
+    private originals = false,
   ) {
     this.config = setConfig(config)
     this.sql = store.sql
@@ -159,6 +160,7 @@ export class VideoStore {
     const rows = this.list()
     return {
       available: !!this.config,
+      originals: this.originals,
       busy: rows.some((r) => activeExport(r.job)),
       entries: rows.filter((r) => r.g === g).map((r) => r.job),
       ...this.minutes(Date.now()),
@@ -239,7 +241,7 @@ export class VideoStore {
     check(this.config, unavailable, 503)
     validateFilm(data.film)
     requireFilmFiles(data.film, this.sql, g)
-    const problem = videoProblem(data)
+    const problem = videoProblem(data, this.originals)
     check(!problem, problem)
     const name = limited(data.name, 70, 1)
     const available = () => {

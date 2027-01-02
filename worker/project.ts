@@ -1,5 +1,14 @@
-import { bodyIndex, headSockets, maxPieces, type MeshSpec, type Film } from '../app/film'
+import {
+  bodyIndex,
+  headSockets,
+  maxPieces,
+  surfaceMaps,
+  type MapName,
+  type MeshSpec,
+  type Film,
+} from '../app/film'
 import { isId } from '../shared/model'
+import { layeredKinds, rigidKinds } from '../app/imports'
 import { check } from './roblox'
 import { attachmentKinds } from './fileScope'
 
@@ -15,7 +24,14 @@ const meshSpec = (m: MeshSpec) =>
   vector(m.offset) &&
   vector(m.scale) &&
   (!m.size || vector(m.size)) &&
-  vector(m.tint)
+  vector(m.tint) &&
+  (m.maps === undefined ||
+    (!!m.maps &&
+      typeof m.maps === 'object' &&
+      !Array.isArray(m.maps) &&
+      Object.entries(m.maps).every(
+        ([key, ref]) => surfaceMaps.includes(key as MapName) && ref && isId(ref.id) && file(ref.file),
+      )))
 const text = (value: unknown, max = 256) => typeof value === 'string' && value.length <= max
 const link = (v: unknown) => {
   if (!v) return true
@@ -60,10 +76,14 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
       if (item.mode === 'mask') {
         need(item.privateFile)
         need(item.modelFile, ['mesh'])
-      } else if (item.mode === 'rigid') {
+      } else if (item.mode === 'rigid' || item.mode === 'layered') {
         // The December production editor saved rigid pairs as mesh / image.
         need(item.modelFile, ['rigid', 'mesh'])
         need(item.privateFile, ['surface', 'image'])
+        need(item.mount?.wrap?.file, ['wrap'])
+        for (const m of [item.mount, ...(item.mount?.pieces || [])]) {
+          for (const map of Object.values(m?.maps || {})) need(map.file, ['surface'])
+        }
         for (const piece of item.mount?.pieces || []) {
           need(piece.modelFile, ['rigid'])
           need(piece.privateFile, ['surface'])
@@ -81,7 +101,7 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
     const rows = attachmentKinds(sql, group, part)
     check(
       rows.length === part.length && rows.every((row) => needs.get(row.id)?.has(row.kind)),
-      'A file of this assembly is unavailable. Reregards the photo, hold or track concerned.',
+      'A file is missing or has the wrong type. Check the outfit, photo or audio track.',
       404,
     )
   }
@@ -89,7 +109,7 @@ export function requireFilmFiles(film: Film, sql: SqlStorage, group: string) {
 
 export function validateFilm(value: unknown): asserts value is Film {
   const f = value as Film
-  const reason = 'This mount contains an invalid holding or file.'
+  const reason = 'This project contains an invalid item or file.'
   check(
     ['9:16', '1:1', '16:9'].includes(f?.format) &&
       Array.isArray(f.clips) &&
@@ -196,7 +216,7 @@ export function validateFilm(value: unknown): asserts value is Film {
           text(i.name, 512) &&
           link(i.image) &&
           price(i.price) &&
-          ['mask', 'object', 'poster', 'rigid', 'body'].includes(i.mode),
+          ['mask', 'object', 'poster', 'rigid', 'body', 'layered'].includes(i.mode),
         reason,
       )
       check(isId(i.id) || file(i.id) || /^mask-[1-9]\d{0,15}$/.test(i.id), reason)
@@ -216,7 +236,7 @@ export function validateFilm(value: unknown): asserts value is Film {
             (!i.texture || isId(i.texture)),
           reason,
         )
-      if (i.mode === 'object' || i.mode === 'rigid') check(isId(i.id), reason)
+      if (i.mode === 'object' || i.mode === 'rigid' || i.mode === 'layered') check(isId(i.id), reason)
       if (i.mode === 'body') {
         const b = i.body
         const index = bodyIndex(i.kind)
@@ -243,11 +263,28 @@ export function validateFilm(value: unknown): asserts value is Film {
         )
         body.add(index)
       }
-      if (i.mode === 'rigid') {
+      if (i.mode === 'rigid' || i.mode === 'layered') {
         const m = i.mount
+        const w = m?.wrap
+        check(
+          i.mode === 'layered'
+            ? w &&
+                (layeredKinds.has(i.kind) || rigidKinds.has(i.kind)) &&
+                isId(w.inner) &&
+                isId(w.outer) &&
+                file(w.file) &&
+                file(i.modelFile) &&
+                !m?.pieces &&
+                vector(w.reference, 12) &&
+                vector(w.cage, 12) &&
+                vector(w.bind, 12)
+            : w === undefined,
+          reason,
+        )
         // Old projects only have Roblox IDs. A saved copy must be complete.
         check(
           m &&
+            (!m.maps || file(i.modelFile)) &&
             ((i.modelFile === undefined && i.privateFile === undefined) ||
               (file(i.modelFile) &&
                 (m.texture || i.privateFile !== undefined ? file(i.privateFile) : true))) &&

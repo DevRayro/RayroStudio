@@ -37,4 +37,6 @@ python remote/deploy_movie.py
 npm run deploy
 ```
 
+Après vérification de l’URL, le script inscrit la version du lecteur dans `RENDER_PLAYER`. Tant que cette version est absente, l’éditeur dirige les montages qui utilisent les nouveaux fichiers 3D vers **This device**. Le serveur refuse ces mêmes montages avant de réserver du temps de rendu. Retirer `RENDER_PLAYER` en cas de retour à un ancien lecteur.
+
 Désactiver les nouveaux lancements en retirant uniquement le secret `RENDER_SERVICE` une fois les calculs en cours terminés. Les vidéos déjà produites restent accessibles jusqu’à leur échéance. Studio distant conserve son propre secret.

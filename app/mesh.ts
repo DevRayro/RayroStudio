@@ -11,11 +11,16 @@ export function disposeTree(root: T.Object3D) {
   const seen = new Set<T.Material>()
   root.traverse((o) => {
     if (o instanceof T.Mesh) {
+      if (o instanceof T.SkinnedMesh) o.skeleton?.dispose()
       o.geometry.dispose()
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (!seen.has(m)) {
           seen.add(m)
           m.map?.dispose()
+          m.normalMap?.dispose()
+          m.metalnessMap?.dispose()
+          m.roughnessMap?.dispose()
+          m.emissiveMap?.dispose()
           m.dispose()
         }
       }

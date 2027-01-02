@@ -1,6 +1,17 @@
 export type Format = '9:16' | '1:1' | '16:9'
 export type Layer = 'shirt' | 'pants' | 'graphic'
 export type Pose = 'static' | 'idle' | 'walk' | 'wave' | 'spin' | 'float'
+export const surfaceMaps = ['normal', 'roughness', 'metalness', 'emissive'] as const
+export type MapName = (typeof surfaceMaps)[number]
+export type Maps = Partial<Record<MapName, { id: string; file?: string }>>
+export type Wrap = {
+  inner: string
+  outer: string
+  reference: number[]
+  cage: number[]
+  bind: number[]
+  file?: string
+}
 export type MeshSpec = {
   mesh: string
   texture: string
@@ -8,10 +19,11 @@ export type MeshSpec = {
   scale: number[]
   size?: number[]
   tint: number[]
+  maps?: Maps
 }
 export const maxPieces = 12
 export type MeshPiece = MeshSpec & { frame: number[]; modelFile?: string; privateFile?: string }
-export type Mount = MeshSpec & { anchor: string; frame: number[]; pieces?: MeshPiece[] }
+export type Mount = MeshSpec & { anchor: string; frame: number[]; pieces?: MeshPiece[]; wrap?: Wrap }
 export type Garment = { file: string; name: string; id?: string; price?: number | null; thumb?: string }
 // Catalogue AssetType numbers differ from the BodyPart enum in a CharacterMesh.
 export const characterKinds = [17, 27, 29, 28, 30, 31] as const
@@ -38,7 +50,7 @@ export type EditItem = {
   name: string
   image: string
   kind: number
-  mode: 'mask' | 'object' | 'poster' | 'rigid' | 'body'
+  mode: 'mask' | 'object' | 'poster' | 'rigid' | 'body' | 'layered'
   body?: BodyMesh
   price?: number | null
   mount?: Mount
@@ -154,7 +166,8 @@ export function bodyParts(c: Pick<Clip, 'torso' | 'classicArms'>) {
 }
 export function attach(kind: number): EditItem['slot'] {
   if (kind === 42 || kind === 18 || kind === 76 || kind === 77) return 'Visage'
-  if (kind === 43 || kind === 45) return 'Torse'
+  if (kind === 43 || kind === 45 || [64, 65, 67, 68].includes(kind)) return 'Torse'
+  if ([66, 69, 70, 71, 72].includes(kind)) return 'Taille'
   if (kind === 46) return 'Dos'
   if (kind === 47) return 'Taille'
   if (kind === 44) return 'Épaules'

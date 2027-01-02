@@ -108,6 +108,7 @@ import { VideoLogin, type VideoOAuth } from './videoLogin'
 import { VideoOriginals } from './videoOriginal'
 import { namedAvatar, searchItems } from './finder'
 import { texturePng } from './texture'
+import { validTarget, readWrap } from '../shared/wrap'
 import { startTask, taskStatus, textureStatus, upload, geometry } from './pipeline'
 
 type Env = {
@@ -118,6 +119,7 @@ type Env = {
   VAULT_KEY: string
   STUDIO_REMOTE?: string
   RENDER_SERVICE?: string
+  RENDER_PLAYER?: string
 } & VideoOAuth &
   Record<`SALES_${string}`, string>
 type Account = Omit<Profile, 'keys'> & { secrets: Partial<Record<Credential, string>>; cursor?: string }
@@ -222,6 +224,7 @@ export class Studio extends DurableObject<Env> {
       this.alerts.cancel(source)
       if (outcome !== 'remove') this.alerts.add(group, outcome === 'ready' ? 'video' : 'videoError', source)
     },
+    this.env.RENDER_PLAYER === 'originals-v1',
   )
   private fittings = new Map<string, ReturnType<typeof inspectWearable>>()
   private salesCache = new SalesCache()
@@ -662,17 +665,21 @@ export class Studio extends DurableObject<Env> {
     }
     if (path.startsWith('file/')) {
       const id = path.slice(5)
-      check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio)$/.test(id))
+      check(fileId.test(id) || /^(texture-[1-9]\d{0,15}|template-mesh|r6-studio|r6-cage)$/.test(id))
       if (post) {
         const kind = q.get('type') || 'image'
         let data = await smallBody(req, kind === 'surface' ? maxSurfaceBytes : 6_000_000)
         const original = data
         if (!fileId.test(id)) {
           await this.requireOwner(req)
-          check(kind === (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' ? 'rig' : 'image'))
+          check(
+            kind ===
+              (id === 'template-mesh' ? 'mesh' : id === 'r6-studio' || id === 'r6-cage' ? 'rig' : 'image'),
+          )
         }
         const index: TextureCache = { revision: crypto.randomUUID() }
-        if (kind === 'rig')
+        if (kind === 'rig' && id === 'r6-cage') check(validTarget(data), 'Invalid classic cage.')
+        else if (kind === 'rig')
           check(
             id === 'r6-studio' &&
               data.byteLength > 15000 &&
@@ -681,6 +688,7 @@ export class Studio extends DurableObject<Env> {
             'Invalid R6 pack.',
           )
         else if (kind === 'mesh') geometry(data)
+        else if (kind === 'wrap') check(readWrap(data), 'Invalid clothing cage or joint weights.')
         else if (kind === 'rigid') {
           // Three vertices per triangle, eight floats per vertex. No scripts,
           // model containers, external paths or compressed streams are stored.

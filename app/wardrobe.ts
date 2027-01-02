@@ -8,7 +8,17 @@ import { maxRigidTriangles } from '../shared/space'
 import { geometryData } from './geometryData'
 import { ready } from './r6'
 import { originalItem, type Original } from './originals'
-import { bodyMatches, type EditItem, type MeshSpec } from './film'
+import {
+  bodyMatches,
+  bodySlots,
+  surfaceMaps,
+  type EditItem,
+  type MeshSpec,
+  type Maps,
+  type Wrap,
+} from './film'
+import type { Body } from './skeleton'
+import type { Surface } from './wrapFit'
 import { VideoMemory, videoSource } from './videoSource'
 
 let memory = new VideoMemory()
@@ -90,7 +100,7 @@ export async function videoItem(id: string, pid: string): Promise<Original> {
     linked(pid),
     async () => originalItem(id, await bytes('/api/video-asset?id=' + id + '&p=' + pid)),
     async () => {
-      const item = await api<Original>('video-original', { item: id, id, type: 'rbxm' }, pid)
+      const item = await api<Original>('video-original', { item: id, id, type: 'rbxm', wrap: 1 }, pid)
       if (profile.value?.id === pid) profile.value.videoConnected = true
       return item
     },
@@ -146,14 +156,46 @@ export async function clothing(p: Original, pid: string) {
   }
 }
 
-async function meshData(item: string, id: string, pid: string) {
+async function meshData(item: string, id: string, pid: string, wrap?: Wrap) {
   const data = await dependency(item, id, pid, 'mesh')
   const geo = await decodeMesh(data)
   try {
-    return geometryData(geo, maxRigidTriangles).buffer
+    const raw = geometryData(geo, maxRigidTriangles)
+    if (!wrap) return { geometry: raw.buffer }
+    const { skinData, prepareWrap } = await import('./wrapSource')
+    const skin = skinData(data, geo, raw.length / 8)
+    const [target, inside, outside] = await Promise.all([
+      bytes(fileUrl('r6-cage')),
+      dependency(item, wrap.inner, pid, 'mesh'),
+      dependency(item, wrap.outer, pid, 'mesh'),
+    ])
+    const inner = await decodeMesh(inside)
+    try {
+      const outer = await decodeMesh(outside)
+      try {
+        return { geometry: raw.buffer, binding: prepareWrap(wrap, target, inner, outer, skin) }
+      } finally {
+        outer.dispose()
+      }
+    } finally {
+      inner.dispose()
+    }
   } finally {
     geo.dispose()
   }
+}
+
+function storedMaps(piece: MeshSpec, surfaces: Map<string, string>) {
+  if (!piece.maps) return
+  const maps: Maps = {}
+  for (const name of surfaceMaps) {
+    const map = piece.maps[name]
+    if (!map) continue
+    const file = surfaces.get(map.id)
+    if (!file) throw Error('Missing accessory material texture.')
+    maps[name] = { id: map.id, file }
+  }
+  return maps
 }
 
 export async function fitItem(entry: EditItem, p: Original, pid: string) {
@@ -163,7 +205,7 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
   }
   if (p.saved) {
     const { mount, modelFile, privateFile, body } = p.saved
-    if (mount) checkAnchor(mount.anchor)
+    if (mount && !mount.wrap) checkAnchor(mount.anchor)
     Object.assign(entry, { mount, modelFile, privateFile, body })
   } else {
     const origin = p.part || p.mount ? p : await videoItem(p.id, pid)
@@ -171,17 +213,26 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
     const m = origin.mount
     if (entry.mode === 'body' ? !part || !bodyMatches(p.kind, origin.kind) : !m)
       throw Error('This model does not match the requested R6 item.')
-    if (m) checkAnchor(m.anchor)
+    if (m && !m.wrap) checkAnchor(m.anchor)
     // Resolve every dependency before uploading. A restricted texture must
     // neither leave an orphan model nor produce a white substitute.
     const meshes = new Map<string, ArrayBuffer>()
     const maps = new Map<string, Blob>()
+    let binding: ArrayBuffer | undefined
     const pieces = part ? [part] : [m!, ...(m!.pieces || [])]
     for (const piece of pieces) {
       const inputs: Promise<unknown>[] = []
       if (!meshes.has(piece.mesh))
-        inputs.push(meshData(origin.id, piece.mesh, pid).then((data) => meshes.set(piece.mesh, data)))
-      const textures = 'texture' in piece ? [piece.texture] : [piece.base, piece.overlay]
+        inputs.push(
+          meshData(origin.id, piece.mesh, pid, m?.wrap).then((data) => {
+            meshes.set(piece.mesh, data.geometry)
+            if (data.binding) binding = data.binding
+          }),
+        )
+      const textures =
+        'texture' in piece
+          ? [piece.texture, ...Object.values(piece.maps || {}).map((ref) => ref.id)]
+          : [piece.base, piece.overlay]
       for (const id of new Set(textures)) {
         if (id && !maps.has(id))
           inputs.push(
@@ -210,12 +261,14 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
         target.set(id, key)
       }
     }
-    const [icon] = await Promise.all([
+    const [icon, wrapId] = await Promise.all([
       preview(p.image, pid),
+      binding ? file(binding, 'wrap', pid) : undefined,
       store(meshes, models, 'rigid'),
       store(maps, surfaces, 'surface'),
     ])
     entry.image = icon
+    if (wrapId && binding) saved.keep(fileUrl(wrapId), binding)
     entry.modelFile = models.get((part || m)!.mesh)
     if (part)
       entry.body = {
@@ -227,8 +280,11 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
       entry.privateFile = surfaces.get(m.texture)
       entry.mount = {
         ...m,
+        maps: storedMaps(m, surfaces),
+        wrap: m.wrap ? { ...m.wrap, file: wrapId } : undefined,
         pieces: m.pieces?.map((piece) => ({
           ...piece,
+          maps: storedMaps(piece, surfaces),
           modelFile: models.get(piece.mesh),
           privateFile: surfaces.get(piece.texture),
         })),
@@ -237,25 +293,84 @@ export async function fitItem(entry: EditItem, p: Original, pid: string) {
   }
   // Exercise the same private resources and transform used for playback before
   // changing the outfit. Never insert an image when geometry is missing.
-  if (entry.mode === 'rigid') disposeTree(await mounted(entry))
+  if (entry.mount?.wrap) {
+    entry.mode = 'layered'
+    const mannequin = skeleton(rig)
+    try {
+      await dress(mannequin.parts, entry, new Map(), false)
+    } finally {
+      disposeTree(mannequin.root)
+    }
+  } else if (entry.mode === 'rigid') disposeTree(await mounted(entry))
 }
 
-async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
+async function material(m: MeshSpec, modelFile?: string, privateFile?: string) {
   if (modelFile && m.texture && !privateFile) throw Error('Incomplete saved accessory.')
-  const [geo, img] = modelFile
-    ? await Promise.all([
-        bytes(fileUrl(modelFile)).then(fromBinary),
-        privateFile ? savedImage(privateFile) : null,
-      ])
-    : await Promise.all([source(m.mesh).then(decodeMesh), m.texture ? image(m.texture) : null])
-  const rgb = new T.Color().fromArray(m.tint)
-  const mat = new T.MeshStandardMaterial({
+  const [img, ...detail] = await Promise.all([
+    modelFile ? (privateFile ? savedImage(privateFile) : null) : m.texture ? image(m.texture) : null,
+    ...surfaceMaps.map(async (name) => {
+      const ref = m.maps?.[name]
+      if (!ref) return null
+      if (!ref.file) throw Error('Incomplete saved material.')
+      return savedImage(ref.file)
+    }),
+  ])
+  const [normalMap, roughnessMap, metalnessMap, emissiveMap] = detail.map((img) => {
+    if (!img) return null
+    const map = makeTexture(img)
+    map.colorSpace = T.NoColorSpace
+    return map
+  })
+  return new T.MeshStandardMaterial({
     map: img ? makeTexture(img) : null,
-    color: rgb,
-    roughness: 0.83,
+    color: new T.Color().fromArray(m.tint),
+    normalMap,
+    roughnessMap,
+    metalnessMap,
+    emissiveMap,
+    emissive: emissiveMap ? 0xffffff : 0,
+    roughness: roughnessMap ? 1 : 0.83,
+    metalness: metalnessMap ? 1 : 0,
     alphaTest: 0.16,
     side: T.DoubleSide,
   })
+}
+
+export async function dress(parts: Record<Body, T.Group>, item: EditItem, surface: Surface, more: boolean) {
+  const m = item.mount
+  const w = m?.wrap
+  if (!m || !w?.file || !item.modelFile) throw Error('Incomplete saved clothing.')
+  const [{ fitGeometry }, raw, layer] = await Promise.all([
+    import('./wrapFit'),
+    bytes(fileUrl(item.modelFile)),
+    bytes(fileUrl(w.file)),
+  ])
+  const geometry = fitGeometry(new Float32Array(raw), layer, w, surface, more)
+  try {
+    const mat = await material(m, item.modelFile, item.privateFile)
+    const graphic = new T.SkinnedMesh(geometry, mat)
+    graphic.frustumCulled = false
+    const bones = bodySlots.map((name) => {
+      const joint = new T.Bone()
+      parts[name].add(joint)
+      joint.updateWorldMatrix(true, false)
+      return joint
+    })
+    parts.torso.add(graphic)
+    graphic.updateWorldMatrix(true, false)
+    graphic.bind(new T.Skeleton(bones))
+    return graphic
+  } catch (e) {
+    geometry.dispose()
+    throw e
+  }
+}
+
+async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
+  const [geo, mat] = await Promise.all([
+    modelFile ? bytes(fileUrl(modelFile)).then(fromBinary) : source(m.mesh).then(decodeMesh),
+    material(m, modelFile, privateFile),
+  ])
   const shape = new T.Mesh(geo, mat)
   const scale = new T.Vector3().fromArray(m.scale)
   if (m.size) {
@@ -264,9 +379,7 @@ async function shapeFor(m: MeshSpec, modelFile?: string, privateFile?: string) {
     scale.fromArray(m.size).divide(dims)
   }
   if (!scale.toArray().every((n) => Number.isFinite(n) && n > 0 && n <= 250)) {
-    geo.dispose()
-    mat.map?.dispose()
-    mat.dispose()
+    disposeTree(shape)
     throw Error('Incompatible accessory size.')
   }
   shape.scale.copy(scale)

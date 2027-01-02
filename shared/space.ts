@@ -1,4 +1,4 @@
-export const mediaTypes = ['image', 'mesh', 'audio', 'backdrop', 'rigid', 'surface'] as const
+export const mediaTypes = ['image', 'mesh', 'audio', 'backdrop', 'rigid', 'surface', 'wrap'] as const
 export type MediaType = (typeof mediaTypes)[number]
 export const mediaLabels: Record<MediaType, string> = {
   image: 'Images',
@@ -7,6 +7,7 @@ export const mediaLabels: Record<MediaType, string> = {
   backdrop: 'Video Fund',
   rigid: 'R6 accessories',
   surface: 'Accessory textures',
+  wrap: 'Clothing cages',
 }
 // Rigid accessories and older tools are kept at their native scale and full detail.
 export const maxRigidTriangles = 60_000

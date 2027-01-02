@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { contentId, type Node } from './rbxm'
 import { cframe } from './skeleton'
-import { maxPieces, type MeshSpec, type Mount } from './film'
+import { maxPieces, type MeshSpec, type Mount, type Maps, type Wrap } from './film'
 
 const identity = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
 const sockets = new Set(
@@ -55,12 +55,25 @@ function dimensions(raw: unknown) {
   return raw as number[]
 }
 function appearance(h: Node, children: Node[]): MeshSpec {
-  if (children.some((x) => x.kind === 'WrapLayer')) throw Error('Layered clothing requires an R15 avatar.')
   const special = children.find((x) => x.kind === 'SpecialMesh')
   const p = (special || h).props
   const mesh = contentId(p.MeshContent) || contentId(p.MeshId) || contentId(p.MeshID)
   if (!mesh) throw Error('This accessory has no usable mesh.')
   const surface = children.find((x) => x.kind === 'SurfaceAppearance')?.props
+  const maps: Maps = {}
+  if (surface)
+    for (const [key, prop] of [
+      ['normal', 'NormalMap'],
+      ['roughness', 'RoughnessMap'],
+      ['metalness', 'MetalnessMap'],
+      ['emissive', 'EmissiveMask'],
+    ] as const) {
+      const ref = surface[prop + 'Content'] || surface[prop]
+      if (!ref || /^(?:rbxassetid:\/\/)?0$/i.test(String(ref))) continue
+      const id = contentId(ref)
+      if (!id) throw Error('Unsupported Roblox material reference.')
+      maps[key] = { id }
+    }
   const reference =
     surface?.ColorMapContent || surface?.ColorMap || p.TextureContent || p.TextureId || p.TextureID
   const texture = contentId(reference)
@@ -71,7 +84,7 @@ function appearance(h: Node, children: Node[]): MeshSpec {
   const dims = dimensions(h.props.Size ?? h.props.size)
   const original = dimensions(h.props.InitialSize) || dimensions(h.props.MeshSize)
   const scale = !special && dims && original ? dims.map((n, i) => n / original[i]) : vec(p.Scale, [1, 1, 1])
-  const tint = texture ? p.VertexColor : h.props.Color || h.props.Color3uint8
+  const tint = surface?.Color || (texture ? p.VertexColor : h.props.Color || h.props.Color3uint8)
   return {
     mesh,
     texture,
@@ -79,6 +92,26 @@ function appearance(h: Node, children: Node[]): MeshSpec {
     offset: vec(p.Offset, [0, 0, 0]),
     size: !special && !original ? dims : undefined,
     tint: vec(tint, [1, 1, 1]),
+    maps: Object.keys(maps).length ? maps : undefined,
+  }
+}
+
+function layerData(node: Node): Wrap {
+  const p = node.props
+  const inner = contentId(p.ReferenceMeshContent) || contentId(p.ReferenceMeshId)
+  const outer = contentId(p.CageMeshContent) || contentId(p.CageMeshId)
+  if (!inner || !outer) throw Error('Missing R15 clothing cages.')
+  const checked = (raw: unknown) => {
+    const frame = requireVector(raw ?? identity, 12)
+    checkedFrame(frame)
+    return frame
+  }
+  return {
+    inner,
+    outer,
+    reference: checked(p.ReferenceOrigin),
+    cage: checked(p.CageOrigin),
+    bind: checked(p.BindOffset),
   }
 }
 
@@ -116,6 +149,12 @@ export function describe(list: Node[]): Mount {
   if (!h) throw Error('This item has no R6 accessory handle.')
   const children = list.filter((x) => x.parent === h.id)
   const tool = owner.kind === 'Tool'
+  const layers = list.filter((x) => x.kind === 'WrapLayer')
+  if (
+    layers.length &&
+    (tool || layers.length !== 1 || parts.length !== 1 || h.kind !== 'MeshPart' || layers[0].parent !== h.id)
+  )
+    throw Error('Invalid R15 clothing hierarchy.')
   const socket = children.find(
     (x) =>
       x.kind === 'Attachment' &&
@@ -129,6 +168,7 @@ export function describe(list: Node[]): Mount {
     : requireVector(tool ? (owner.props.Grip ?? identity) : owner.props.AttachmentPoint, 12)
   checkedFrame(frame)
   const mount: Mount = { ...appearance(h, children), anchor, frame }
+  if (layers.length) mount.wrap = layerData(layers[0])
   if (parts.length > 1) {
     const handle = checkedFrame(requireVector(h.props.CFrame, 12))
     mount.pieces = parts

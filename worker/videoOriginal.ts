@@ -1,6 +1,6 @@
 import { originalItem, type Original } from '../app/originals'
 import { bodyIndex, bodyMatches } from '../app/film'
-import { rigidKinds, r6Layer } from '../app/imports'
+import { rigidKinds, r6Layer, layeredKinds } from '../app/imports'
 import type { Product } from '../shared/model'
 import { check, Fault, numeric } from './roblox'
 import { videoAsset } from './library'
@@ -20,8 +20,9 @@ export class VideoOriginals {
   private async lookup(id: string, download: (id: string) => Promise<ArrayBuffer>) {
     const card = await this.card(id)
     const rigid = card.kind !== 10 && rigidKinds.has(card.kind)
+    const layered = layeredKinds.has(card.kind)
     check(
-      card.id === id && (rigid || bodyIndex(card.kind) >= 0 || r6Layer[card.kind]),
+      card.id === id && (rigid || layered || bodyIndex(card.kind) >= 0 || r6Layer[card.kind]),
       'Choose a wearable catalogue item.',
     )
     const raw = await download(id)
@@ -32,13 +33,17 @@ export class VideoOriginals {
       throw new Fault(e instanceof Error ? e.message : 'Invalid Roblox model.', 422)
     }
     check(
-      item.mount ? rigid : item.part ? bodyMatches(card.kind, item.kind) : card.kind === item.kind,
+      item.mount
+        ? rigid || (layered && !!item.mount.wrap)
+        : item.part
+          ? bodyMatches(card.kind, item.kind)
+          : card.kind === item.kind,
       'The model and the catalogue entry do not match.',
       422,
     )
     return { ...item, ...card }
   }
-  async read(group: string, input: { item: string; id: string; type: string }) {
+  async read(group: string, input: { item: string; id: string; type: string; wrap?: number }) {
     const item = numeric(input.item),
       id = numeric(input.id)
     const type = input.type
@@ -72,12 +77,22 @@ export class VideoOriginals {
     }
     const model = await entry.item
     active()
-    if (type === 'rbxm') return Response.json(model)
+    if (type === 'rbxm') {
+      // Older open editors cannot deform a cage and would treat the raw
+      // handle as a rigid item. Only return it to a compatible player.
+      check(!model.mount?.wrap || input.wrap === 1, 'Update the video editor to fit layered clothing.', 422)
+      return Response.json(model)
+    }
     const pieces = model.mount ? [model.mount, ...(model.mount.pieces || [])] : []
     const allowed =
       type === 'mesh'
-        ? [model.part?.mesh, ...pieces.map((m) => m.mesh)]
-        : [model.layerId, model.part?.base, model.part?.overlay, ...pieces.map((m) => m.texture)]
+        ? [model.part?.mesh, model.mount?.wrap?.inner, model.mount?.wrap?.outer, ...pieces.map((m) => m.mesh)]
+        : [
+            model.layerId,
+            model.part?.base,
+            model.part?.overlay,
+            ...pieces.flatMap((m) => [m.texture, ...Object.values(m.maps || {}).map((map) => map.id)]),
+          ]
     check(allowed.includes(id), 'This file is not part of this item.', 403)
     const data = await download(id)
     const view = new DataView(data)

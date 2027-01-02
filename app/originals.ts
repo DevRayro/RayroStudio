@@ -26,7 +26,14 @@ function complete(item: EditItem) {
     const b = item.body
     return !!b.base === !!b.baseFile && !!b.overlay === !!b.overlayFile
   }
-  if (item.mode !== 'rigid' || !item.mount) return false
+  if ((item.mode !== 'rigid' && item.mode !== 'layered') || !item.mount) return false
+  if ((item.mode === 'layered') !== !!item.mount.wrap?.file) return false
+  if (
+    [item.mount, ...(item.mount.pieces || [])].some((m) =>
+      Object.values(m.maps || {}).some((map) => !map.file),
+    )
+  )
+    return false
   return (
     !!item.mount.texture === !!item.privateFile &&
     (item.mount.pieces || []).every((piece) => piece.modelFile && !!piece.texture === !!piece.privateFile)

@@ -231,5 +231,5 @@ export async function avatar(c: Clip, mesh?: ArrayBuffer, mask?: HTMLImageElemen
     }
     if (c.pose === 'wave') arms[1].rotation.set(-0.3, 0, 2.25 + Math.sin(phase * 1.2) * 0.34)
   }
-  return { root, pose, parents, anchors, waist }
+  return { root, pose, parents, anchors, waist, parts }
 }

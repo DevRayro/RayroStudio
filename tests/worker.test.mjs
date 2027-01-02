@@ -6,6 +6,7 @@ import { Miniflare, convertV4MiniflareOptions, Response as Reply } from 'minifla
 import { build } from 'esbuild'
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { clip } from '../app/film'
+import { wrapFile } from '../shared/wrap'
 import { JAPAN, PLACE, UNIVERSE, TEMPLATE, MESH } from '../shared/model'
 
 // All fetches made by workerd terminate in this function, including alarm callbacks.
@@ -2815,6 +2816,17 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     )
     const { id: modelFile } = await upload('rigid', triangle)
     const { id: privateFile } = await upload('surface', tiny)
+    const invalidWrap = new Uint8Array(96)
+    expect((await post('file/' + randomUUID() + '?type=wrap', invalidWrap)).status).toBe(400)
+    expect((await post('file/r6-cage?type=rig', invalidWrap)).status).toBe(403)
+    expect(
+      (await send('file/r6-cage?type=rig', invalidWrap, { 'X-Rayro-Owner': owner }, cookie, server)).status,
+    ).toBe(400)
+    const wrap = new Uint8Array(wrapFile(Array(36).fill(0), new Uint8Array(24)))
+    const { id: wrapId } = await upload('wrap', wrap)
+    expect((await upload('wrap', wrap)).id).toBe(wrapId)
+    wrap[wrap.length - 1] = 100
+    expect((await post('file/' + randomUUID() + '?type=wrap', wrap)).status).toBe(400)
     expect((await upload('rigid', triangle)).id).toBe(modelFile)
     const shot = clip()
     shot.items.push({
@@ -2850,7 +2862,33 @@ test('private R6 model files are validated, deduplicated and scoped to their gro
     oldItem.modelFile = (await upload('mesh', triangle)).id
     oldItem.privateFile = (await upload('image', tiny)).id
     expect((await read('projects', previous)).data.clips[0].items[0]).toMatchObject(oldItem)
+    const layers = structuredClone(doc)
+    layers.id = randomUUID()
+    const jacket = layers.data.clips[0].items[0]
+    const frame = jacket.mount.frame
+    jacket.kind = 67
+    jacket.mode = 'layered'
+    jacket.mount.wrap = { inner: '87', outer: '88', reference: frame, cage: frame, bind: frame, file: wrapId }
+    jacket.mount.maps = { normal: { id: '105', file: privateFile } }
+    expect((await read('projects', layers)).data.clips[0].items[0]).toEqual(jacket)
+    const renders = await read('renders')
+    expect(renders.originals).toBe(false)
+    const blocked = await post('renders', { ...createFilmJob(), film: layers.data })
+    expect(blocked.status).toBe(400)
+    expect((await blocked.json()).error).toContain('This device')
+    expect(await read('renders')).toEqual(renders)
+    layers.id = randomUUID()
+    jacket.kind = { note: 'private data' }
+    expect((await post('projects', layers)).status).toBe(400)
+    jacket.kind = 67
+    jacket.mount.wrap.file = privateFile
+    expect((await post('projects', layers)).status).toBe(404)
+    jacket.mount.wrap.file = wrapId
+    jacket.mount.maps.normal.file = modelFile
+    expect((await post('projects', layers)).status).toBe(404)
     await read('profile', { group: '88', name: 'other' })
+    jacket.mount.maps.normal.file = privateFile
+    expect((await post('projects?p=88', layers)).status).toBe(404)
     expect((await post('projects?p=88', doc)).status).toBe(404)
     doc.id = randomUUID()
     shot.items[0].modelFile = privateFile
@@ -2875,10 +2913,18 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
   <Item class="Attachment"><Properties><string name="Name">HatAttachment</string><Vector3 name="Position"><X>0</X><Y>-0.1</Y><Z>0</Z></Vector3></Properties></Item>
   <Item class="Script"><Properties><ProtectedString name="Source"><![CDATA[never-ship-this]]></ProtectedString></Properties></Item>
   </Item></Item></roblox>`
+  const layer = `<roblox version="4"><Item class="Accessory"><Properties><string name="Name">Jacket</string></Properties>
+  <Item class="MeshPart"><Properties><string name="Name">Handle</string><Content name="MeshId"><url>rbxassetid://101</url></Content></Properties>
+  <Item class="Attachment"><Properties><string name="Name">BodyFrontAttachment</string><Vector3 name="Position"><X>0</X><Y>1</Y><Z>0</Z></Vector3></Properties></Item>
+  <Item class="SurfaceAppearance"><Properties><Content name="ColorMap"><url>rbxassetid://102</url></Content><Content name="NormalMap"><url>rbxassetid://104</url></Content></Properties></Item>
+  <Item class="WrapLayer"><Properties><Content name="ReferenceMeshId"><url>rbxassetid://105</url></Content><Content name="CageMeshId"><url>rbxassetid://106</url></Content></Properties></Item>
+  </Item></Item></roblox>`
   const server = await testServer(async (req) => {
     const url = new URL(req.url)
     const auth = req.headers.get('authorization')
     traces.push({ url: url.href, auth, cookie: req.headers.get('cookie'), key: req.headers.get('x-api-key') })
+    if (url.host === 'economy.roblox.com' && url.pathname.endsWith('/777/details'))
+      return Reply.json({ Name: 'Jacket', AssetId: 777, AssetTypeId: 67 })
     if (url.host === 'apis.roblox.com' && url.pathname.startsWith('/oauth/v1/')) {
       const form = new URLSearchParams(await req.text())
       if (
@@ -2931,6 +2977,9 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     }
     if (url.host === 't.rbxcdn.com') {
       if (url.pathname === '/333') return new Reply(model)
+      if (url.pathname === '/777') return new Reply(layer)
+      if (url.pathname === '/104') return new Reply(tiny)
+      if (['/105', '/106'].includes(url.pathname)) return new Reply('version 2.00\ncage')
       if (url.pathname === '/101') return new Reply('version 7.00\nmeshdata')
       if (url.pathname === '/102') return new Reply(tiny)
     }
@@ -3010,6 +3059,32 @@ test('one PKCE grant for the group, exact dependencies only, single refresh and 
     expect(await mesh.text()).toContain('version 7.00')
     expect(new Uint8Array(await img.arrayBuffer())).toEqual(new Uint8Array(tiny))
     expect(refreshes).toBe(1)
+    expect((await read('777', 'rbxm', mobile, '777')).status).toBe(422)
+    const layered = await json(
+      'video-original',
+      { item: '777', id: '777', type: 'rbxm', wrap: 1 },
+      {},
+      mobile,
+      server,
+    )
+    expect(layered).toMatchObject({
+      kind: 67,
+      mount: {
+        mesh: '101',
+        texture: '102',
+        wrap: { inner: '105', outer: '106' },
+        maps: { normal: { id: '104' } },
+      },
+    })
+    expect((await read('105', 'mesh', mobile, '777')).status).toBe(200)
+    expect((await read('106', 'mesh', mobile, '777')).status).toBe(200)
+    expect((await read('104', 'png', mobile, '777')).status).toBe(200)
+    const before = traces.length
+    expect((await read('104', 'mesh', mobile, '777')).status).toBe(403)
+    expect((await read('105', 'png', mobile, '777')).status).toBe(403)
+    expect((await read('107', 'mesh', mobile, '777')).status).toBe(403)
+    expect((await read('106', 'mesh', mobile, '333')).status).toBe(403)
+    expect(traces.length).toBe(before)
     expect((await read('444', 'rbxm', mobile, '444')).ok).toBe(false)
     expect((await read('445', 'rbxm', mobile, '445')).ok).toBe(false)
     expect(traces.some((t) => t.url.includes('unrelated.example'))).toBe(false)

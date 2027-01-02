@@ -99,7 +99,7 @@ import {
   type Layer,
 } from './film'
 import { png } from './mesh'
-import { sources, torsoById, rigidKinds, r6Layer } from './imports'
+import { sources, torsoById, rigidKinds, layeredKinds, r6Layer } from './imports'
 import { savedOriginal, type Original } from './originals'
 import type { Wardrobe } from '../worker/library'
 import { Renderer, encode } from './renderer'
@@ -831,10 +831,9 @@ async function applyTo(c: Clip, p: Picked) {
     if (!entry.image) entry.image = texture ? textureUrl(texture) : fileUrl(p.privateFile!)
     c.face = undefined
   } else {
-    if (p.kind >= 64 && p.kind <= 72)
-      throw Error('This layered item needs a body with clothing cages. The R6 rig has none.')
     const body = bodyIndex(p.kind) >= 0
-    if (!body && !rigidKinds.has(p.kind)) throw Error('This item cannot be worn on an R6 avatar.')
+    if (!body && !rigidKinds.has(p.kind) && !layeredKinds.has(p.kind))
+      throw Error('This item cannot be worn on an R6 avatar.')
     const { fitItem } = await import('./wardrobe')
     entry = baseItem(p, body ? 'body' : 'rigid')
     await fitItem(entry, p, group.id)
@@ -1360,7 +1359,7 @@ function applyTiming(durations: number[]) {
   notify('Shots synced to the beat. Undo restores the previous timings.')
 }
 const exportPlan = computed(() => ({ film: project.value, quality: quality.value, fps: fps.value }))
-const cloudProblem = computed(() => videoProblem(exportPlan.value))
+const cloudProblem = computed(() => videoProblem(exportPlan.value, videos.value?.originals === true))
 function showVideos() {
   pause()
   modal.value = 'videos'
@@ -1666,7 +1665,10 @@ onUnmounted(() => {
                         ? (it.kind === 79 ? 'Head · Neutral pose' : bodyLabels[bodyIndex(it.kind)]) +
                           ' · 3D · ' +
                           it.id
-                        : slotNames[it.slot] + (it.mode === 'rigid' && it.modelFile ? ' · 3D · ' + it.id : '')
+                        : it.mode === 'layered'
+                          ? 'Layered · 3D · ' + it.id
+                          : slotNames[it.slot] +
+                            (it.mode === 'rigid' && it.modelFile ? ' · 3D · ' + it.id : '')
                 }}</small></span
               >
               <button

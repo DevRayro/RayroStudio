@@ -51,3 +51,4 @@ export const r6Layer: Record<number, 'shirt' | 'pants' | 'graphic' | 'face'> = {
   18: 'face',
 }
 export const rigidKinds = new Set([8, 10, 19, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77])
+export const layeredKinds = new Set([64, 65, 66, 67, 68, 69, 70, 71, 72])

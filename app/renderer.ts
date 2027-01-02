@@ -95,6 +95,26 @@ export class Renderer {
       if (r !== this.revision) return
       const actor = await avatar(c, model, img)
       try {
+        const layers = c.items.filter((i) => i.mode === 'layered')
+        if (layers.length) {
+          const { dress } = await import('./wardrobe')
+          const surface = new Map<string, T.Vector3>()
+          // Dress inside-out. Keep the order the user chose within a category.
+          const ranks: Record<number, number> = {
+            64: 1,
+            65: 2,
+            66: 2,
+            68: 3,
+            69: 3,
+            72: 4,
+            67: 5,
+            70: 6,
+            71: 6,
+          }
+          layers.sort((a, b) => (ranks[a.kind] ?? 7) - (ranks[b.kind] ?? 7))
+          for (let index = 0; index < layers.length; index++)
+            await dress(actor.parts, layers[index], surface, index + 1 < layers.length)
+        }
         for (const item of c.items) {
           if (item.mode === 'object') actor.parents[item.slot].add(await accessory(item))
           if (item.mode === 'rigid' && item.mount) {

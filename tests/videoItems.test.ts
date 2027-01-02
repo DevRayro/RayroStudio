@@ -119,6 +119,47 @@ test('tools keep every original part relative to the handle and reject ambiguous
   expect(() => fit(bad)).toThrow('texture')
 })
 
+test('only the author-provided inner and outer cages and material maps are used', () => {
+  const nodes = tool().slice(0, 2)
+  nodes[0].kind = 'Accessory'
+  nodes[1].kind = 'MeshPart'
+  nodes.push({
+    id: 3,
+    parent: 2,
+    kind: 'Attachment',
+    props: { Name: 'BodyFrontAttachment', CFrame: identity },
+  })
+  nodes.push({
+    id: 4,
+    parent: 2,
+    kind: 'WrapLayer',
+    props: {
+      ReferenceMeshContent: 'rbxassetid://500',
+      CageMeshId: 'rbxassetid://501',
+      CageOrigin: identity,
+      ReferenceOrigin: identity,
+    },
+  })
+  nodes.push({
+    id: 5,
+    parent: 2,
+    kind: 'SurfaceAppearance',
+    props: {
+      ColorMap: 'rbxassetid://502',
+      NormalMapContent: 'rbxassetid://503',
+      RoughnessMap: 'rbxassetid://504',
+    },
+  })
+  const mount = fit(nodes)
+  expect(mount).toMatchObject({
+    texture: '502',
+    wrap: { inner: '500', outer: '501', cage: identity, reference: identity },
+    maps: { normal: { id: '503' }, roughness: { id: '504' } },
+  })
+  nodes[3].props.CageMeshId = 'https://invalid.example/501'
+  expect(() => fit(nodes)).toThrow('cages')
+})
+
 test('the stored triangles keep absolute coordinates, UVs and normals and exclude lower LODs', () => {
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', new T.Float32BufferAttribute([8, 1, 3, 10, 1, 3, 8, 4, 3], 3))

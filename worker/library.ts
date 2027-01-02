@@ -181,7 +181,8 @@ export async function wardrobe(type: string, id: string): Promise<Wardrobe> {
       (v: any) =>
         isId(String(v.id)) &&
         [
-          2, 8, 11, 12, 17, 18, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77, 79,
+          2, 8, 11, 12, 17, 18, 19, 27, 28, 29, 30, 31, 41, 42, 43, 44, 45, 46, 47, 57, 58, 64, 65, 66, 67,
+          68, 69, 70, 71, 72, 76, 77, 79,
         ].includes(v.assetType?.id),
     )
     .slice(0, 24)

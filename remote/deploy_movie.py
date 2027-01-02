@@ -58,4 +58,8 @@ if state.get("secret"):
     del state["secret"]
 state["url"] = url
 config.write_text(json.dumps(state), encoding="utf-8")
+# Only advertise the new player once its deployment and URL have succeeded.
+# Older installations have no such binding and keep device export for UGC.
+subprocess.run(["node", "node_modules/wrangler/bin/wrangler.js", "secret", "put", "RENDER_PLAYER"],
+               cwd=ROOT.parent, input=b"originals-v1", check=True)
 print("Video service verified.")

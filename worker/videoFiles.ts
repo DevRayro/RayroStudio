@@ -1,4 +1,5 @@
 import type { Clip, EditItem, Garment, Mount, MeshSpec } from '../app/film'
+import { surfaceMaps } from '../app/film'
 import type { ExportPlan } from '../shared/renders'
 import { collect, guardCDN, readAsset } from './library'
 import { fileId, validateFilm } from './project'
@@ -26,12 +27,28 @@ function shape(m: MeshSpec): MeshSpec {
     scale: m.scale,
     size: m.size,
     tint: m.tint,
+    maps:
+      m.maps &&
+      Object.fromEntries(
+        surfaceMaps.flatMap((name) => {
+          const map = m.maps?.[name]
+          return map ? [[name, { id: map.id, file: map.file }]] : []
+        }),
+      ),
   }
 }
 function mount(m: Mount): Mount {
   return {
     ...shape(m),
     anchor: m.anchor,
+    wrap: m.wrap && {
+      inner: m.wrap.inner,
+      outer: m.wrap.outer,
+      reference: m.wrap.reference,
+      cage: m.wrap.cage,
+      bind: m.wrap.bind,
+      file: m.wrap.file,
+    },
     frame: m.frame,
     pieces: m.pieces?.map((p) => ({
       ...shape(p),
@@ -68,8 +85,14 @@ function item(i: EditItem): EditItem {
       modelFile: i.modelFile || undefined,
       texture: i.texture || undefined,
     }
-  if (i.mode === 'rigid' && i.mount)
-    return { ...part, mount: mount(i.mount), modelFile: i.modelFile, privateFile: i.privateFile }
+  if ((i.mode === 'rigid' || i.mode === 'layered') && i.mount)
+    return {
+      ...part,
+      kind: i.mode === 'layered' ? i.kind : 0,
+      mount: mount(i.mount),
+      modelFile: i.modelFile,
+      privateFile: i.privateFile,
+    }
   if (i.mode === 'body' && i.body) {
     const { mesh, base, overlay, baseFile, overlayFile, sockets, scale, offset } = i.body
     return {
@@ -172,10 +195,14 @@ export async function videoFiles(plan: ExportPlan, catalog: () => Promise<string
         if (i.body.baseFile) file(i.body.baseFile)
         if (i.body.overlayFile) file(i.body.overlayFile)
       }
-      if (i.mode === 'rigid' && i.mount) {
+      if ((i.mode === 'rigid' || i.mode === 'layered') && i.mount) {
         if (i.modelFile) {
           file(i.modelFile)
           if (i.privateFile) file(i.privateFile)
+          if (i.mount.wrap?.file) file(i.mount.wrap.file)
+          for (const part of [i.mount, ...(i.mount.pieces || [])]) {
+            for (const ref of Object.values(part.maps || {})) file(ref.file!)
+          }
           for (const piece of i.mount.pieces || []) {
             file(piece.modelFile!)
             if (piece.privateFile) file(piece.privateFile)
